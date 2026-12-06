@@ -6,6 +6,7 @@ import {
   Layers,
   Play,
   ShieldAlert,
+  Shuffle,
   SkipForward,
   Volume2,
   VolumeX,
@@ -22,13 +23,16 @@ import {
   getRequiredBowlersCount,
   getWicketkeeperCount,
   resolveCurrentLot,
+  selectAuctionDeckMode,
   toggleHumanSkip,
+  toggleSkipEntireSet,
   validateBid,
 } from '../engine/auctionEngine';
 import { evaluatePlayerForBot, pickBotBidder } from '../engine/botBidderAI';
 import { getSetPlayersPreview } from '../engine/playerLoader';
 import {
   AUCTION_SET_META,
+  AuctionDeckMode,
   AuctionState,
   Franchise,
   Player,
@@ -166,6 +170,9 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
 
   const humanFranchises = franchises.filter((f) => !f.isBot);
   const userSkipped = auction.skippedByFranchiseIds.includes(userFranchise.id);
+  const userSkippedSet = auction.skippedSetByFranchiseIds.includes(
+    userFranchise.id,
+  );
 
   const announceSale = (nextAuction: AuctionState, prefix = '') => {
     const lastSale = nextAuction.soldLog[0];
@@ -225,6 +232,36 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
     onUpdateState(nextAuction, nextFranchises);
   };
 
+  const handleSkipEntireSet = () => {
+    if (!currentPlayer || auction.status !== 'BIDDING') return;
+    const {
+      nextAuction,
+      nextFranchises,
+      resolvedBySetSkip,
+      botsSignedCount,
+      unsoldCount,
+    } = toggleSkipEntireSet(
+      auction,
+      franchises,
+      userFranchise.id,
+      mode,
+      botCapsRef.current.caps,
+    );
+    if (resolvedBySetSkip) {
+      soundFx.playSoldConfirm();
+      setBannerText(
+        `Set Skipped · AI Bots signed ${botsSignedCount} player${botsSignedCount === 1 ? '' : 's'}, ${unsoldCount} moved to Unsold Pool`,
+      );
+    }
+    onUpdateState(nextAuction, nextFranchises);
+  };
+
+  const handleSelectDeck = (deckMode: AuctionDeckMode) => {
+    soundFx.playBid();
+    setBannerText(null);
+    onUpdateState(selectAuctionDeckMode(auction, config, deckMode), franchises);
+  };
+
   const handleTimerExpiredResolution = () => {
     if (!currentPlayer || auction.status !== 'BIDDING') return;
     const { nextAuction, nextFranchises } = resolveCurrentLot(
@@ -244,7 +281,11 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
 
   const handleSimRemainingAuction = () => {
     let currAuction =
-      auction.status === 'SET_PREVIEW' ? beginAuctionSet(auction) : auction;
+      auction.status === 'DECK_SELECT'
+        ? beginAuctionSet(selectAuctionDeckMode(auction, config, 'SET_WISE'))
+        : auction.status === 'SET_PREVIEW'
+          ? beginAuctionSet(auction)
+          : auction;
     let currFranchises = franchises;
     let safetyLots = 0;
     while (currAuction.status !== 'COMPLETE' && safetyLots < 1500) {
@@ -464,6 +505,141 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
     );
   }
 
+  /* Pre-Auction Deck Format Prompt: Classic Set-by-Set vs Top 100 Balanced Shuffle Deck */
+  if (auction.status === 'DECK_SELECT') {
+    return (
+      <main className="min-h-screen bg-[#0B1021] text-slate-100 px-5 py-8 sm:px-8">
+        <div className="mx-auto max-w-[1040px] space-y-6">
+          <header className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-5">
+            <div>
+              <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#00E5FF] mb-1">
+                <Layers className="h-4 w-4" />
+                <span>
+                  Auction Format Choice · Room #{config.roomId} · {mode.label}
+                </span>
+              </div>
+              <h1 className="font-display text-4xl sm:text-5xl font-extrabold tracking-wide text-[#D4AF37]">
+                Choose Your Auction Pool
+              </h1>
+              <p className="text-sm text-slate-300 mt-1">
+                Select between the structured Classic Set-by-Set progression or a curated Top 100 Balanced Shuffle Deck.
+              </p>
+            </div>
+
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={handleSimRemainingAuction}
+                className="inline-flex items-center gap-2 rounded-lg border border-white/15 bg-[#111830] px-4 py-2.5 text-xs font-semibold text-slate-200 hover:border-[#D4AF37]/60 hover:text-white"
+              >
+                <FastForward className="h-3.5 w-3.5 text-[#D4AF37]" />
+                <span>Auto-Complete Auction</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={(e) => {
+                  onToggleMute();
+                  e.currentTarget.blur();
+                }}
+                tabIndex={-1}
+                aria-label={muted ? 'Unmute audio [M]' : 'Mute audio [M]'}
+                className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-white/15 bg-[#111830] text-slate-200 hover:border-[#00E5FF]"
+              >
+                {muted ? (
+                  <VolumeX className="h-4 w-4 text-rose-400" />
+                ) : (
+                  <Volume2 className="h-4 w-4 text-[#00E5FF]" />
+                )}
+              </button>
+            </div>
+          </header>
+
+          <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
+            <section
+              aria-label="Classic Set-by-Set Sequence"
+              className="flex flex-col justify-between rounded-xl border border-[#00E5FF]/40 bg-[#111830] p-6 space-y-5"
+            >
+              <div className="space-y-3">
+                <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#00E5FF]">
+                  <Layers className="h-4 w-4" />
+                  <span>Full Curated Star Pool ({auction.pool.length} Players)</span>
+                </div>
+                <h2 className="font-display text-3xl font-bold text-white">
+                  Classic Set-by-Set Sequence
+                </h2>
+                <p className="text-sm text-slate-300 leading-relaxed">
+                  Progress sequentially through all 5 official IPL Auction Sets with dedicated Set Preview rosters before each round:
+                </p>
+                <p className="text-xs font-semibold text-slate-400">
+                  Set 1 Marquee → Set 2 Batters → Set 3 All-Rounders → Set 4 Wicketkeepers → Set 5 Specialist Bowlers
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => handleSelectDeck('SET_WISE')}
+                className="min-h-[50px] w-full inline-flex items-center justify-center gap-2 rounded-lg bg-[#00E5FF] px-5 py-3 text-sm font-bold text-[#0B1021] hover:bg-[#3CEBFF]"
+              >
+                <Play className="h-4 w-4 fill-current" />
+                <span>Start Classic Set-by-Set Auction</span>
+              </button>
+            </section>
+
+            <section
+              aria-label="Top 100 Balanced Shuffle Deck"
+              className="flex flex-col justify-between rounded-xl border border-[#D4AF37]/60 bg-[#16203D] p-6 space-y-5"
+            >
+              <div className="space-y-3">
+                <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#D4AF37]">
+                  <Shuffle className="h-4 w-4" />
+                  <span>High-Intensity 100-Star Pool</span>
+                </div>
+                <h2 className="font-display text-3xl font-bold text-white">
+                  Top 100 Balanced Shuffle Deck
+                </h2>
+                <p className="text-sm text-slate-200 leading-relaxed">
+                  100 top IPL icons &amp; global stars shuffled together in a strict balanced split. If any team still needs mandatory slots afterwards, the auction automatically transitions into remaining players &amp; Unsold Recall.
+                </p>
+                <div className="grid grid-cols-5 gap-2 pt-1 text-center font-mono-num text-xs">
+                  <div className="rounded border border-white/10 bg-[#0B1021] py-2">
+                    <div className="font-bold text-[#D4AF37]">20</div>
+                    <div className="text-[10px] text-slate-400">BAT</div>
+                  </div>
+                  <div className="rounded border border-white/10 bg-[#0B1021] py-2">
+                    <div className="font-bold text-[#D4AF37]">20</div>
+                    <div className="text-[10px] text-slate-400">WK</div>
+                  </div>
+                  <div className="rounded border border-white/10 bg-[#0B1021] py-2">
+                    <div className="font-bold text-[#D4AF37]">20</div>
+                    <div className="text-[10px] text-slate-400">ALL</div>
+                  </div>
+                  <div className="rounded border border-white/10 bg-[#0B1021] py-2">
+                    <div className="font-bold text-[#00E5FF]">20</div>
+                    <div className="text-[10px] text-slate-400">PACE</div>
+                  </div>
+                  <div className="rounded border border-white/10 bg-[#0B1021] py-2">
+                    <div className="font-bold text-[#00E5FF]">20</div>
+                    <div className="text-[10px] text-slate-400">SPIN</div>
+                  </div>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => handleSelectDeck('TOP_100_SHUFFLE')}
+                className="min-h-[50px] w-full inline-flex items-center justify-center gap-2 rounded-lg bg-[#D4AF37] px-5 py-3 text-sm font-bold text-[#0B1021] hover:bg-[#E5C454]"
+              >
+                <Shuffle className="h-4 w-4" />
+                <span>Start Top 100 Shuffle Deck</span>
+              </button>
+            </section>
+          </div>
+        </div>
+      </main>
+    );
+  }
+
   /* Dedicated Upcoming Auction Set Preview Screen */
   if (auction.status === 'SET_PREVIEW') {
     const canConcludeEarly =
@@ -613,7 +789,11 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
                       </td>
                       <td className="py-2.5 pr-3">
                         <span className="rounded bg-[#0B1021] border border-white/10 px-2 py-0.5 text-[11px] font-semibold text-[#00E5FF]">
-                          {p.role === 'AR' ? 'ALL' : p.role}
+                          {p.role === 'AR'
+                            ? 'ALL'
+                            : p.role === 'BOWL' && p.bowlingStyle
+                              ? `BOWL · ${p.bowlingStyle}`
+                              : p.role}
                         </span>
                       </td>
                       <td className="py-2.5 pr-3 text-slate-300">
@@ -733,7 +913,9 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
               <div className="flex flex-wrap items-start justify-between gap-4 mb-5">
                 <div>
                   <p className="text-xs font-semibold uppercase tracking-wider text-[#00E5FF] mb-1">
-                    {currentPlayer.role} · {currentPlayer.nationality} ·{' '}
+                    {currentPlayer.role}
+                    {currentPlayer.bowlingStyle ? ` (${currentPlayer.bowlingStyle})` : ''} ·{' '}
+                    {currentPlayer.nationality} ·{' '}
                     {currentPlayer.isOverseas ? 'Overseas' : 'Domestic'} · Eras:{' '}
                     {currentPlayer.eras.join(', ')}
                   </p>
@@ -862,6 +1044,23 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
                     {humanFranchises.length > 1
                       ? `Skip (${auction.skippedByFranchiseIds.length}/${humanFranchises.length})`
                       : 'Skip Player'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleSkipEntireSet}
+                  className={`min-h-[52px] inline-flex items-center justify-center gap-2 rounded-lg border px-4 py-3 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                    userSkippedSet
+                      ? 'border-[#D4AF37] bg-[#D4AF37]/15 text-[#D4AF37]'
+                      : 'border-amber-500/40 bg-[#0B1021] text-amber-200 hover:border-[#D4AF37] hover:text-white'
+                  }`}
+                >
+                  <FastForward className="h-4 w-4 shrink-0" />
+                  <span>
+                    {humanFranchises.length > 1
+                      ? `Skip Set Vote: ${auction.skippedSetByFranchiseIds.length}/${humanFranchises.length} Humans Ready`
+                      : 'Skip Entire Set'}
                   </span>
                 </button>
               </div>

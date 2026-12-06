@@ -13,15 +13,23 @@ import {
   getNextBidAmount,
   getRequiredBowlersCount,
   resolveCurrentLot,
+  selectAuctionDeckMode,
   switchFranchiseSelection,
   toggleHumanSkip,
+  toggleSkipEntireSet,
   validateBid,
 } from './auctionEngine';
 import {
   buildSetWiseAuctionPool,
+  buildTop100BalancedDeck,
   getSetPlayersPreview,
   groupPlayersByAuctionSet,
 } from './playerLoader';
+import {
+  LOSS_ROAST_QUOTES,
+  WIN_ROAST_QUOTES,
+  pickRandomRoastQuote,
+} from './roastQuotes';
 import {
   applyInteractiveBattingImpactSub,
   autoSelectLineup,
@@ -72,9 +80,12 @@ test('mode budgets, Blitz 7-player squad, match overs, and universal 3-over bowl
   assert.equal(getRequiredBowlersCount(GAME_MODES.SUPER_REALISTIC), 7);
 });
 
-test('curated players.json loads 560+ real IPL players with auctionSet 1..5, matches, abilities, and zero fake IDs', () => {
+test('curated star-only players.json retains ~370 IPL & global icons, tags every BOWL PACE|SPIN, and purges ~190+ obscure players', () => {
   const players = getBasePlayers();
-  assert.ok(players.length >= 550, `Expected 550+ curated players, got ${players.length}`);
+  assert.ok(
+    players.length >= 340 && players.length <= 400,
+    `Expected ~350-380 curated star-only players, got ${players.length}`,
+  );
   assert.equal(filterAndDeduplicatePool(ALL_ERAS).length, players.length);
   const grouped = groupPlayersByAuctionSet(players);
   for (const setId of AUCTION_SET_ORDER) {
@@ -86,12 +97,34 @@ test('curated players.json loads 560+ real IPL players with auctionSet 1..5, mat
     assert.ok(AUCTION_SET_ORDER.includes(p.auctionSet), `Invalid auctionSet on ${p.name}`);
     assert.ok((p.publicStats.matches ?? 0) > 0, `${p.name} missing IPL matches`);
     assert.ok(p.abilities.length > 0, `${p.name} missing abilities`);
+    if (p.role === 'BOWL') {
+      assert.ok(
+        p.bowlingStyle === 'PACE' || p.bowlingStyle === 'SPIN',
+        `BOWL player ${p.name} missing PACE/SPIN bowlingStyle`,
+      );
+    }
     assert.equal(seenNames.has(p.name.toLowerCase()), false, `Duplicate player name ${p.name}`);
     seenNames.add(p.name.toLowerCase());
   }
+
+  // Global Fame Retention Rule checks
+  for (const star of [
+    'Joe Root',
+    'Ben Stokes',
+    'Steve Smith',
+    'Kane Williamson',
+    'Harry Brook',
+    'Adam Zampa',
+    'Mujeeb Ur Rahman',
+    'Shane Warne',
+    'Glenn McGrath',
+    'Virat Kohli',
+  ]) {
+    assert.ok(seenNames.has(star.toLowerCase()), `Missing retained global star: ${star}`);
+  }
 });
 
-test('PlayerLoader orders sets strictly MARQUEE -> BAT -> ALL -> WK -> BOWL with set-boundary SET_PREVIEW transitions', () => {
+test('PlayerLoader orders sets strictly MARQUEE -> BAT -> ALL -> WK -> BOWL with DECK_SELECT -> SET_PREVIEW transitions', () => {
   const players = getBasePlayers();
   const config: RoomConfig = {
     roomId: '8888',
@@ -116,7 +149,9 @@ test('PlayerLoader orders sets strictly MARQUEE -> BAT -> ALL -> WK -> BOWL with
     seenRank = rank;
   }
 
-  const initial = createInitialAuctionState(config);
+  const deckPrompt = createInitialAuctionState(config);
+  assert.equal(deckPrompt.status, 'DECK_SELECT');
+  const initial = selectAuctionDeckMode(deckPrompt, config, 'SET_WISE', () => 0.37);
   assert.equal(initial.status, 'SET_PREVIEW');
   assert.equal(initial.activeSet, 'MARQUEE');
   const marqueePreview = getSetPlayersPreview(initial.pool, 'MARQUEE', false);
@@ -260,7 +295,9 @@ test('human consensus skip triggers immediate bot resolution or unsold recall ro
   };
   const franchises = createInitialFranchises(config);
   const auction = {
+    deckMode: 'SET_WISE' as const,
     pool: [players[0]],
+    deferredSetPlayers: [],
     unsoldPool: [],
     isAcceleratedRound: false,
     activeSet: players[0].auctionSet,
@@ -268,6 +305,7 @@ test('human consensus skip triggers immediate bot resolution or unsold recall ro
     currentBidCr: players[0].basePriceCr,
     highestBidderId: null,
     skippedByFranchiseIds: [],
+    skippedSetByFranchiseIds: [],
     secondsRemaining: 8,
     soldLog: [],
     status: 'BIDDING' as const,
@@ -759,3 +797,110 @@ test('Freestyle Mode resolves custom purse, squad size, dual overseas caps, over
     assert.equal(cappedBowler.lockReason, 'Max 2 Ov');
   }
 });
+
+test('Top 100 Balanced Shuffle Deck builds strict 20+20+20+20+20 split and overflows to remaining sets if mandatory slots stay unfilled', () => {
+  const config: RoomConfig = {
+    roomId: '1001',
+    roomPin: '1234',
+    hostFranchiseName: 'Mumbai Indians',
+    totalTeams: 4,
+    botAllowance: 3,
+    mode: 'BLITZ',
+    selectedEras: ALL_ERAS,
+    matchesPerTeam: 2,
+    leagueRounds: 1,
+    rtmEnabled: false,
+  };
+
+  const { deck100, remainingPool } = buildTop100BalancedDeck(config, () => 0.42);
+  assert.equal(deck100.length, 100);
+  assert.equal(deck100.filter((p) => p.role === 'BAT').length, 20);
+  assert.equal(deck100.filter((p) => p.role === 'WK').length, 20);
+  assert.equal(deck100.filter((p) => p.role === 'AR').length, 20);
+  assert.equal(
+    deck100.filter((p) => p.role === 'BOWL' && p.bowlingStyle === 'PACE').length,
+    20,
+  );
+  assert.equal(
+    deck100.filter((p) => p.role === 'BOWL' && p.bowlingStyle === 'SPIN').length,
+    20,
+  );
+  assert.equal(new Set(deck100.map((p) => p.id)).size, 100);
+  assert.ok(remainingPool.length > 200);
+
+  // Select Top 100 Deck in AuctionState -> enters SET_PREVIEW as TOP_100_SHUFFLE
+  const deckState = selectAuctionDeckMode(
+    createInitialAuctionState(config),
+    config,
+    'TOP_100_SHUFFLE',
+    () => 0.5,
+  );
+  assert.equal(deckState.status, 'SET_PREVIEW');
+  assert.equal(deckState.activeSet, 'TOP_100_SHUFFLE');
+  assert.equal(deckState.pool.length, 100);
+
+  // When 100th player resolves and franchises still have 0 players (unfilled mandatory slots),
+  // automatically advance into remainingPool SET_PREVIEW
+  const started = beginAuctionSet(deckState);
+  const atLast = {
+    ...started,
+    currentIndex: 99,
+    currentBidCr: started.pool[99].basePriceCr,
+  };
+  const franchises = createInitialFranchises(config);
+  const overflowed = resolveCurrentLot(atLast, franchises, resolveModeSpec(config));
+  assert.equal(overflowed.nextAuction.status, 'SET_PREVIEW');
+  assert.notEqual(overflowed.nextAuction.activeSet, 'TOP_100_SHUFFLE');
+  assert.equal(overflowed.nextAuction.pool.length, remainingPool.length);
+});
+
+test('Consensus Skip Entire Set resolves remaining active set via Bot AI and enforces 100% human agreement', () => {
+  const config: RoomConfig = {
+    roomId: '1002',
+    roomPin: '1234',
+    hostFranchiseName: 'Chennai Super Kings',
+    totalTeams: 4,
+    botAllowance: 2, // 2 humans + 2 bots
+    mode: 'BLITZ',
+    selectedEras: ALL_ERAS,
+    matchesPerTeam: 2,
+    leagueRounds: 1,
+    rtmEnabled: false,
+  };
+  const franchises = createInitialFranchises(config, [{ name: 'Mumbai Indians' }]);
+  const mode = resolveModeSpec(config);
+  const initial = beginAuctionSet(
+    selectAuctionDeckMode(createInitialAuctionState(config), config, 'SET_WISE', () => 0.25),
+  );
+  assert.equal(initial.activeSet, 'MARQUEE');
+  const marqueeCount = initial.pool.filter((p) => p.auctionSet === 'MARQUEE').length;
+
+  // Vote 1/2 humans: must NOT resolve yet, records vote count
+  const human1 = franchises.find((f) => !f.isBot)!;
+  const human2 = franchises.filter((f) => !f.isBot)[1];
+  const vote1 = toggleSkipEntireSet(initial, franchises, human1.id, mode);
+  assert.equal(vote1.resolvedBySetSkip, false);
+  assert.deepEqual(vote1.nextAuction.skippedSetByFranchiseIds, [human1.id]);
+
+  // Vote 2/2 humans: resolves all MARQUEE players via Bot AI and transitions directly to SET_PREVIEW for BAT
+  const vote2 = toggleSkipEntireSet(vote1.nextAuction, vote1.nextFranchises, human2.id, mode);
+  assert.equal(vote2.resolvedBySetSkip, true);
+  assert.equal(vote2.botsSignedCount + vote2.unsoldCount, marqueeCount);
+  assert.equal(vote2.nextAuction.status, 'SET_PREVIEW');
+  assert.equal(vote2.nextAuction.activeSet, 'BAT');
+  assert.deepEqual(vote2.nextAuction.skippedSetByFranchiseIds, []);
+  const botsSignedTotal = vote2.nextFranchises
+    .filter((f) => f.isBot)
+    .reduce((sum, f) => sum + f.squad.length, 0);
+  assert.equal(botsSignedTotal, vote2.botsSignedCount);
+});
+
+test('RoastQuotes provides 20 distinct Win quotes and 20 distinct Loss quotes', () => {
+  assert.equal(WIN_ROAST_QUOTES.length, 20);
+  assert.equal(LOSS_ROAST_QUOTES.length, 20);
+  assert.equal(new Set(WIN_ROAST_QUOTES).size, 20);
+  assert.equal(new Set(LOSS_ROAST_QUOTES).size, 20);
+  assert.ok(WIN_ROAST_QUOTES.includes(pickRandomRoastQuote('WIN', () => 0.33)));
+  assert.ok(LOSS_ROAST_QUOTES.includes(pickRandomRoastQuote('LOSS', () => 0.77)));
+});
+

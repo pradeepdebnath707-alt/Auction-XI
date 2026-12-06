@@ -16,6 +16,13 @@ function shuffleWithinSet(players: Player[], rng: () => number = Math.random): P
   return arr;
 }
 
+function popularityRankScore(p: Player): number {
+  const matches = p.publicStats.matches ?? 0;
+  const marqueeBoost = p.auctionSet === 'MARQUEE' ? 500 : 0;
+  const baseBoost = p.basePriceCr * 40;
+  return marqueeBoost + matches + baseBoost;
+}
+
 export function loadCuratedPlayers(): Player[] {
   return rawPlayers as Player[];
 }
@@ -77,14 +84,66 @@ export function buildSetWiseAuctionPool(
   return orderedPool;
 }
 
+/**
+ * Builds the optional "Top 100 Balanced Shuffle Deck":
+ *   20 Popular BAT + 20 Popular WK + 20 Popular AR (ALL) + 20 Popular PACE + 20 Popular SPIN
+ * Prioritizes config.selectedEras first and pads from the global star archive if a narrow era
+ * filter has fewer than 20 in any category so the deck ALWAYS hits exactly 100 stars.
+ */
+export function buildTop100BalancedDeck(
+  config: RoomConfig,
+  rng: () => number = Math.random,
+): { deck100: Player[]; remainingPool: Player[] } {
+  const allStars = loadCuratedPlayers();
+  const eraStars = filterAndDeduplicatePlayers(config.selectedEras, allStars);
+  const eraIds = new Set(eraStars.map((p) => p.id));
+
+  const rankComparator = (a: Player, b: Player) => {
+    const aInEra = eraIds.has(a.id) ? 1 : 0;
+    const bInEra = eraIds.has(b.id) ? 1 : 0;
+    if (bInEra !== aInEra) return bInEra - aInEra;
+    return popularityRankScore(b) - popularityRankScore(a) || a.name.localeCompare(b.name);
+  };
+
+  const pickTop20 = (predicate: (p: Player) => boolean, usedIds: Set<string>): Player[] => {
+    const candidates = allStars
+      .filter((p) => !usedIds.has(p.id) && predicate(p))
+      .sort(rankComparator)
+      .slice(0, 20);
+    for (const c of candidates) usedIds.add(c.id);
+    return candidates;
+  };
+
+  const used = new Set<string>();
+  const bat20 = pickTop20((p) => p.role === 'BAT', used);
+  const wk20 = pickTop20((p) => p.role === 'WK', used);
+  const ar20 = pickTop20((p) => p.role === 'AR', used);
+  const pace20 = pickTop20((p) => p.role === 'BOWL' && p.bowlingStyle === 'PACE', used);
+  const spin20 = pickTop20((p) => p.role === 'BOWL' && p.bowlingStyle === 'SPIN', used);
+
+  const deck100 = shuffleWithinSet([...bat20, ...wk20, ...ar20, ...pace20, ...spin20], rng);
+
+  // Remaining players ordered by Sets in case franchises still have unfilled mandatory slots after the 100 lots
+  const groupedRemaining = groupPlayersByAuctionSet(
+    eraStars.filter((p) => !used.has(p.id)),
+  );
+  const remainingPool: Player[] = [];
+  for (const setId of AUCTION_SET_ORDER) {
+    remainingPool.push(...shuffleWithinSet(groupedRemaining[setId], rng));
+  }
+
+  return { deck100, remainingPool };
+}
+
 export function getSetPlayersPreview(
   auctionPool: Player[],
-  activeSet: AuctionSetId | 'UNSOLD_RECALL',
+  activeSet: AuctionSetId | 'UNSOLD_RECALL' | 'TOP_100_SHUFFLE',
   isAcceleratedRound: boolean,
 ): Player[] {
-  const inSet = isAcceleratedRound
-    ? auctionPool
-    : auctionPool.filter((p) => p.auctionSet === activeSet);
+  const inSet =
+    isAcceleratedRound || activeSet === 'TOP_100_SHUFFLE'
+      ? auctionPool
+      : auctionPool.filter((p) => p.auctionSet === activeSet);
 
   return [...inSet].sort(
     (a, b) => b.basePriceCr - a.basePriceCr || a.name.localeCompare(b.name),

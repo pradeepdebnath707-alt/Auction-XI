@@ -1,6 +1,10 @@
 export type PlayerRole = 'BAT' | 'BOWL' | 'AR' | 'WK';
 
+export type BowlingStyle = 'PACE' | 'SPIN';
+
 export type AuctionSetId = 'MARQUEE' | 'BAT' | 'ALL' | 'WK' | 'BOWL';
+
+export type AuctionDeckMode = 'SET_WISE' | 'TOP_100_SHUFFLE';
 
 export const AUCTION_SET_ORDER: AuctionSetId[] = [
   'MARQUEE',
@@ -11,7 +15,7 @@ export const AUCTION_SET_ORDER: AuctionSetId[] = [
 ];
 
 export const AUCTION_SET_META: Record<
-  AuctionSetId | 'UNSOLD_RECALL',
+  AuctionSetId | 'UNSOLD_RECALL' | 'TOP_100_SHUFFLE',
   { setNumber: number; title: string; subtitle: string }
 > = {
   MARQUEE: {
@@ -38,6 +42,11 @@ export const AUCTION_SET_META: Record<
     setNumber: 5,
     title: 'SET 5: SPECIALIST BOWLERS',
     subtitle: 'Express quicks, death-over yorker aces & mystery spinners.',
+  },
+  TOP_100_SHUFFLE: {
+    setNumber: 1,
+    title: 'TOP 100 BALANCED SHUFFLE DECK',
+    subtitle: '20 Batters · 20 Wicketkeepers · 20 All-Rounders · 20 Pace · 20 Spin shuffled together.',
   },
   UNSOLD_RECALL: {
     setNumber: 6,
@@ -208,6 +217,7 @@ export interface Player {
   id: string;
   name: string;
   role: PlayerRole;
+  bowlingStyle?: BowlingStyle;
   auctionSet: AuctionSetId;
   nationality: string;
   isOverseas: boolean;
@@ -423,14 +433,17 @@ export interface Franchise {
 }
 
 export interface AuctionState {
+  deckMode: AuctionDeckMode;
   pool: Player[];
+  deferredSetPlayers: Player[];
   unsoldPool: Player[];
   isAcceleratedRound: boolean;
-  activeSet: AuctionSetId | 'UNSOLD_RECALL';
+  activeSet: AuctionSetId | 'UNSOLD_RECALL' | 'TOP_100_SHUFFLE';
   currentIndex: number;
   currentBidCr: number;
   highestBidderId: string | null;
   skippedByFranchiseIds: string[];
+  skippedSetByFranchiseIds: string[];
   secondsRemaining: number;
   soldLog: Array<{
     player: Player;
@@ -440,7 +453,7 @@ export interface AuctionState {
     sold: boolean;
     viaBotResolution?: boolean;
   }>;
-  status: 'SET_PREVIEW' | 'BIDDING' | 'COMPLETE';
+  status: 'DECK_SELECT' | 'SET_PREVIEW' | 'BIDDING' | 'COMPLETE';
 }
 
 export interface MatchLineup {

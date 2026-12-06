@@ -2,13 +2,16 @@ import React, { useEffect, useState } from 'react';
 import {
   ArrowLeftRight,
   FastForward,
+  Flame,
   Play,
   ShieldAlert,
   Sparkles,
   Volume2,
   VolumeX,
+  X,
   Zap,
 } from 'lucide-react';
+import { pickRandomRoastQuote } from '../engine/roastQuotes';
 import {
   applyInteractiveBattingImpactSub,
   applyInteractiveBowlingImpactSub,
@@ -108,11 +111,32 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
     winnerId: string | null;
     resultSummary: string;
   } | null>(null);
+  const [roastBanner, setRoastBanner] = useState<{
+    outcome: 'WIN' | 'LOSS';
+    quote: string;
+    dismissed: boolean;
+  } | null>(null);
 
   const [showSubModal, setShowSubModal] = useState<boolean>(false);
   const [subInId, setSubInId] = useState<string>('');
   const [subOutId, setSubOutId] = useState<string>('');
   const [subError, setSubError] = useState<string | null>(null);
+
+  const triggerMatchResult = (res: {
+    winnerId: string | null;
+    resultSummary: string;
+  }) => {
+    setMatchResult(res);
+    const outcome: 'WIN' | 'LOSS' =
+      res.winnerId === userFranchiseId ? 'WIN' : 'LOSS';
+    setRoastBanner({
+      outcome,
+      quote: pickRandomRoastQuote(outcome),
+      dismissed: false,
+    });
+    setSpeed('PAUSED');
+    soundFx.playChampionFanfare();
+  };
 
   const activeInnings = inningsNum === 1 ? innings1 : innings2!;
   const battingTeam = inningsNum === 1 ? firstBattingTeam : secondBattingTeam;
@@ -273,9 +297,7 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
           innings1,
           innings2,
         );
-        setMatchResult(res);
-        setSpeed('PAUSED');
-        soundFx.playChampionFanfare();
+        triggerMatchResult(res);
         return;
       }
       const next = simulateNextBall(
@@ -300,9 +322,7 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
           innings1,
           next,
         );
-        setMatchResult(res);
-        setSpeed('PAUSED');
-        soundFx.playChampionFanfare();
+        triggerMatchResult(res);
       }
     }
   };
@@ -347,9 +367,7 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
       finalInn1,
       finalInn2,
     );
-    setMatchResult(res);
-    setSpeed('PAUSED');
-    soundFx.playChampionFanfare();
+    triggerMatchResult(res);
   };
 
   useEffect(() => {
@@ -594,6 +612,57 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
             {equationBannerText}
           </div>
         </section>
+
+        {matchResult && roastBanner && !roastBanner.dismissed && (
+          <section
+            role="status"
+            aria-label="Post-Match Roast Banner"
+            className={`relative rounded-xl border-2 px-5 py-4 shadow-lg ${
+              roastBanner.outcome === 'WIN'
+                ? 'border-[#D4AF37] bg-gradient-to-r from-[#1E1A0F] via-[#16203D] to-[#111830]'
+                : 'border-rose-500/80 bg-gradient-to-r from-[#2A101B] via-[#16203D] to-[#111830]'
+            }`}
+          >
+            <div className="flex items-start justify-between gap-4">
+              <div className="flex items-start gap-3">
+                <Flame
+                  className={`h-5 w-5 shrink-0 mt-0.5 ${
+                    roastBanner.outcome === 'WIN' ? 'text-[#D4AF37]' : 'text-rose-400'
+                  }`}
+                />
+                <div>
+                  <div
+                    className={`text-[11px] font-extrabold uppercase tracking-widest mb-1 ${
+                      roastBanner.outcome === 'WIN'
+                        ? 'text-[#D4AF37]'
+                        : 'text-rose-400'
+                    }`}
+                  >
+                    {roastBanner.outcome === 'WIN'
+                      ? 'Post-Match Reality Check · Savage Victory Disclaimer'
+                      : 'Post-Match Reality Check · Brutal Defeat Verdict'}
+                  </div>
+                  <p className="text-sm sm:text-base font-semibold text-white leading-snug">
+                    &ldquo;{roastBanner.quote}&rdquo;
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() =>
+                  setRoastBanner((prev) =>
+                    prev ? { ...prev, dismissed: true } : prev,
+                  )
+                }
+                aria-label="Dismiss roast banner"
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/15 bg-[#0B1021]/80 text-slate-300 hover:border-white/40 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          </section>
+        )}
 
         {matchResult && (
           <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[#D4AF37] bg-[#16203D] p-5">

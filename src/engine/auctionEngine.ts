@@ -1,10 +1,12 @@
 import { evaluatePlayerForBot } from './botBidderAI';
 import {
   buildSetWiseAuctionPool,
+  buildTop100BalancedDeck,
   filterAndDeduplicatePlayers,
   loadCuratedPlayers,
 } from './playerLoader';
 import {
+  AuctionDeckMode,
   AuctionState,
   EraPool,
   Franchise,
@@ -368,7 +370,9 @@ export function createInitialAuctionState(config: RoomConfig): AuctionState {
   const mode = resolveModeSpec(config);
   const pool = buildSetWiseAuctionPool(config);
   return {
+    deckMode: 'SET_WISE',
     pool,
+    deferredSetPlayers: [],
     unsoldPool: [],
     isAcceleratedRound: false,
     activeSet: pool[0]?.auctionSet ?? 'MARQUEE',
@@ -376,8 +380,55 @@ export function createInitialAuctionState(config: RoomConfig): AuctionState {
     currentBidCr: pool[0]?.basePriceCr ?? 0.2,
     highestBidderId: null,
     skippedByFranchiseIds: [],
+    skippedSetByFranchiseIds: [],
     secondsRemaining: mode.bidTimerSeconds,
     soldLog: [],
+    status: pool.length > 0 ? 'DECK_SELECT' : 'COMPLETE',
+  };
+}
+
+export function selectAuctionDeckMode(
+  auction: AuctionState,
+  config: RoomConfig,
+  deckMode: AuctionDeckMode,
+  rng: () => number = Math.random,
+): AuctionState {
+  const mode = resolveModeSpec(config);
+  if (deckMode === 'TOP_100_SHUFFLE') {
+    const { deck100, remainingPool } = buildTop100BalancedDeck(config, rng);
+    return {
+      ...auction,
+      deckMode: 'TOP_100_SHUFFLE',
+      pool: deck100,
+      deferredSetPlayers: remainingPool,
+      unsoldPool: [],
+      isAcceleratedRound: false,
+      activeSet: 'TOP_100_SHUFFLE',
+      currentIndex: 0,
+      currentBidCr: deck100[0]?.basePriceCr ?? 0.2,
+      highestBidderId: null,
+      skippedByFranchiseIds: [],
+      skippedSetByFranchiseIds: [],
+      secondsRemaining: mode.bidTimerSeconds,
+      status: deck100.length > 0 ? 'SET_PREVIEW' : 'COMPLETE',
+    };
+  }
+
+  const pool = buildSetWiseAuctionPool(config, rng);
+  return {
+    ...auction,
+    deckMode: 'SET_WISE',
+    pool,
+    deferredSetPlayers: [],
+    unsoldPool: [],
+    isAcceleratedRound: false,
+    activeSet: pool[0]?.auctionSet ?? 'MARQUEE',
+    currentIndex: 0,
+    currentBidCr: pool[0]?.basePriceCr ?? 0.2,
+    highestBidderId: null,
+    skippedByFranchiseIds: [],
+    skippedSetByFranchiseIds: [],
+    secondsRemaining: mode.bidTimerSeconds,
     status: pool.length > 0 ? 'SET_PREVIEW' : 'COMPLETE',
   };
 }
@@ -390,6 +441,7 @@ export function beginAuctionSet(auction: AuctionState): AuctionState {
   }
   return {
     ...auction,
+    skippedSetByFranchiseIds: [],
     status: 'BIDDING',
   };
 }
@@ -521,6 +573,91 @@ export function toggleHumanSkip(
   };
 }
 
+export interface SkipEntireSetResult {
+  nextAuction: AuctionState;
+  nextFranchises: Franchise[];
+  resolvedBySetSkip: boolean;
+  botsSignedCount: number;
+  unsoldCount: number;
+}
+
+export function toggleSkipEntireSet(
+  auction: AuctionState,
+  franchises: Franchise[],
+  humanFranchiseId: string,
+  mode: GameModeSpec,
+  botCapsOverride?: Record<string, number>,
+): SkipEntireSetResult {
+  if (auction.status !== 'BIDDING') {
+    return {
+      nextAuction: auction,
+      nextFranchises: franchises,
+      resolvedBySetSkip: false,
+      botsSignedCount: 0,
+      unsoldCount: 0,
+    };
+  }
+
+  const already = auction.skippedSetByFranchiseIds.includes(humanFranchiseId);
+  const nextSetSkips = already
+    ? auction.skippedSetByFranchiseIds.filter((id) => id !== humanFranchiseId)
+    : [...auction.skippedSetByFranchiseIds, humanFranchiseId];
+
+  if (!hasFullHumanSkipConsensus(franchises, nextSetSkips)) {
+    return {
+      nextAuction: { ...auction, skippedSetByFranchiseIds: nextSetSkips },
+      nextFranchises: franchises,
+      resolvedBySetSkip: false,
+      botsSignedCount: 0,
+      unsoldCount: 0,
+    };
+  }
+
+  let currAuction: AuctionState = {
+    ...auction,
+    skippedSetByFranchiseIds: nextSetSkips,
+  };
+  let currFranchises = franchises;
+  const startingSet = auction.activeSet;
+  const startingAcc = auction.isAcceleratedRound;
+  let botsSignedCount = 0;
+  let unsoldCount = 0;
+  let guard = 0;
+
+  while (
+    currAuction.status === 'BIDDING' &&
+    currAuction.activeSet === startingSet &&
+    currAuction.isAcceleratedRound === startingAcc &&
+    guard < 500
+  ) {
+    const res = resolveViaBotConsensusSkip(
+      currAuction,
+      currFranchises,
+      mode,
+      guard === 0 ? botCapsOverride : undefined,
+    );
+    const latestEntry = res.nextAuction.soldLog[0];
+    if (latestEntry) {
+      if (latestEntry.sold) botsSignedCount += 1;
+      else unsoldCount += 1;
+    }
+    currAuction = res.nextAuction;
+    currFranchises = res.nextFranchises;
+    guard += 1;
+  }
+
+  return {
+    nextAuction: {
+      ...currAuction,
+      skippedSetByFranchiseIds: [],
+    },
+    nextFranchises: currFranchises,
+    resolvedBySetSkip: true,
+    botsSignedCount,
+    unsoldCount,
+  };
+}
+
 export function resolveCurrentLot(
   auction: AuctionState,
   franchises: Franchise[],
@@ -591,7 +728,7 @@ export function resolveCurrentLot(
   if (allFull) {
     const finalFranchises = topUpShortSquads(
       updatedFranchises,
-      [...auction.pool, ...updatedUnsoldPool],
+      [...auction.pool, ...auction.deferredSetPlayers, ...updatedUnsoldPool],
       nextLog,
       mode,
     );
@@ -601,6 +738,7 @@ export function resolveCurrentLot(
         unsoldPool: updatedUnsoldPool,
         soldLog: nextLog,
         skippedByFranchiseIds: [],
+        skippedSetByFranchiseIds: [],
         status: 'COMPLETE',
       },
       nextFranchises: finalFranchises,
@@ -608,6 +746,36 @@ export function resolveCurrentLot(
   }
 
   if (nextIndex >= auction.pool.length) {
+    // If Top 100 Balanced Deck finished and any franchise still has unfilled mandatory slots,
+    // automatically proceed to the remaining Set-Wise sequence first (before Unsold Recall).
+    if (
+      !auction.isAcceleratedRound &&
+      auction.activeSet === 'TOP_100_SHUFFLE' &&
+      auction.deferredSetPlayers.length > 0 &&
+      !allSquadsMeetMinimum(updatedFranchises, mode)
+    ) {
+      const nextDeferred = auction.deferredSetPlayers;
+      return {
+        nextAuction: {
+          ...auction,
+          pool: nextDeferred,
+          deferredSetPlayers: [],
+          unsoldPool: updatedUnsoldPool,
+          isAcceleratedRound: false,
+          activeSet: nextDeferred[0].auctionSet,
+          currentIndex: 0,
+          currentBidCr: nextDeferred[0].basePriceCr,
+          highestBidderId: null,
+          skippedByFranchiseIds: [],
+          skippedSetByFranchiseIds: [],
+          secondsRemaining: mode.bidTimerSeconds,
+          soldLog: nextLog,
+          status: 'SET_PREVIEW',
+        },
+        nextFranchises: updatedFranchises,
+      };
+    }
+
     if (
       !auction.isAcceleratedRound &&
       updatedUnsoldPool.length > 0 &&
@@ -628,6 +796,7 @@ export function resolveCurrentLot(
           currentBidCr: accelPool[0].basePriceCr,
           highestBidderId: null,
           skippedByFranchiseIds: [],
+          skippedSetByFranchiseIds: [],
           secondsRemaining: mode.acceleratedTimerSeconds,
           soldLog: nextLog,
           status: 'SET_PREVIEW',
@@ -638,7 +807,7 @@ export function resolveCurrentLot(
 
     const finalFranchises = topUpShortSquads(
       updatedFranchises,
-      [...auction.pool, ...updatedUnsoldPool],
+      [...auction.pool, ...auction.deferredSetPlayers, ...updatedUnsoldPool],
       nextLog,
       mode,
     );
@@ -648,6 +817,7 @@ export function resolveCurrentLot(
         unsoldPool: updatedUnsoldPool,
         soldLog: nextLog,
         skippedByFranchiseIds: [],
+        skippedSetByFranchiseIds: [],
         status: 'COMPLETE',
       },
       nextFranchises: finalFranchises,
@@ -658,8 +828,11 @@ export function resolveCurrentLot(
   const timer = auction.isAcceleratedRound
     ? mode.acceleratedTimerSeconds
     : mode.bidTimerSeconds;
+  const isTop100Deck = auction.activeSet === 'TOP_100_SHUFFLE';
   const enteredNewSet =
-    !auction.isAcceleratedRound && nextPlayer.auctionSet !== player.auctionSet;
+    !auction.isAcceleratedRound &&
+    !isTop100Deck &&
+    nextPlayer.auctionSet !== player.auctionSet;
 
   return {
     nextAuction: {
@@ -667,11 +840,14 @@ export function resolveCurrentLot(
       unsoldPool: updatedUnsoldPool,
       activeSet: auction.isAcceleratedRound
         ? 'UNSOLD_RECALL'
-        : nextPlayer.auctionSet,
+        : isTop100Deck
+          ? 'TOP_100_SHUFFLE'
+          : nextPlayer.auctionSet,
       currentIndex: nextIndex,
       currentBidCr: nextPlayer.basePriceCr,
       highestBidderId: null,
       skippedByFranchiseIds: [],
+      skippedSetByFranchiseIds: enteredNewSet ? [] : auction.skippedSetByFranchiseIds,
       secondsRemaining: timer,
       soldLog: nextLog,
       status: enteredNewSet ? 'SET_PREVIEW' : 'BIDDING',
