@@ -200,9 +200,9 @@
     },
     "hiddenEngine": {
       "hittingRate": 0.68,
-      "boundaryBias": 0.91,
+      "boundaryBias": 0.95,
       "wicketAccuracy": 0.81,
-      "economyControl": 0.83,
+      "economyControl": 0.98,
       "fieldingImpact": 0.73
     }
   },
