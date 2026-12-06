@@ -95,7 +95,35 @@ enum class PlayerRole { BAT, BOWL, AR, WK }
 enum class BowlingStyle { PACE, SPIN }
 
 @Serializable
-enum class AuctionDeckMode { SET_WISE, TOP_100_SHUFFLE }
+enum class AuctionDeckMode { SET_WISE, BALANCED_SHUFFLE }
+
+@Serializable
+enum class ShuffleRatioMode { AUTO_BALANCED, CUSTOM_RATIOS }
+
+@Serializable
+data class BalancedShuffleRoleWeights(
+    val bat: Int = 25,
+    val all: Int = 25,
+    val pace: Int = 25,
+    val spin: Int = 25
+)
+
+@Serializable
+data class BalancedShuffleDeckConfig(
+    val ratioMode: ShuffleRatioMode = ShuffleRatioMode.AUTO_BALANCED,
+    val weights: BalancedShuffleRoleWeights = BalancedShuffleRoleWeights()
+)
+
+@Serializable
+data class BalancedDeckSpec(
+    val deckSize: Int,
+    val wkCount: Int,
+    val minWkFloor: Int,
+    val batCount: Int,
+    val allCount: Int,
+    val paceCount: Int,
+    val spinCount: Int
+)
 
 @Serializable
 enum class AuctionSet(val title: String) {
@@ -152,10 +180,14 @@ data class Player(
 
 import android.content.Context
 import com.ipl.auctionsim.model.AuctionSet
+import com.ipl.auctionsim.model.BalancedDeckSpec
+import com.ipl.auctionsim.model.BalancedShuffleDeckConfig
 import com.ipl.auctionsim.model.BowlingStyle
+import com.ipl.auctionsim.model.GameMode
 import com.ipl.auctionsim.model.Player
 import com.ipl.auctionsim.model.PlayerRole
 import com.ipl.auctionsim.model.RoomConfig
+import com.ipl.auctionsim.model.ShuffleRatioMode
 import kotlinx.serialization.json.Json
 
 object PlayerLoader {
@@ -176,30 +208,118 @@ object PlayerLoader {
         }
     }
 
-    fun buildTop100BalancedDeck(allPlayers: List<Player>, config: RoomConfig): Pair<List<Player>, List<Player>> {
+    fun computeBalancedDeckSpec(
+        allPlayers: List<Player>,
+        config: RoomConfig,
+        overrideDeckConfig: BalancedShuffleDeckConfig? = null
+    ): BalancedDeckSpec {
+        val spec = config.effectiveSpec()
+        val teams = config.totalTeams
+        val (rawDeckSize, minWkFloor) = when (config.mode) {
+            GameMode.BLITZ -> (if (teams <= 4) 35 else 7 * teams + 7) to (teams + 1)
+            GameMode.STANDARD -> (16 * teams + 2) to (if (teams >= 6) teams + 2 else teams + 1)
+            GameMode.SUPER_REALISTIC -> (if (teams >= 6) 20 * teams + 10 else 100) to (teams + 2)
+            GameMode.FREESTYLE -> ((spec.maxSquad + 1) * teams + 2) to (teams + 1)
+        }
+        val avail = mutableMapOf(
+            "wk" to allPlayers.count { it.role == PlayerRole.WK },
+            "bat" to allPlayers.count { it.role == PlayerRole.BAT },
+            "all" to allPlayers.count { it.role == PlayerRole.AR },
+            "pace" to allPlayers.count { it.role == PlayerRole.BOWL && it.bowlingStyle == BowlingStyle.PACE },
+            "spin" to allPlayers.count { it.role == PlayerRole.BOWL && it.bowlingStyle == BowlingStyle.SPIN }
+        )
+        val totalMax = avail.values.sum()
+        val deckSize = rawDeckSize.coerceAtMost(totalMax)
+        val wkCount = minOf(minWkFloor, avail["wk"] ?: 0, deckSize)
+        var remaining = maxOf(0, deckSize - wkCount)
+
+        val deckCfg = overrideDeckConfig ?: config.shuffleDeckConfig
+        val rawWeights = if (deckCfg.ratioMode == ShuffleRatioMode.CUSTOM_RATIOS) {
+            mapOf(
+                "bat" to maxOf(0, deckCfg.weights.bat),
+                "all" to maxOf(0, deckCfg.weights.all),
+                "pace" to maxOf(0, deckCfg.weights.pace),
+                "spin" to maxOf(0, deckCfg.weights.spin)
+            )
+        } else {
+            mapOf("bat" to 25, "all" to 25, "pace" to 25, "spin" to 25)
+        }
+        val weights = if (rawWeights.values.sum() > 0) rawWeights else mapOf("bat" to 25, "all" to 25, "pace" to 25, "spin" to 25)
+        val priority = listOf("bat", "pace", "all", "spin")
+        val counts = mutableMapOf("bat" to 0, "all" to 0, "pace" to 0, "spin" to 0)
+
+        var guard = 0
+        while (remaining > 0 && guard < 12) {
+            guard++
+            val weighted = priority.filter { (counts[it] ?: 0) < (avail[it] ?: 0) && (weights[it] ?: 0) > 0 }
+            val active = weighted.ifEmpty { priority.filter { (counts[it] ?: 0) < (avail[it] ?: 0) } }
+            if (active.isEmpty()) break
+            val useEqual = weighted.isEmpty()
+            val sumW = if (useEqual) active.size.toDouble() else active.sumOf { weights[it] ?: 0 }.toDouble()
+            val remainders = mutableListOf<Pair<String, Double>>()
+            var assigned = 0
+            for (k in active) {
+                val w = if (useEqual) 1.0 else (weights[k] ?: 0).toDouble()
+                val exact = (remaining * w) / sumW
+                val room = (avail[k] ?: 0) - (counts[k] ?: 0)
+                val add = minOf(room, exact.toInt())
+                counts[k] = (counts[k] ?: 0) + add
+                assigned += add
+                val frac = if ((counts[k] ?: 0) < (avail[k] ?: 0)) exact - exact.toInt() else -1.0
+                remainders += k to frac
+            }
+            var leftover = remaining - assigned
+            remainders.sortedWith(compareByDescending<Pair<String, Double>> { it.second }.thenBy { priority.indexOf(it.first) })
+                .forEach { (k, _) ->
+                    if (leftover > 0 && (counts[k] ?: 0) < (avail[k] ?: 0)) {
+                        counts[k] = (counts[k] ?: 0) + 1
+                        leftover--
+                    }
+                }
+            remaining = leftover
+        }
+
+        return BalancedDeckSpec(
+            deckSize = deckSize,
+            wkCount = wkCount,
+            minWkFloor = minWkFloor,
+            batCount = counts["bat"] ?: 0,
+            allCount = counts["all"] ?: 0,
+            paceCount = counts["pace"] ?: 0,
+            spinCount = counts["spin"] ?: 0
+        )
+    }
+
+    fun buildDynamicBalancedDeck(
+        allPlayers: List<Player>,
+        config: RoomConfig,
+        overrideDeckConfig: BalancedShuffleDeckConfig? = null
+    ): Triple<List<Player>, List<Player>, BalancedDeckSpec> {
         val eraIds = allPlayers.filter { p -> p.eras.any { it in config.selectedEras } }.map { it.id }.toSet()
+        val spec = computeBalancedDeckSpec(allPlayers, config, overrideDeckConfig)
         fun score(p: Player): Double {
             val eraBoost = if (p.id in eraIds) 10000.0 else 0.0
             val marqueeBoost = if (p.auctionSet == AuctionSet.MARQUEE) 500.0 else 0.0
             return eraBoost + marqueeBoost + (p.publicStats.matches ?: 0) + (p.basePriceCr * 40.0)
         }
         val used = mutableSetOf<String>()
-        fun pick20(pred: (Player) -> Boolean): List<Player> =
-            allPlayers.filter { it.id !in used && pred(it) }
+        fun pickTopN(n: Int, pred: (Player) -> Boolean): List<Player> =
+            if (n <= 0) emptyList()
+            else allPlayers.filter { it.id !in used && pred(it) }
                 .sortedByDescending(::score)
-                .take(20)
+                .take(n)
                 .also { chosen -> chosen.forEach { used.add(it.id) } }
 
-        val deck100 = (
-            pick20 { it.role == PlayerRole.BAT } +
-                pick20 { it.role == PlayerRole.WK } +
-                pick20 { it.role == PlayerRole.AR } +
-                pick20 { it.role == PlayerRole.BOWL && it.bowlingStyle == BowlingStyle.PACE } +
-                pick20 { it.role == PlayerRole.BOWL && it.bowlingStyle == BowlingStyle.SPIN }
+        val deck = (
+            pickTopN(spec.wkCount) { it.role == PlayerRole.WK } +
+                pickTopN(spec.batCount) { it.role == PlayerRole.BAT } +
+                pickTopN(spec.allCount) { it.role == PlayerRole.AR } +
+                pickTopN(spec.paceCount) { it.role == PlayerRole.BOWL && it.bowlingStyle == BowlingStyle.PACE } +
+                pickTopN(spec.spinCount) { it.role == PlayerRole.BOWL && it.bowlingStyle == BowlingStyle.SPIN }
             ).shuffled()
 
         val deferred = buildSetWisePool(allPlayers.filter { it.id !in used }, config)
-        return deck100 to deferred
+        return Triple(deck, deferred, spec)
     }
 }`,
   },
@@ -300,7 +420,8 @@ data class RoomConfig(
     val selectedEras: Set<String>,
     val matchesPerTeam: Int,
     val rtmEnabled: Boolean = false,
-    val customRules: FreestyleRules? = null
+    val customRules: FreestyleRules? = null,
+    val shuffleDeckConfig: BalancedShuffleDeckConfig = BalancedShuffleDeckConfig()
 ) {
     fun effectiveSpec(): EffectiveModeSpec {
         if (mode != GameMode.FREESTYLE) {

@@ -4,7 +4,43 @@ export type BowlingStyle = 'PACE' | 'SPIN';
 
 export type AuctionSetId = 'MARQUEE' | 'BAT' | 'ALL' | 'WK' | 'BOWL';
 
-export type AuctionDeckMode = 'SET_WISE' | 'TOP_100_SHUFFLE';
+export type AuctionDeckMode = 'SET_WISE' | 'BALANCED_SHUFFLE';
+
+export type ShuffleRatioMode = 'AUTO_BALANCED' | 'CUSTOM_RATIOS';
+
+export interface BalancedShuffleRoleWeights {
+  bat: number;
+  all: number;
+  pace: number;
+  spin: number;
+}
+
+export const DEFAULT_SHUFFLE_WEIGHTS: BalancedShuffleRoleWeights = {
+  bat: 25,
+  all: 25,
+  pace: 25,
+  spin: 25,
+};
+
+export interface BalancedShuffleDeckConfig {
+  ratioMode: ShuffleRatioMode;
+  weights: BalancedShuffleRoleWeights;
+}
+
+export const DEFAULT_SHUFFLE_DECK_CONFIG: BalancedShuffleDeckConfig = {
+  ratioMode: 'AUTO_BALANCED',
+  weights: { ...DEFAULT_SHUFFLE_WEIGHTS },
+};
+
+export interface BalancedDeckSpec {
+  deckSize: number;
+  wkCount: number;
+  minWkFloor: number;
+  batCount: number;
+  allCount: number;
+  paceCount: number;
+  spinCount: number;
+}
 
 export const AUCTION_SET_ORDER: AuctionSetId[] = [
   'MARQUEE',
@@ -15,7 +51,7 @@ export const AUCTION_SET_ORDER: AuctionSetId[] = [
 ];
 
 export const AUCTION_SET_META: Record<
-  AuctionSetId | 'UNSOLD_RECALL' | 'TOP_100_SHUFFLE',
+  AuctionSetId | 'UNSOLD_RECALL' | 'BALANCED_SHUFFLE',
   { setNumber: number; title: string; subtitle: string }
 > = {
   MARQUEE: {
@@ -43,10 +79,10 @@ export const AUCTION_SET_META: Record<
     title: 'SET 5: SPECIALIST BOWLERS',
     subtitle: 'Express quicks, death-over yorker aces & mystery spinners.',
   },
-  TOP_100_SHUFFLE: {
+  BALANCED_SHUFFLE: {
     setNumber: 1,
-    title: 'TOP 100 BALANCED SHUFFLE DECK',
-    subtitle: '20 Batters · 20 Wicketkeepers · 20 All-Rounders · 20 Pace · 20 Spin shuffled together.',
+    title: 'BALANCED SHUFFLE DECK',
+    subtitle: 'Mode-scaled star pool shuffled into one unified auction deck with locked WK floor.',
   },
   UNSOLD_RECALL: {
     setNumber: 6,
@@ -412,6 +448,7 @@ export interface RoomConfig {
   leagueRounds: 1 | 2;
   rtmEnabled: false;
   customRules?: FreestyleRules;
+  shuffleDeckConfig?: BalancedShuffleDeckConfig;
 }
 
 export interface AcquiredPlayer {
@@ -434,11 +471,12 @@ export interface Franchise {
 
 export interface AuctionState {
   deckMode: AuctionDeckMode;
+  balancedDeckSpec?: BalancedDeckSpec;
   pool: Player[];
   deferredSetPlayers: Player[];
   unsoldPool: Player[];
   isAcceleratedRound: boolean;
-  activeSet: AuctionSetId | 'UNSOLD_RECALL' | 'TOP_100_SHUFFLE';
+  activeSet: AuctionSetId | 'UNSOLD_RECALL' | 'BALANCED_SHUFFLE';
   currentIndex: number;
   currentBidCr: number;
   highestBidderId: string | null;

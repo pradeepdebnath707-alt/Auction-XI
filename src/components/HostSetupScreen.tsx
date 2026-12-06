@@ -3,7 +3,9 @@ import { ArrowLeft, RefreshCw, ShieldAlert, Sliders } from 'lucide-react';
 import { filterAndDeduplicatePool } from '../engine/auctionEngine';
 import {
   ALL_ERAS,
+  BalancedShuffleDeckConfig,
   DEFAULT_FREESTYLE_RULES,
+  DEFAULT_SHUFFLE_DECK_CONFIG,
   EraPool,
   FreestyleRules,
   GAME_MODES,
@@ -13,6 +15,7 @@ import {
   resolveModeSpec,
 } from '../engine/types';
 import { OfficialFranchiseGrid } from './OfficialFranchiseGrid';
+import { ShuffleDeckRatioControl } from './ShuffleDeckRatioControl';
 
 interface HostSetupScreenProps {
   onBack: () => void;
@@ -41,6 +44,9 @@ export const HostSetupScreen: React.FC<HostSetupScreenProps> = ({
   const [leagueRounds, setLeagueRounds] = useState<1 | 2>(1);
   const [freestyle, setFreestyle] = useState<FreestyleRules>(
     DEFAULT_FREESTYLE_RULES,
+  );
+  const [shuffleDeckConfig, setShuffleDeckConfig] = useState<BalancedShuffleDeckConfig>(
+    DEFAULT_SHUFFLE_DECK_CONFIG,
   );
   const [selectedEras, setSelectedEras] = useState<EraPool[]>(ALL_ERAS);
   const [error, setError] = useState<string | null>(null);
@@ -122,21 +128,21 @@ export const HostSetupScreen: React.FC<HostSetupScreenProps> = ({
           ? freestyle.matchesPerTeam
           : (totalTeams - 1) * leagueRounds;
 
-  const selectedSpec = useMemo(
-    () =>
-      resolveModeSpec({
-        roomId,
-        roomPin,
-        hostFranchiseName: franchiseName,
-        totalTeams,
-        botAllowance,
-        mode,
-        selectedEras,
-        matchesPerTeam: computedMatchesPerTeam,
-        leagueRounds: mode === 'SUPER_REALISTIC' ? leagueRounds : 1,
-        rtmEnabled: false,
-        customRules: mode === 'FREESTYLE' ? freestyle : undefined,
-      }),
+  const previewRoomConfig = useMemo<RoomConfig>(
+    () => ({
+      roomId,
+      roomPin,
+      hostFranchiseName: franchiseName,
+      totalTeams,
+      botAllowance,
+      mode,
+      selectedEras,
+      matchesPerTeam: computedMatchesPerTeam,
+      leagueRounds: mode === 'SUPER_REALISTIC' ? leagueRounds : 1,
+      rtmEnabled: false,
+      customRules: mode === 'FREESTYLE' ? freestyle : undefined,
+      shuffleDeckConfig,
+    }),
     [
       roomId,
       roomPin,
@@ -148,7 +154,13 @@ export const HostSetupScreen: React.FC<HostSetupScreenProps> = ({
       computedMatchesPerTeam,
       leagueRounds,
       freestyle,
+      shuffleDeckConfig,
     ],
+  );
+
+  const selectedSpec = useMemo(
+    () => resolveModeSpec(previewRoomConfig),
+    [previewRoomConfig],
   );
 
   const requiredBowlers = Math.ceil(
@@ -203,6 +215,7 @@ export const HostSetupScreen: React.FC<HostSetupScreenProps> = ({
       leagueRounds: mode === 'SUPER_REALISTIC' ? leagueRounds : 1,
       rtmEnabled: false,
       customRules: mode === 'FREESTYLE' ? freestyle : undefined,
+      shuffleDeckConfig,
     });
   };
 
@@ -874,6 +887,27 @@ export const HostSetupScreen: React.FC<HostSetupScreenProps> = ({
               </label>
             </div>
           </div>
+
+          {/* Optional Balanced Shuffle Deck Sizing & Role Ratio */}
+          <section
+            aria-label="Balanced Shuffle Deck Sizing and Role Ratio"
+            className="rounded-xl border border-white/10 bg-[#111830] p-6 space-y-4"
+          >
+            <div>
+              <h2 className="text-base font-bold text-white">
+                Balanced Shuffle Deck Sizing &amp; Role Ratio (Optional)
+              </h2>
+              <p className="text-xs text-slate-400">
+                When choosing the Balanced Shuffle Deck before the auction starts, deck size scales automatically for {selectedSpec.label} across {totalTeams} franchises while locking the minimum Wicketkeeper floor.
+              </p>
+            </div>
+
+            <ShuffleDeckRatioControl
+              config={previewRoomConfig}
+              deckConfig={shuffleDeckConfig}
+              onChange={setShuffleDeckConfig}
+            />
+          </section>
 
           {error && (
             <div

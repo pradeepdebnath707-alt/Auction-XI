@@ -20,8 +20,9 @@ import {
   validateBid,
 } from './auctionEngine';
 import {
+  buildDynamicBalancedDeck,
   buildSetWiseAuctionPool,
-  buildTop100BalancedDeck,
+  computeBalancedDeckSpec,
   getSetPlayersPreview,
   groupPlayersByAuctionSet,
 } from './playerLoader';
@@ -798,9 +799,142 @@ test('Freestyle Mode resolves custom purse, squad size, dual overseas caps, over
   }
 });
 
-test('Top 100 Balanced Shuffle Deck builds strict 20+20+20+20+20 split and overflows to remaining sets if mandatory slots stay unfilled', () => {
-  const config: RoomConfig = {
+test('Dynamic Balanced Shuffle Deck scales across all 4 modes and team counts with locked WK floors', () => {
+  const mkConfig = (
+    mode: RoomConfig['mode'],
+    totalTeams: RoomConfig['totalTeams'],
+    customRules?: RoomConfig['customRules'],
+  ): RoomConfig => ({
     roomId: '1001',
+    roomPin: '1234',
+    hostFranchiseName: 'Mumbai Indians',
+    totalTeams,
+    botAllowance: totalTeams - 1,
+    mode,
+    selectedEras: ALL_ERAS,
+    matchesPerTeam: 2,
+    leagueRounds: 1,
+    rtmEnabled: false,
+    customRules,
+  });
+
+  // 1. Blitz Mode: 35 players for 4 teams (5 WK, 8 BAT, 7 ALL, 8 PACE, 7 SPIN); >4 teams = (7*teams)+7
+  const blitz4Spec = computeBalancedDeckSpec(mkConfig('BLITZ', 4));
+  assert.deepEqual(blitz4Spec, {
+    deckSize: 35,
+    wkCount: 5,
+    minWkFloor: 5,
+    batCount: 8,
+    allCount: 7,
+    paceCount: 8,
+    spinCount: 7,
+  });
+  const blitz6Spec = computeBalancedDeckSpec(mkConfig('BLITZ', 6));
+  assert.equal(blitz6Spec.deckSize, 49);
+  assert.equal(blitz6Spec.wkCount, 7);
+  const blitz10Spec = computeBalancedDeckSpec(mkConfig('BLITZ', 10));
+  assert.equal(blitz10Spec.deckSize, 77);
+  assert.equal(blitz10Spec.wkCount, 11);
+
+  // 2. Standard Mode: (16 * teams) + 2; WK = teams + 1 (+1 if teams >= 6)
+  const std4 = computeBalancedDeckSpec(mkConfig('STANDARD', 4));
+  assert.equal(std4.deckSize, 66);
+  assert.equal(std4.wkCount, 5);
+  const std6 = computeBalancedDeckSpec(mkConfig('STANDARD', 6));
+  assert.equal(std6.deckSize, 98);
+  assert.equal(std6.wkCount, 8);
+  const std8 = computeBalancedDeckSpec(mkConfig('STANDARD', 8));
+  assert.equal(std8.deckSize, 130);
+  assert.equal(std8.wkCount, 10);
+  const std10 = computeBalancedDeckSpec(mkConfig('STANDARD', 10));
+  assert.equal(std10.deckSize, 162);
+  assert.equal(std10.wkCount, 12);
+
+  // 3. Super Realistic Mode: 100 (<6 teams) or (20 * teams) + 10 (6+ teams); WK = teams + 2
+  const sr4 = computeBalancedDeckSpec(mkConfig('SUPER_REALISTIC', 4));
+  assert.equal(sr4.deckSize, 100);
+  assert.equal(sr4.wkCount, 6);
+  const sr6 = computeBalancedDeckSpec(mkConfig('SUPER_REALISTIC', 6));
+  assert.equal(sr6.deckSize, 130);
+  assert.equal(sr6.wkCount, 8);
+  const sr8 = computeBalancedDeckSpec(mkConfig('SUPER_REALISTIC', 8));
+  assert.equal(sr8.deckSize, 170);
+  assert.equal(sr8.wkCount, 10);
+  const sr10 = computeBalancedDeckSpec(mkConfig('SUPER_REALISTIC', 10));
+  assert.equal(sr10.deckSize, 210);
+  assert.equal(sr10.wkCount, 12);
+  assert.equal(
+    sr10.wkCount + sr10.batCount + sr10.allCount + sr10.paceCount + sr10.spinCount,
+    210,
+  );
+
+  // 4. Freestyle Mode: ((customMaxSquadSize + 1) * teams) + 2; WK = teams + 1
+  const fs6 = computeBalancedDeckSpec(
+    mkConfig('FREESTYLE', 6, {
+      purseCr: 120,
+      minSquadSize: 10,
+      maxSquadSize: 14,
+      playingCount: 9,
+      maxOverseasSquad: 4,
+      maxOverseasPlaying: 3,
+      oversPerInnings: 15,
+      maxOversPerBowler: 3,
+      matchesPerTeam: 4,
+    }),
+  );
+  assert.equal(fs6.deckSize, (14 + 1) * 6 + 2); // 92
+  assert.equal(fs6.wkCount, 7);
+
+  // Build actual decks for both Blitz 4 and Super Realistic 10 (verifying water-filling & zero duplicates)
+  const blitzResult = buildDynamicBalancedDeck(mkConfig('BLITZ', 4), undefined, () => 0.42);
+  assert.equal(blitzResult.deck.length, 35);
+  assert.equal(new Set(blitzResult.deck.map((p) => p.id)).size, 35);
+  assert.equal(blitzResult.deck.filter((p) => p.role === 'WK').length, 5);
+  assert.equal(blitzResult.deck.filter((p) => p.role === 'BAT').length, 8);
+  assert.equal(blitzResult.deck.filter((p) => p.role === 'AR').length, 7);
+  assert.equal(
+    blitzResult.deck.filter((p) => p.role === 'BOWL' && p.bowlingStyle === 'PACE').length,
+    8,
+  );
+  assert.equal(
+    blitzResult.deck.filter((p) => p.role === 'BOWL' && p.bowlingStyle === 'SPIN').length,
+    7,
+  );
+
+  const sr10Result = buildDynamicBalancedDeck(mkConfig('SUPER_REALISTIC', 10), undefined, () => 0.31);
+  assert.equal(sr10Result.deck.length, 210);
+  assert.equal(new Set(sr10Result.deck.map((p) => p.id)).size, 210);
+  assert.equal(sr10Result.deck.filter((p) => p.role === 'WK').length, 12);
+
+  // Select BALANCED_SHUFFLE in AuctionState -> enters SET_PREVIEW & overflows cleanly if unfilled
+  const blitzConfig = mkConfig('BLITZ', 4);
+  const deckState = selectAuctionDeckMode(
+    createInitialAuctionState(blitzConfig),
+    blitzConfig,
+    'BALANCED_SHUFFLE',
+    () => 0.5,
+  );
+  assert.equal(deckState.status, 'SET_PREVIEW');
+  assert.equal(deckState.activeSet, 'BALANCED_SHUFFLE');
+  assert.equal(deckState.pool.length, 35);
+  assert.equal(deckState.balancedDeckSpec?.wkCount, 5);
+
+  const started = beginAuctionSet(deckState);
+  const atLast = {
+    ...started,
+    currentIndex: 34,
+    currentBidCr: started.pool[34].basePriceCr,
+  };
+  const franchises = createInitialFranchises(blitzConfig);
+  const overflowed = resolveCurrentLot(atLast, franchises, resolveModeSpec(blitzConfig));
+  assert.equal(overflowed.nextAuction.status, 'SET_PREVIEW');
+  assert.notEqual(overflowed.nextAuction.activeSet, 'BALANCED_SHUFFLE');
+  assert.equal(overflowed.nextAuction.pool.length, deckState.deferredSetPlayers.length);
+});
+
+test('Custom Role Ratio Sliders redistribute non-WK counts accurately while keeping WK floor locked', () => {
+  const blitzConfig: RoomConfig = {
+    roomId: '1009',
     roomPin: '1234',
     hostFranchiseName: 'Mumbai Indians',
     totalTeams: 4,
@@ -812,46 +946,37 @@ test('Top 100 Balanced Shuffle Deck builds strict 20+20+20+20+20 split and overf
     rtmEnabled: false,
   };
 
-  const { deck100, remainingPool } = buildTop100BalancedDeck(config, () => 0.42);
-  assert.equal(deck100.length, 100);
-  assert.equal(deck100.filter((p) => p.role === 'BAT').length, 20);
-  assert.equal(deck100.filter((p) => p.role === 'WK').length, 20);
-  assert.equal(deck100.filter((p) => p.role === 'AR').length, 20);
-  assert.equal(
-    deck100.filter((p) => p.role === 'BOWL' && p.bowlingStyle === 'PACE').length,
-    20,
+  const batHeavyDeck = buildDynamicBalancedDeck(
+    blitzConfig,
+    {
+      ratioMode: 'CUSTOM_RATIOS',
+      weights: { bat: 80, all: 10, pace: 10, spin: 0 },
+    },
+    () => 0.25,
   );
-  assert.equal(
-    deck100.filter((p) => p.role === 'BOWL' && p.bowlingStyle === 'SPIN').length,
-    20,
-  );
-  assert.equal(new Set(deck100.map((p) => p.id)).size, 100);
-  assert.ok(remainingPool.length > 200);
+  assert.equal(batHeavyDeck.spec.deckSize, 35);
+  assert.equal(batHeavyDeck.spec.wkCount, 5);
+  assert.equal(batHeavyDeck.spec.batCount, 24);
+  assert.equal(batHeavyDeck.spec.allCount, 3);
+  assert.equal(batHeavyDeck.spec.paceCount, 3);
+  assert.equal(batHeavyDeck.spec.spinCount, 0);
+  assert.equal(batHeavyDeck.deck.filter((p) => p.role === 'WK').length, 5);
+  assert.equal(batHeavyDeck.deck.filter((p) => p.role === 'BAT').length, 24);
 
-  // Select Top 100 Deck in AuctionState -> enters SET_PREVIEW as TOP_100_SHUFFLE
-  const deckState = selectAuctionDeckMode(
-    createInitialAuctionState(config),
-    config,
-    'TOP_100_SHUFFLE',
-    () => 0.5,
-  );
-  assert.equal(deckState.status, 'SET_PREVIEW');
-  assert.equal(deckState.activeSet, 'TOP_100_SHUFFLE');
-  assert.equal(deckState.pool.length, 100);
-
-  // When 100th player resolves and franchises still have 0 players (unfilled mandatory slots),
-  // automatically advance into remainingPool SET_PREVIEW
-  const started = beginAuctionSet(deckState);
-  const atLast = {
-    ...started,
-    currentIndex: 99,
-    currentBidCr: started.pool[99].basePriceCr,
-  };
-  const franchises = createInitialFranchises(config);
-  const overflowed = resolveCurrentLot(atLast, franchises, resolveModeSpec(config));
-  assert.equal(overflowed.nextAuction.status, 'SET_PREVIEW');
-  assert.notEqual(overflowed.nextAuction.activeSet, 'TOP_100_SHUFFLE');
-  assert.equal(overflowed.nextAuction.pool.length, remainingPool.length);
+  // Zero-sum custom weights fall back cleanly to equal balanced allocation
+  const zeroWeightSpec = computeBalancedDeckSpec(blitzConfig, {
+    ratioMode: 'CUSTOM_RATIOS',
+    weights: { bat: 0, all: 0, pace: 0, spin: 0 },
+  });
+  assert.deepEqual(zeroWeightSpec, {
+    deckSize: 35,
+    wkCount: 5,
+    minWkFloor: 5,
+    batCount: 8,
+    allCount: 7,
+    paceCount: 8,
+    spinCount: 7,
+  });
 });
 
 test('Consensus Skip Entire Set resolves remaining active set via Bot AI and enforces 100% human agreement', () => {

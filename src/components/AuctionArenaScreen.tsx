@@ -29,17 +29,23 @@ import {
   validateBid,
 } from '../engine/auctionEngine';
 import { evaluatePlayerForBot, pickBotBidder } from '../engine/botBidderAI';
-import { getSetPlayersPreview } from '../engine/playerLoader';
+import {
+  computeBalancedDeckSpec,
+  getSetPlayersPreview,
+} from '../engine/playerLoader';
 import {
   AUCTION_SET_META,
   AuctionDeckMode,
   AuctionState,
+  BalancedShuffleDeckConfig,
+  DEFAULT_SHUFFLE_DECK_CONFIG,
   Franchise,
   Player,
   RoomConfig,
   resolveModeSpec,
 } from '../engine/types';
 import { soundFx } from '../utils/soundFx';
+import { ShuffleDeckRatioControl } from './ShuffleDeckRatioControl';
 
 interface AuctionArenaScreenProps {
   config: RoomConfig;
@@ -116,6 +122,13 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
     franchises.find((f) => f.id === userFranchiseId) ?? franchises[0];
 
   const [bannerText, setBannerText] = useState<string | null>(null);
+  const [shuffleDeckConfig, setShuffleDeckConfig] = useState<BalancedShuffleDeckConfig>(
+    () => config.shuffleDeckConfig ?? DEFAULT_SHUFFLE_DECK_CONFIG,
+  );
+  const balancedSpec = useMemo(
+    () => computeBalancedDeckSpec(config, shuffleDeckConfig),
+    [config, shuffleDeckConfig],
+  );
 
   const botCapsRef = useRef<{ lotIndex: number; roundKey: boolean; caps: Record<string, number> }>({
     lotIndex: -1,
@@ -259,7 +272,16 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
   const handleSelectDeck = (deckMode: AuctionDeckMode) => {
     soundFx.playBid();
     setBannerText(null);
-    onUpdateState(selectAuctionDeckMode(auction, config, deckMode), franchises);
+    onUpdateState(
+      selectAuctionDeckMode(
+        auction,
+        config,
+        deckMode,
+        Math.random,
+        deckMode === 'BALANCED_SHUFFLE' ? shuffleDeckConfig : undefined,
+      ),
+      franchises,
+    );
   };
 
   const handleTimerExpiredResolution = () => {
@@ -505,11 +527,11 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
     );
   }
 
-  /* Pre-Auction Deck Format Prompt: Classic Set-by-Set vs Top 100 Balanced Shuffle Deck */
+  /* Pre-Auction Deck Format Prompt: Classic Set-by-Set vs Mode-Scaled Balanced Shuffle Deck */
   if (auction.status === 'DECK_SELECT') {
     return (
       <main className="min-h-screen bg-[#0B1021] text-slate-100 px-5 py-8 sm:px-8">
-        <div className="mx-auto max-w-[1040px] space-y-6">
+        <div className="mx-auto max-w-[1140px] space-y-6">
           <header className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-5">
             <div>
               <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#00E5FF] mb-1">
@@ -522,7 +544,7 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
                 Choose Your Auction Pool
               </h1>
               <p className="text-sm text-slate-300 mt-1">
-                Select between the structured Classic Set-by-Set progression or a curated Top 100 Balanced Shuffle Deck.
+                Select between the structured Classic Set-by-Set progression or a mode-scaled Balanced Shuffle Deck ({balancedSpec.deckSize} stars for {config.totalTeams} teams).
               </p>
             </div>
 
@@ -555,10 +577,10 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
             </div>
           </header>
 
-          <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-stretch">
             <section
               aria-label="Classic Set-by-Set Sequence"
-              className="flex flex-col justify-between rounded-xl border border-[#00E5FF]/40 bg-[#111830] p-6 space-y-5"
+              className="lg:col-span-5 flex flex-col justify-between rounded-xl border border-[#00E5FF]/40 bg-[#111830] p-6 space-y-5"
             >
               <div className="space-y-3">
                 <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#00E5FF]">
@@ -587,51 +609,42 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
             </section>
 
             <section
-              aria-label="Top 100 Balanced Shuffle Deck"
-              className="flex flex-col justify-between rounded-xl border border-[#D4AF37]/60 bg-[#16203D] p-6 space-y-5"
+              aria-label="Balanced Shuffle Deck"
+              className="lg:col-span-7 flex flex-col justify-between rounded-xl border border-[#D4AF37]/60 bg-[#16203D] p-6 space-y-5"
             >
-              <div className="space-y-3">
-                <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#D4AF37]">
-                  <Shuffle className="h-4 w-4" />
-                  <span>High-Intensity 100-Star Pool</span>
+              <div className="space-y-4">
+                <div className="space-y-2">
+                  <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#D4AF37]">
+                    <Shuffle className="h-4 w-4" />
+                    <span>
+                      Mode-Scaled {balancedSpec.deckSize}-Star Pool ({config.totalTeams} Teams)
+                    </span>
+                  </div>
+                  <h2 className="font-display text-3xl font-bold text-white">
+                    Balanced Shuffle Deck
+                  </h2>
+                  <p className="text-sm text-slate-200 leading-relaxed">
+                    Dynamically scaled for {mode.label} ({config.totalTeams} teams) with {balancedSpec.wkCount} Wicketkeepers locked. Customize the non-WK role balance below before shuffling into one unified deck.
+                  </p>
                 </div>
-                <h2 className="font-display text-3xl font-bold text-white">
-                  Top 100 Balanced Shuffle Deck
-                </h2>
-                <p className="text-sm text-slate-200 leading-relaxed">
-                  100 top IPL icons &amp; global stars shuffled together in a strict balanced split. If any team still needs mandatory slots afterwards, the auction automatically transitions into remaining players &amp; Unsold Recall.
-                </p>
-                <div className="grid grid-cols-5 gap-2 pt-1 text-center font-mono-num text-xs">
-                  <div className="rounded border border-white/10 bg-[#0B1021] py-2">
-                    <div className="font-bold text-[#D4AF37]">20</div>
-                    <div className="text-[10px] text-slate-400">BAT</div>
-                  </div>
-                  <div className="rounded border border-white/10 bg-[#0B1021] py-2">
-                    <div className="font-bold text-[#D4AF37]">20</div>
-                    <div className="text-[10px] text-slate-400">WK</div>
-                  </div>
-                  <div className="rounded border border-white/10 bg-[#0B1021] py-2">
-                    <div className="font-bold text-[#D4AF37]">20</div>
-                    <div className="text-[10px] text-slate-400">ALL</div>
-                  </div>
-                  <div className="rounded border border-white/10 bg-[#0B1021] py-2">
-                    <div className="font-bold text-[#00E5FF]">20</div>
-                    <div className="text-[10px] text-slate-400">PACE</div>
-                  </div>
-                  <div className="rounded border border-white/10 bg-[#0B1021] py-2">
-                    <div className="font-bold text-[#00E5FF]">20</div>
-                    <div className="text-[10px] text-slate-400">SPIN</div>
-                  </div>
-                </div>
+
+                <ShuffleDeckRatioControl
+                  config={config}
+                  deckConfig={shuffleDeckConfig}
+                  onChange={setShuffleDeckConfig}
+                  compact
+                />
               </div>
 
               <button
                 type="button"
-                onClick={() => handleSelectDeck('TOP_100_SHUFFLE')}
+                onClick={() => handleSelectDeck('BALANCED_SHUFFLE')}
                 className="min-h-[50px] w-full inline-flex items-center justify-center gap-2 rounded-lg bg-[#D4AF37] px-5 py-3 text-sm font-bold text-[#0B1021] hover:bg-[#E5C454]"
               >
                 <Shuffle className="h-4 w-4" />
-                <span>Start Top 100 Shuffle Deck</span>
+                <span>
+                  Start Balanced Shuffle Deck ({balancedSpec.deckSize} Players)
+                </span>
               </button>
             </section>
           </div>
@@ -656,10 +669,14 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
                 </span>
               </div>
               <h1 className="font-display text-4xl sm:text-5xl font-extrabold tracking-wide text-[#D4AF37]">
-                {activeSetInfo.title}
+                {auction.activeSet === 'BALANCED_SHUFFLE'
+                  ? `BALANCED SHUFFLE DECK (${auction.pool.length} STARS)`
+                  : activeSetInfo.title}
               </h1>
               <p className="text-sm text-slate-300 mt-1">
-                {activeSetInfo.subtitle} Players arrive in randomized order within this set.
+                {auction.activeSet === 'BALANCED_SHUFFLE' && auction.balancedDeckSpec
+                  ? `${auction.balancedDeckSpec.wkCount} WK · ${auction.balancedDeckSpec.batCount} BAT · ${auction.balancedDeckSpec.allCount} ALL · ${auction.balancedDeckSpec.paceCount} PACE · ${auction.balancedDeckSpec.spinCount} SPIN — shuffled into one unified deck.`
+                  : `${activeSetInfo.subtitle} Players arrive in randomized order within this set.`}
               </p>
             </div>
 
@@ -839,7 +856,9 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-4">
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
             <h1 className="font-display text-3xl font-bold tracking-wide text-white whitespace-nowrap">
-              {activeSetInfo.title}
+              {auction.activeSet === 'BALANCED_SHUFFLE'
+                ? `BALANCED SHUFFLE DECK (${auction.pool.length} STARS)`
+                : activeSetInfo.title}
             </h1>
             <span className="text-xs font-medium text-slate-400">
               Room #{config.roomId} · {mode.label} · Lot {auction.currentIndex + 1} of{' '}

@@ -1,13 +1,14 @@
 import { evaluatePlayerForBot } from './botBidderAI';
 import {
+  buildDynamicBalancedDeck,
   buildSetWiseAuctionPool,
-  buildTop100BalancedDeck,
   filterAndDeduplicatePlayers,
   loadCuratedPlayers,
 } from './playerLoader';
 import {
   AuctionDeckMode,
   AuctionState,
+  BalancedShuffleDeckConfig,
   EraPool,
   Franchise,
   GameModeSpec,
@@ -392,25 +393,31 @@ export function selectAuctionDeckMode(
   config: RoomConfig,
   deckMode: AuctionDeckMode,
   rng: () => number = Math.random,
+  overrideDeckConfig?: BalancedShuffleDeckConfig,
 ): AuctionState {
   const mode = resolveModeSpec(config);
-  if (deckMode === 'TOP_100_SHUFFLE') {
-    const { deck100, remainingPool } = buildTop100BalancedDeck(config, rng);
+  if (deckMode === 'BALANCED_SHUFFLE') {
+    const { deck, remainingPool, spec } = buildDynamicBalancedDeck(
+      config,
+      overrideDeckConfig,
+      rng,
+    );
     return {
       ...auction,
-      deckMode: 'TOP_100_SHUFFLE',
-      pool: deck100,
+      deckMode: 'BALANCED_SHUFFLE',
+      balancedDeckSpec: spec,
+      pool: deck,
       deferredSetPlayers: remainingPool,
       unsoldPool: [],
       isAcceleratedRound: false,
-      activeSet: 'TOP_100_SHUFFLE',
+      activeSet: 'BALANCED_SHUFFLE',
       currentIndex: 0,
-      currentBidCr: deck100[0]?.basePriceCr ?? 0.2,
+      currentBidCr: deck[0]?.basePriceCr ?? 0.2,
       highestBidderId: null,
       skippedByFranchiseIds: [],
       skippedSetByFranchiseIds: [],
       secondsRemaining: mode.bidTimerSeconds,
-      status: deck100.length > 0 ? 'SET_PREVIEW' : 'COMPLETE',
+      status: deck.length > 0 ? 'SET_PREVIEW' : 'COMPLETE',
     };
   }
 
@@ -418,6 +425,7 @@ export function selectAuctionDeckMode(
   return {
     ...auction,
     deckMode: 'SET_WISE',
+    balancedDeckSpec: undefined,
     pool,
     deferredSetPlayers: [],
     unsoldPool: [],
@@ -746,11 +754,11 @@ export function resolveCurrentLot(
   }
 
   if (nextIndex >= auction.pool.length) {
-    // If Top 100 Balanced Deck finished and any franchise still has unfilled mandatory slots,
+    // If Balanced Shuffle Deck finished and any franchise still has unfilled mandatory slots,
     // automatically proceed to the remaining Set-Wise sequence first (before Unsold Recall).
     if (
       !auction.isAcceleratedRound &&
-      auction.activeSet === 'TOP_100_SHUFFLE' &&
+      auction.activeSet === 'BALANCED_SHUFFLE' &&
       auction.deferredSetPlayers.length > 0 &&
       !allSquadsMeetMinimum(updatedFranchises, mode)
     ) {
@@ -828,10 +836,10 @@ export function resolveCurrentLot(
   const timer = auction.isAcceleratedRound
     ? mode.acceleratedTimerSeconds
     : mode.bidTimerSeconds;
-  const isTop100Deck = auction.activeSet === 'TOP_100_SHUFFLE';
+  const isBalancedShuffle = auction.activeSet === 'BALANCED_SHUFFLE';
   const enteredNewSet =
     !auction.isAcceleratedRound &&
-    !isTop100Deck &&
+    !isBalancedShuffle &&
     nextPlayer.auctionSet !== player.auctionSet;
 
   return {
@@ -840,8 +848,8 @@ export function resolveCurrentLot(
       unsoldPool: updatedUnsoldPool,
       activeSet: auction.isAcceleratedRound
         ? 'UNSOLD_RECALL'
-        : isTop100Deck
-          ? 'TOP_100_SHUFFLE'
+        : isBalancedShuffle
+          ? 'BALANCED_SHUFFLE'
           : nextPlayer.auctionSet,
       currentIndex: nextIndex,
       currentBidCr: nextPlayer.basePriceCr,
