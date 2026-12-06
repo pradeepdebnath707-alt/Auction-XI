@@ -13,6 +13,7 @@ import { KotlinSourceModal } from './components/KotlinSourceModal';
 import { LineupScreen } from './components/LineupScreen';
 import { LobbyScreen } from './components/LobbyScreen';
 import { MatchSimScreen } from './components/MatchSimScreen';
+import { TossResultPayload, TossScreen } from './components/TossScreen';
 import { TournamentHubScreen } from './components/TournamentHubScreen';
 import {
   createInitialAuctionState,
@@ -22,7 +23,7 @@ import { autoSelectLineup } from './engine/matchSimulator';
 import {
   advancePlayoffBracket,
   calculatePointsTable,
-  computeTournamentCaps,
+  computeTournamentLeaderboards,
   generateLeagueSchedule,
   simulateFixtureInstant,
 } from './engine/tournamentScheduler';
@@ -68,8 +69,10 @@ function createAutostartSession(): SessionState {
     roomPin: '1234',
     hostFranchiseName: 'Mumbai Mavericks',
     totalTeams: 4,
+    botAllowance: 3,
     mode: 'BLITZ',
     selectedEras: ALL_ERAS,
+    matchesPerTeam: 2,
     leagueRounds: 1,
     rtmEnabled: false,
   };
@@ -108,7 +111,6 @@ export default function App() {
     });
   };
 
-  // Global 'M' mute key
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (
@@ -125,7 +127,6 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  // Mirror game state to document.body.dataset.state
   useEffect(() => {
     if (session.route === 'HOME') {
       document.body.dataset.state = 'title';
@@ -193,7 +194,7 @@ export default function App() {
     if (!session.config) return;
     const schedule = generateLeagueSchedule(
       finalFranchises,
-      session.config.leagueRounds,
+      session.config.matchesPerTeam,
     );
     setSession((prev) => ({
       ...prev,
@@ -220,10 +221,9 @@ export default function App() {
         activeFixtureId: fixture.id,
       }));
     } else {
-      // Bot vs Bot live watch
       setSession((prev) => ({
         ...prev,
-        route: 'MATCH_SIM',
+        route: 'TOSS',
         activeFixtureId: fixture.id,
         activeHomeLineup: autoSelectLineup(home, mode),
         activeAwayLineup: autoSelectLineup(away, mode),
@@ -252,9 +252,28 @@ export default function App() {
 
     setSession((prev) => ({
       ...prev,
-      route: 'MATCH_SIM',
+      route: 'TOSS',
       activeHomeLineup: homeLineup,
       activeAwayLineup: awayLineup,
+    }));
+  };
+
+  const handleTossComplete = (toss: TossResultPayload) => {
+    if (!session.activeFixtureId) return;
+    setSession((prev) => ({
+      ...prev,
+      route: 'MATCH_SIM',
+      fixtures: prev.fixtures.map((f) =>
+        f.id === prev.activeFixtureId
+          ? {
+              ...f,
+              tossWinnerId: toss.tossWinnerId,
+              tossDecision: toss.tossDecision,
+              firstInningsTeamId: toss.firstInningsTeamId,
+              secondInningsTeamId: toss.secondInningsTeamId,
+            }
+          : f,
+      ),
     }));
   };
 
@@ -302,7 +321,7 @@ export default function App() {
     setSession((prev) => {
       let current = [...prev.fixtures];
       let guard = 0;
-      while (current.some((f) => !f.completed) && guard < 10) {
+      while (current.some((f) => !f.completed) && guard < 12) {
         guard++;
         current = current.map((fx) =>
           fx.completed ? fx : simulateFixtureInstant(fx, prev.franchises, mode),
@@ -425,7 +444,35 @@ export default function App() {
           );
         })()}
 
+      {session.route === 'TOSS' &&
+        session.config &&
+        activeFixture &&
+        session.activeHomeLineup &&
+        session.activeAwayLineup &&
+        (() => {
+          const home = session.franchises.find(
+            (f) => f.id === activeFixture.homeFranchiseId,
+          );
+          const away = session.franchises.find(
+            (f) => f.id === activeFixture.awayFranchiseId,
+          );
+          if (!home || !away) return null;
+          return (
+            <TossScreen
+              mode={GAME_MODES[session.config.mode]}
+              fixture={activeFixture}
+              homeFranchise={home}
+              awayFranchise={away}
+              homeLineup={session.activeHomeLineup}
+              awayLineup={session.activeAwayLineup}
+              userFranchiseId={session.userFranchiseId}
+              onTossComplete={handleTossComplete}
+            />
+          );
+        })()}
+
       {session.route === 'MATCH_SIM' &&
+        session.config &&
         activeFixture &&
         session.activeHomeLineup &&
         session.activeAwayLineup &&
@@ -439,11 +486,13 @@ export default function App() {
           if (!home || !away) return null;
           return (
             <MatchSimScreen
+              mode={GAME_MODES[session.config.mode]}
               fixture={activeFixture}
               homeFranchise={home}
               awayFranchise={away}
               homeLineup={session.activeHomeLineup}
               awayLineup={session.activeAwayLineup}
+              userFranchiseId={session.userFranchiseId}
               muted={muted}
               onToggleMute={toggleMute}
               onMatchComplete={applyCompletedFixture}
@@ -457,7 +506,7 @@ export default function App() {
           const champion =
             session.franchises.find((f) => f.id === finalFx?.winnerId) ??
             session.franchises[0];
-          const caps = computeTournamentCaps(
+          const boards = computeTournamentLeaderboards(
             session.fixtures,
             session.franchises,
           );
@@ -466,8 +515,8 @@ export default function App() {
             <ChampionScreen
               champion={champion}
               finalFixture={finalFx}
-              orangeCap={caps.orangeCap}
-              purpleCap={caps.purpleCap}
+              orangeCap={boards.orangeCapList[0] ?? null}
+              purpleCap={boards.purpleCapList[0] ?? null}
               pointsTable={pointsTable}
               onWipeMemoryAndClose={handleWipeMemoryAndClose}
             />

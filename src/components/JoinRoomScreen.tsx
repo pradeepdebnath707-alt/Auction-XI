@@ -8,6 +8,7 @@ interface DiscoveredHost {
   modeLabel: string;
   totalTeams: number;
   expectedPin: string;
+  endpointInfo: string;
   config: RoomConfig;
 }
 
@@ -16,19 +17,22 @@ interface JoinRoomScreenProps {
   onJoinSuccess: (config: RoomConfig, guestName: string) => void;
 }
 
-const DEMO_NEARBY_HOST: DiscoveredHost = {
+const DEMO_LAN_HOST: DiscoveredHost = {
   roomId: '4829',
   hostFranchiseName: 'Chennai Royals',
-  modeLabel: 'Blitz Mode',
+  modeLabel: 'Blitz Mode (12 Ov)',
   totalTeams: 4,
   expectedPin: '1234',
+  endpointInfo: '192.168.43.1:8742 · _iplaysim._tcp.',
   config: {
     roomId: '4829',
     roomPin: '1234',
     hostFranchiseName: 'Chennai Royals',
     totalTeams: 4,
+    botAllowance: 2,
     mode: 'BLITZ',
     selectedEras: ALL_ERAS,
+    matchesPerTeam: 2,
     leagueRounds: 1,
     rtmEnabled: false,
   },
@@ -38,7 +42,7 @@ export const JoinRoomScreen: React.FC<JoinRoomScreenProps> = ({
   onBack,
   onJoinSuccess,
 }) => {
-  const [hosts, setHosts] = useState<DiscoveredHost[]>([DEMO_NEARBY_HOST]);
+  const [hosts, setHosts] = useState<DiscoveredHost[]>([DEMO_LAN_HOST]);
   const [selectedRoomId, setSelectedRoomId] = useState<string>('4829');
   const [pinInput, setPinInput] = useState<string>('');
   const [guestName, setGuestName] = useState<string>('Bengaluru Strikers');
@@ -46,10 +50,10 @@ export const JoinRoomScreen: React.FC<JoinRoomScreenProps> = ({
 
   useEffect(() => {
     if (typeof BroadcastChannel === 'undefined') return;
-    const channel = new BroadcastChannel('ipl_auction_p2p_star');
-    channel.postMessage({ type: 'DISCOVER_HOSTS' });
+    const channel = new BroadcastChannel('ipl_auction_lan_ws');
+    channel.postMessage({ type: 'NSD_DISCOVER' });
     channel.onmessage = (ev) => {
-      if (ev.data?.type === 'HOST_ADVERTISE' && ev.data.config) {
+      if (ev.data?.type === 'NSD_ADVERTISE' && ev.data.config) {
         const cfg = ev.data.config as RoomConfig;
         setHosts((prev) => {
           const without = prev.filter((h) => h.roomId !== cfg.roomId);
@@ -60,6 +64,7 @@ export const JoinRoomScreen: React.FC<JoinRoomScreenProps> = ({
               modeLabel: cfg.mode,
               totalTeams: cfg.totalTeams,
               expectedPin: cfg.roomPin,
+              endpointInfo: 'Local LAN Subnet · _iplaysim._tcp.',
               config: cfg,
             },
             ...without,
@@ -74,7 +79,7 @@ export const JoinRoomScreen: React.FC<JoinRoomScreenProps> = ({
     e.preventDefault();
     const target = hosts.find((h) => h.roomId === selectedRoomId);
     if (!target) {
-      setError('Select an advertising room first.');
+      setError('Select an active LAN room first.');
       return;
     }
     if (!guestName.trim()) {
@@ -82,7 +87,7 @@ export const JoinRoomScreen: React.FC<JoinRoomScreenProps> = ({
       return;
     }
     if (pinInput.trim() !== target.expectedPin) {
-      setError('Invalid Room PIN. Demo host PIN is 1234.');
+      setError('Invalid Room PIN. Demo LAN host PIN is 1234.');
       return;
     }
     onJoinSuccess(target.config, guestName.trim());
@@ -101,15 +106,15 @@ export const JoinRoomScreen: React.FC<JoinRoomScreenProps> = ({
         </button>
 
         <h1 className="font-display text-4xl font-bold tracking-wide text-white mb-2">
-          Join Nearby Room
+          Join Wi-Fi LAN Room
         </h1>
         <p className="text-sm text-slate-400 mb-8">
-          Discovers nearby P2P advertising hosts (local tabs or simulated Nearby P2P_STAR host). Enter the Room PIN to claim a franchise slot.
+          Discovers local NSD services (_iplaysim._tcp.) across your Wi-Fi / Hotspot subnet and connects via WebSocket handshake.
         </p>
 
         <div className="mb-6 space-y-3">
           <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-            Advertising Hosts
+            Discovered LAN Hosts
           </h2>
           {hosts.map((h) => {
             const active = selectedRoomId === h.roomId;
@@ -138,7 +143,7 @@ export const JoinRoomScreen: React.FC<JoinRoomScreenProps> = ({
                       Room #{h.roomId} · {h.hostFranchiseName}
                     </div>
                     <div className="text-xs text-slate-400">
-                      {h.modeLabel} · {h.totalTeams} Teams · PIN Required (Demo PIN: 1234)
+                      {h.modeLabel} · {h.totalTeams} Teams · {h.endpointInfo} (Demo PIN: 1234)
                     </div>
                   </div>
                 </div>
@@ -215,7 +220,7 @@ export const JoinRoomScreen: React.FC<JoinRoomScreenProps> = ({
             type="submit"
             className="w-full min-h-[48px] rounded-lg bg-[#00E5FF] px-6 py-3 text-sm font-bold text-[#0B1021] transition-colors hover:bg-[#3CEBFF]"
           >
-            Connect &amp; Enter Lobby
+            Authenticate &amp; Connect WebSocket
           </button>
         </form>
       </div>

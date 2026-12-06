@@ -1,6 +1,6 @@
-import React, { useEffect, useState } from 'react';
-import { Check, Play, ShieldAlert } from 'lucide-react';
-import { autoSelectLineup } from '../engine/matchSimulator';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Check, Play, ShieldAlert, Star } from 'lucide-react';
+import { autoSelectLineup, validateLineupSelection } from '../engine/matchSimulator';
 import {
   Franchise,
   GAME_MODES,
@@ -25,94 +25,175 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
   onLockLineup,
 }) => {
   const mode = GAME_MODES[config.mode];
-  const initialAuto = autoSelectLineup(userFranchise, mode);
+  const initialAuto = useMemo(
+    () => autoSelectLineup(userFranchise, mode),
+    [userFranchise, mode],
+  );
 
   const [selectedIds, setSelectedIds] = useState<string[]>(initialAuto.playingIds);
-  const [impactId, setImpactId] = useState<string | null>(
-    initialAuto.impactPlayerId,
+  const [designatedWkId, setDesignatedWkId] = useState<string | null>(
+    initialAuto.designatedWkId,
+  );
+  const [namedSubIds, setNamedSubIds] = useState<string[]>(initialAuto.namedSubIds);
+  const [primaryImpactId, setPrimaryImpactId] = useState<string | null>(
+    initialAuto.primaryImpactId,
   );
   const [secondsLeft, setSecondsLeft] = useState<number>(30);
   const [error, setError] = useState<string | null>(null);
 
   const squadPlayers = userFranchise.squad.map((s) => s.player);
-  const selectedOverseasCount = squadPlayers.filter(
-    (p) => selectedIds.includes(p.id) && p.isOverseas,
-  ).length;
-
+  const playingPlayers = squadPlayers.filter((p) => selectedIds.includes(p.id));
+  const selectedOverseasCount = playingPlayers.filter((p) => p.isOverseas).length;
   const benchPlayers = squadPlayers.filter((p) => !selectedIds.includes(p.id));
+
+  const validation = useMemo(
+    () => validateLineupSelection(playingPlayers, mode, designatedWkId),
+    [playingPlayers, mode, designatedWkId],
+  );
 
   const togglePlayer = (playerId: string, isOverseas: boolean) => {
     setError(null);
     if (selectedIds.includes(playerId)) {
-      setSelectedIds((prev) => prev.filter((id) => id !== playerId));
+      const nextIds = selectedIds.filter((id) => id !== playerId);
+      setSelectedIds(nextIds);
+      if (designatedWkId === playerId) {
+        const replacementWk = squadPlayers.find(
+          (p) => nextIds.includes(p.id) && p.role === 'WK',
+        );
+        setDesignatedWkId(replacementWk?.id ?? null);
+      }
       return;
     }
     if (selectedIds.length >= mode.playingCount) {
-      setError(`Playing lineup is full (${mode.playingCount} players). Deselect someone first.`);
+      setError(
+        `Starting lineup is full (${mode.playingCount} players). Deselect someone first.`,
+      );
       return;
     }
     if (isOverseas && selectedOverseasCount >= mode.maxOverseasPlaying) {
-      setError(`Maximum ${mode.maxOverseasPlaying} overseas players allowed in Playing lineup.`);
+      setError(
+        `Maximum ${mode.maxOverseasPlaying} overseas players allowed in Starting lineup.`,
+      );
       return;
     }
-    setSelectedIds((prev) => [...prev, playerId]);
-    if (impactId === playerId) {
-      setImpactId(null);
+    const nextIds = [...selectedIds, playerId];
+    setSelectedIds(nextIds);
+    setNamedSubIds((prev) => prev.filter((id) => id !== playerId));
+    if (primaryImpactId === playerId) {
+      setPrimaryImpactId(null);
+    }
+    const added = squadPlayers.find((p) => p.id === playerId);
+    if (added?.role === 'WK' && !designatedWkId) {
+      setDesignatedWkId(added.id);
     }
   };
 
-  // Auto-pick valid impact sub if cleared
-  useEffect(() => {
-    if (impactId && !selectedIds.includes(impactId)) return;
-    setImpactId(benchPlayers[0]?.id ?? null);
-  }, [selectedIds]);
-
-  // 30-second countdown auto-submit
-  useEffect(() => {
-    const id = window.setInterval(() => {
-      setSecondsLeft((prev) => {
-        if (prev <= 1) {
-          window.clearInterval(id);
-          const fallback = autoSelectLineup(userFranchise, mode);
-          onLockLineup(
-            selectedIds.length === mode.playingCount
-              ? {
-                  franchiseId: userFranchise.id,
-                  playingIds: selectedIds,
-                  impactPlayerId: impactId,
-                }
-              : fallback,
-          );
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-    return () => window.clearInterval(id);
-  }, [selectedIds, impactId]);
-
-  const handleConfirm = () => {
-    if (selectedIds.length !== mode.playingCount) {
-      setError(`Select exactly ${mode.playingCount} players for your Playing lineup.`);
+  const toggleNamedSub = (playerId: string) => {
+    setError(null);
+    if (namedSubIds.includes(playerId)) {
+      const next = namedSubIds.filter((id) => id !== playerId);
+      setNamedSubIds(next);
+      if (primaryImpactId === playerId) {
+        setPrimaryImpactId(next[0] ?? null);
+      }
       return;
     }
+    if (namedSubIds.length >= mode.maxNamedSubs) {
+      setError(`You can designate up to ${mode.maxNamedSubs} Named Substitutes.`);
+      return;
+    }
+    const next = [...namedSubIds, playerId];
+    setNamedSubIds(next);
+    if (!primaryImpactId) {
+      setPrimaryImpactId(playerId);
+    }
+  };
+
+  // Sync bench subs when starting lineup changes
+  useEffect(() => {
+    const validSubs = namedSubIds.filter((id) => !selectedIds.includes(id));
+    if (validSubs.length === 0 && benchPlayers.length > 0) {
+      const autoSubs = benchPlayers.slice(0, mode.maxNamedSubs).map((p) => p.id);
+      setNamedSubIds(autoSubs);
+      setPrimaryImpactId(autoSubs[0] ?? null);
+    }
+  }, [selectedIds]);
+
+  const lockedRef = useRef(false);
+
+  useEffect(() => {
+    if (secondsLeft <= 0) return;
+    const id = window.setInterval(() => {
+      setSecondsLeft((prev) => Math.max(0, prev - 1));
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [secondsLeft <= 0]);
+
+  useEffect(() => {
+    if (secondsLeft !== 0 || lockedRef.current) return;
+    lockedRef.current = true;
+    const fallback = autoSelectLineup(userFranchise, mode);
+    const validBenchIds = benchPlayers
+      .slice(0, mode.maxNamedSubs)
+      .map((p) => p.id);
+    const resolvedSubs = namedSubIds.length > 0 ? namedSubIds : validBenchIds;
+    onLockLineup(
+      validation.valid
+        ? {
+            franchiseId: userFranchise.id,
+            playingIds: selectedIds,
+            designatedWkId,
+            namedSubIds: resolvedSubs,
+            primaryImpactId: primaryImpactId ?? resolvedSubs[0] ?? null,
+          }
+        : fallback,
+    );
+  }, [
+    secondsLeft,
+    userFranchise,
+    mode,
+    selectedIds,
+    designatedWkId,
+    namedSubIds,
+    primaryImpactId,
+    benchPlayers,
+    validation.valid,
+    onLockLineup,
+  ]);
+
+  const handleConfirm = () => {
+    if (lockedRef.current) return;
+    if (!validation.valid) {
+      setError(validation.error ?? 'Lineup requirements not satisfied.');
+      return;
+    }
+    lockedRef.current = true;
+    const validBenchIds = benchPlayers
+      .slice(0, mode.maxNamedSubs)
+      .map((p) => p.id);
+    const resolvedSubs = namedSubIds.length > 0 ? namedSubIds : validBenchIds;
     onLockLineup({
       franchiseId: userFranchise.id,
       playingIds: selectedIds,
-      impactPlayerId: impactId,
+      designatedWkId,
+      namedSubIds: resolvedSubs,
+      primaryImpactId:
+        primaryImpactId ?? resolvedSubs[0] ?? benchPlayers[0]?.id ?? null,
     });
   };
 
+  const designatedWkPlayer = playingPlayers.find((p) => p.id === designatedWkId);
+
   return (
     <main className="min-h-screen bg-[#0B1021] text-slate-100 px-6 py-8 sm:px-10">
-      <div className="mx-auto max-w-[1080px] space-y-6">
+      <div className="mx-auto max-w-[1120px] space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-5">
           <div>
             <p className="text-xs font-semibold uppercase tracking-wider text-[#00E5FF] mb-1">
-              {fixture.label} · vs {opponentFranchise.name}
+              {fixture.label} · vs {opponentFranchise.name} · {mode.oversPerInnings} Overs (Max {mode.maxOversPerBowler} Ov/Bowler)
             </p>
             <h1 className="font-display text-4xl font-bold text-white">
-              Select Playing {mode.playingCount} &amp; Impact Sub
+              Starting {mode.playingCount}, Match WK &amp; Substitutes
             </h1>
           </div>
 
@@ -134,9 +215,9 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-6 text-sm text-slate-300">
+        <div className="flex flex-wrap items-center gap-5 text-sm text-slate-300">
           <span>
-            Selected:{' '}
+            Starting:{' '}
             <strong className="font-mono-num text-white">
               {selectedIds.length}/{mode.playingCount}
             </strong>
@@ -148,99 +229,175 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
             </strong>
           </span>
           <span>
-            Impact Player:{' '}
-            <strong className="text-[#D4AF37]">
-              {squadPlayers.find((p) => p.id === impactId)?.name ?? 'None'}
+            Match WK (No Bowl):{' '}
+            <strong
+              className={designatedWkPlayer ? 'text-emerald-400' : 'text-amber-300'}
+            >
+              {designatedWkPlayer ? designatedWkPlayer.name : 'Unassigned'}
+            </strong>
+          </span>
+          <span>
+            Bowling Pool:{' '}
+            <strong
+              className={`font-mono-num ${
+                validation.nonWkCount >= validation.requiredBowlers
+                  ? 'text-emerald-400'
+                  : 'text-rose-400'
+              }`}
+            >
+              {validation.nonWkCount}/{validation.requiredBowlers} non-WK min
+            </strong>
+          </span>
+          <span>
+            Named Subs:{' '}
+            <strong className="font-mono-num text-[#D4AF37]">
+              {namedSubIds.length}/{mode.maxNamedSubs}
             </strong>
           </span>
         </div>
+
+        {validation.tacticalWarning && !error && (
+          <div className="flex items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-950/30 px-4 py-2.5 text-xs text-amber-200">
+            <ShieldAlert className="h-4 w-4 text-amber-400 shrink-0" />
+            <span>{validation.tacticalWarning}</span>
+          </div>
+        )}
 
         {error && (
           <div
             role="alert"
             className="flex items-center gap-2 rounded-lg border border-rose-500/40 bg-rose-950/40 px-4 py-2.5 text-sm text-rose-200"
           >
-            <ShieldAlert className="h-4 w-4 text-rose-400" />
+            <ShieldAlert className="h-4 w-4 text-rose-400 shrink-0" />
             <span>{error}</span>
           </div>
         )}
 
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           {/* Squad Selection */}
-          <section className="lg:col-span-8 space-y-2.5">
+          <section className="lg:col-span-7 space-y-2.5">
             <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-              Full Squad ({squadPlayers.length})
+              1. Pick Starting {mode.playingCount} &amp; Assign 1 Match WK ({squadPlayers.length} in Squad)
             </h2>
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
               {squadPlayers.map((p) => {
                 const inXI = selectedIds.includes(p.id);
+                const isDesignatedWk = inXI && designatedWkId === p.id;
                 return (
-                  <button
+                  <div
                     key={p.id}
-                    type="button"
-                    onClick={() => togglePlayer(p.id, p.isOverseas)}
-                    className={`flex items-center justify-between rounded-xl border px-4 py-3 text-left transition-colors ${
-                      inXI
-                        ? 'border-[#00E5FF] bg-[#16203D]'
-                        : 'border-white/10 bg-[#111830] hover:border-white/25'
+                    className={`flex items-center justify-between gap-2 rounded-xl border px-4 py-3 transition-colors ${
+                      isDesignatedWk
+                        ? 'border-[#D4AF37] bg-[#16203D]'
+                        : inXI
+                          ? 'border-[#00E5FF] bg-[#16203D]'
+                          : 'border-white/10 bg-[#111830] hover:border-white/25'
                     }`}
                   >
-                    <div>
-                      <div className="text-sm font-bold text-white">
-                        {p.name}
-                      </div>
+                    <button
+                      type="button"
+                      onClick={() => togglePlayer(p.id, p.isOverseas)}
+                      className="flex-1 text-left"
+                    >
+                      <div className="text-sm font-bold text-white">{p.name}</div>
                       <div className="text-xs text-slate-400">
                         {p.role} · {p.nationality}
                         {p.isOverseas ? ' · Overseas' : ''}
+                        {isDesignatedWk ? ' · WK (Cannot Bowl)' : ''}
                       </div>
+                    </button>
+
+                    <div className="flex items-center gap-2">
+                      {inXI && p.role === 'WK' && (
+                        <button
+                          type="button"
+                          onClick={() => setDesignatedWkId(p.id)}
+                          className={`rounded-md px-2 py-1 text-[11px] font-bold ${
+                            isDesignatedWk
+                              ? 'bg-[#D4AF37] text-[#0B1021]'
+                              : 'border border-white/15 text-slate-300 hover:text-white'
+                          }`}
+                        >
+                          {isDesignatedWk ? 'Match WK' : 'Set WK'}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        aria-label={`Toggle ${p.name}`}
+                        onClick={() => togglePlayer(p.id, p.isOverseas)}
+                        className={`inline-flex h-6 w-6 items-center justify-center rounded-md border ${
+                          inXI
+                            ? 'border-[#00E5FF] bg-[#00E5FF] text-[#0B1021]'
+                            : 'border-white/20 text-transparent'
+                        }`}
+                      >
+                        <Check className="h-4 w-4" />
+                      </button>
                     </div>
-                    <span
-                      className={`inline-flex h-6 w-6 items-center justify-center rounded-md border ${
-                        inXI
-                          ? 'border-[#00E5FF] bg-[#00E5FF] text-[#0B1021]'
-                          : 'border-white/20 text-transparent'
-                      }`}
-                    >
-                      <Check className="h-4 w-4" />
-                    </span>
-                  </button>
+                  </div>
                 );
               })}
             </div>
           </section>
 
-          {/* Impact Sub Designation */}
-          <aside className="lg:col-span-4 rounded-xl border border-white/10 bg-[#111830] p-5">
+          {/* Named Substitutes & Primary Impact Designation */}
+          <aside className="lg:col-span-5 rounded-xl border border-white/10 bg-[#111830] p-5">
             <h2 className="text-sm font-bold text-white mb-1">
-              Designate Impact Player
+              2. Named Substitutes (Up to {mode.maxNamedSubs})
             </h2>
             <p className="text-xs text-slate-400 mb-4">
-              Automatically substitutes in at the 14th over or if 5 wickets fall early.
+              Select up to {mode.maxNamedSubs} bench substitutes and mark 1 primary Impact Player. During the match you can choose who enters and who exits.
             </p>
             {benchPlayers.length === 0 ? (
               <p className="text-xs text-slate-500">
-                Leave at least 1 player on the bench to designate an Impact Sub.
+                Leave bench slots free to designate Named Substitutes.
               </p>
             ) : (
               <div className="space-y-2">
                 {benchPlayers.map((p) => {
-                  const isImpact = impactId === p.id;
+                  const isNamed = namedSubIds.includes(p.id);
+                  const isPrimary = primaryImpactId === p.id;
                   return (
-                    <button
+                    <div
                       key={p.id}
-                      type="button"
-                      onClick={() => setImpactId(p.id)}
-                      className={`w-full rounded-lg border px-3.5 py-2.5 text-left text-sm transition-colors ${
-                        isImpact
-                          ? 'border-[#D4AF37] bg-[#16203D] text-white font-bold'
-                          : 'border-white/10 bg-[#0B1021] text-slate-300 hover:border-white/25'
+                      className={`flex items-center justify-between gap-2 rounded-lg border px-3.5 py-2.5 ${
+                        isPrimary
+                          ? 'border-[#D4AF37] bg-[#16203D]'
+                          : isNamed
+                            ? 'border-[#00E5FF]/50 bg-[#0F172E]'
+                            : 'border-white/10 bg-[#0B1021]'
                       }`}
                     >
-                      <div>{p.name}</div>
-                      <div className="text-xs text-slate-400">
-                        {p.role} · {p.nationality}
-                      </div>
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => toggleNamedSub(p.id)}
+                        className="flex-1 text-left"
+                      >
+                        <div className="text-sm font-bold text-white">
+                          {p.name}
+                        </div>
+                        <div className="text-xs text-slate-400">
+                          {p.role} · {p.nationality}
+                          {p.isOverseas ? ' · Overseas' : ''}
+                          {isNamed ? ' · Named Sub' : ''}
+                        </div>
+                      </button>
+
+                      {isNamed && (
+                        <button
+                          type="button"
+                          onClick={() => setPrimaryImpactId(p.id)}
+                          className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-bold ${
+                            isPrimary
+                              ? 'bg-[#D4AF37] text-[#0B1021]'
+                              : 'border border-white/15 text-slate-300 hover:text-white'
+                          }`}
+                        >
+                          <Star className="h-3 w-3" />
+                          <span>{isPrimary ? 'Primary' : 'Set Impact'}</span>
+                        </button>
+                      )}
+                    </div>
                   );
                 })}
               </div>

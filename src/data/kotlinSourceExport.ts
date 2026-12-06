@@ -7,24 +7,19 @@ export interface KotlinDeliverableFile {
 export const KOTLIN_DELIVERABLES: KotlinDeliverableFile[] = [
   {
     path: 'app/src/main/AndroidManifest.xml',
-    category: '1. Manifest & Gradle',
+    category: '1. Gradle & Manifest',
     content: `<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Nearby Connections API (Bluetooth + Wi-Fi Direct) -->
-    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
-    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
+    <!-- Local Wi-Fi LAN & Android NSD (_iplaysim._tcp.) Permissions -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
-    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
-    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" android:maxSdkVersion="32" />
-    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="32" />
-    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" />
-    <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
-    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
-    <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES" android:usesPermissionFlags="neverForLocation" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
 
     <application
         android:allowBackup="false"
+        android:usesCleartextTraffic="true"
         android:label="IPL Strategic Auction"
         android:theme="@style/Theme.Material3.Dark.NoActionBar">
         <activity
@@ -41,7 +36,7 @@ export const KOTLIN_DELIVERABLES: KotlinDeliverableFile[] = [
   },
   {
     path: 'app/build.gradle.kts',
-    category: '1. Manifest & Gradle',
+    category: '1. Gradle & Manifest',
     content: `plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -57,7 +52,7 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = 1
-        versionName = "1.0.0"
+        versionName = "2.0.0"
     }
     buildFeatures { compose = true }
     compileOptions {
@@ -72,11 +67,18 @@ dependencies {
     implementation(composeBom)
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.ui:ui")
-    implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.activity:activity-compose:1.10.0")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.0")
-    implementation("com.google.android.gms:play-services-nearby:19.3.0")
+
+    // Embedded Ktor CIO Server & Client + WebSockets for Local Wi-Fi LAN
+    val ktorVersion = "3.0.3"
+    implementation("io.ktor:ktor-server-core:$ktorVersion")
+    implementation("io.ktor:ktor-server-cio:$ktorVersion")
+    implementation("io.ktor:ktor-server-websockets:$ktorVersion")
+    implementation("io.ktor:ktor-client-core:$ktorVersion")
+    implementation("io.ktor:ktor-client-cio:$ktorVersion")
+    implementation("io.ktor:ktor-client-websockets:$ktorVersion")
 }`,
   },
   {
@@ -88,14 +90,6 @@ import kotlinx.serialization.Serializable
 
 @Serializable
 enum class PlayerRole { BAT, BOWL, AR, WK }
-
-@Serializable
-enum class EraPool(val label: String) {
-    ERA_2008_2010("2008-2010"),
-    ERA_2011_2015("2011-2015"),
-    ERA_2016_2020("2016-2020"),
-    ERA_2021_2027("2021-2027")
-}
 
 @Serializable
 data class PublicStats(
@@ -141,15 +135,20 @@ enum class GameMode(
     val minSquad: Int,
     val maxSquad: Int,
     val playingCount: Int,
+    val maxNamedSubs: Int,
     val startingPurseCr: Double,
     val maxOverseasSquad: Int,
     val maxOverseasXI: Int,
+    val oversPerInnings: Int,
+    val maxOversPerBowler: Int,
     val bidTimerSec: Int,
-    val hasFullPlayoffs: Boolean
+    val acceleratedTimerSec: Int = 6,
+    val minMatchesPerTeam: Int,
+    val hasFullPlayoffs: Boolean = true
 ) {
-    BLITZ("Blitz Mode", 6, 6, 5, 40.0, 2, 2, 8, false),
-    STANDARD("Standard Mode", 15, 15, 11, 80.0, 5, 3, 12, false),
-    SUPER_REALISTIC("Super Realistic", 18, 25, 11, 130.0, 8, 4, 15, true)
+    BLITZ("Blitz Mode", 6, 6, 5, 1, 20.0, 2, 2, 12, 3, 8, 6, 2),
+    STANDARD("Standard Mode", 15, 15, 11, 4, 60.0, 5, 3, 16, 3, 12, 6, 4),
+    SUPER_REALISTIC("Super Realistic", 18, 25, 11, 4, 130.0, 8, 4, 20, 3, 15, 6, 3)
 }
 
 @Serializable
@@ -158,10 +157,11 @@ data class RoomConfig(
     val roomPin: String,
     val hostFranchiseName: String,
     val totalTeams: Int,
+    val botAllowance: Int, // 0..totalTeams-1
     val mode: GameMode,
     val selectedEras: Set<String>,
-    val leagueRounds: Int = 1,
-    val rtmEnabled: Boolean = false // Strictly disabled
+    val matchesPerTeam: Int,
+    val rtmEnabled: Boolean = false
 )`,
   },
   {
@@ -172,16 +172,13 @@ data class RoomConfig(
 import kotlinx.serialization.Serializable
 
 @Serializable
-data class AcquiredPlayer(
-    val player: Player,
-    val boughtPriceCr: Double
-)
+data class AcquiredPlayer(val player: Player, val boughtPriceCr: Double)
 
 @Serializable
 data class Franchise(
     val id: String,
     val name: String,
-    val endpointId: String? = null,
+    val sessionId: String? = null,
     val isBot: Boolean,
     val isHost: Boolean,
     val purseRemainingCr: Double,
@@ -203,13 +200,16 @@ import kotlinx.serialization.Serializable
 data class MatchLineup(
     val franchiseId: String,
     val playingIds: List<String>,
-    val impactPlayerId: String?
+    val designatedWkId: String? = null,
+    val namedSubIds: List<String>, // Up to 4 bench substitutes
+    val primaryImpactId: String?
 )
 
 @Serializable
 data class BattingLine(
     val playerId: String,
     val name: String,
+    val isOverseas: Boolean,
     val runs: Int = 0,
     val balls: Int = 0,
     val fours: Int = 0,
@@ -223,7 +223,11 @@ data class BattingLine(
 data class BowlingLine(
     val playerId: String,
     val name: String,
+    val role: PlayerRole = PlayerRole.BOWL,
+    val isOverseas: Boolean,
+    val isDesignatedWk: Boolean = false,
     val balls: Int = 0,
+    val maidens: Int = 0,
     val runsConceded: Int = 0,
     val wickets: Int = 0
 )
@@ -232,17 +236,27 @@ data class BowlingLine(
 data class InningsState(
     val battingFranchiseId: String,
     val bowlingFranchiseId: String,
+    val designatedWkId: String? = null,
+    val lastBowlerId: String? = null,
     val runs: Int = 0,
     val wickets: Int = 0,
     val ballsBowled: Int = 0,
     val maxOvers: Int = 20,
+    val maxOversPerBowler: Int = 3,
     val maxWickets: Int = 10,
     val impactSubUsed: Boolean = false,
     val impactSubInName: String? = null,
     val battingCard: List<BattingLine> = emptyList(),
     val bowlingCard: List<BowlingLine> = emptyList(),
-    val commentaryLog: List<String> = emptyList()
-)
+    val latestOverSummary: List<String> = emptyList()
+)`,
+  },
+  {
+    path: 'app/src/main/java/com/ipl/auctionsim/model/LeaderboardModels.kt',
+    category: '2. Data Models',
+    content: `package com.ipl.auctionsim.model
+
+import kotlinx.serialization.Serializable
 
 @Serializable
 data class PointsRow(
@@ -253,203 +267,47 @@ data class PointsRow(
     val lost: Int = 0,
     val points: Int = 0,
     val nrr: Double = 0.0
+)
+
+@Serializable
+data class OrangeCapRow(
+    val playerId: String,
+    val playerName: String,
+    val franchiseName: String,
+    val matches: Int,
+    val innings: Int,
+    val runs: Int,
+    val highestScore: Int,
+    val strikeRate: Double
+)
+
+@Serializable
+data class PurpleCapRow(
+    val playerId: String,
+    val playerName: String,
+    val franchiseName: String,
+    val matches: Int,
+    val overs: String,
+    val wickets: Int,
+    val economy: Double,
+    val bestFigures: String
 )`,
   },
   {
-    path: 'app/src/main/java/com/ipl/auctionsim/engine/AuctionEngine.kt',
-    category: '3. Auction & Bot AI',
-    content: `package com.ipl.auctionsim.engine
-
-import com.ipl.auctionsim.model.*
-import kotlin.math.max
-import kotlin.math.roundToInt
-
-object AuctionEngine {
-    fun roundCr(value: Double): Double = (value * 100.0).roundToInt() / 100.0
-
-    fun getBidIncrement(currentBidCr: Double): Double {
-        val b = roundCr(currentBidCr)
-        return when {
-            b < 1.0 -> 0.10
-            b < 5.0 -> 0.25
-            else -> 0.50
-        }
-    }
-
-    fun getNextBidAmount(currentBidCr: Double, highestBidderId: String?): Double =
-        if (highestBidderId == null) roundCr(currentBidCr)
-        else roundCr(currentBidCr + getBidIncrement(currentBidCr))
-
-    fun filterAndDeduplicatePool(players: List<Player>, selectedEras: Set<String>): List<Player> {
-        val seen = HashSet<String>()
-        return players.filter { p ->
-            p.eras.any { it in selectedEras } && seen.add(p.id)
-        }
-    }
-
-    fun validateBid(
-        franchise: Franchise,
-        player: Player,
-        nextBidCr: Double,
-        highestBidderId: String?,
-        mode: GameMode
-    ): Result<Unit> {
-        if (highestBidderId == franchise.id) return Result.failure(IllegalStateException("Holding highest bid"))
-        if (franchise.squad.size >= mode.maxSquad) return Result.failure(IllegalStateException("Squad full"))
-        if (player.isOverseas && franchise.overseasCount >= mode.maxOverseasSquad) {
-            return Result.failure(IllegalStateException("Overseas cap reached"))
-        }
-        val remainingMandatory = max(0, mode.minSquad - (franchise.squad.size + 1))
-        val reserveRequired = roundCr(remainingMandatory * 0.20)
-        val purseAfter = roundCr(franchise.purseRemainingCr - nextBidCr)
-        if (purseAfter < reserveRequired) {
-            return Result.failure(IllegalStateException("Reserve ₹0.20 Cr/slot lock"))
-        }
-        return Result.success(Unit)
-    }
-}`,
-  },
-  {
-    path: 'app/src/main/java/com/ipl/auctionsim/engine/BotBidderAI.kt',
-    category: '3. Auction & Bot AI',
-    content: `package com.ipl.auctionsim.engine
-
-import com.ipl.auctionsim.model.*
-import kotlin.math.max
-import kotlin.math.min
-import kotlin.random.Random
-
-object BotBidderAI {
-    fun evaluateMaxCapCr(bot: Franchise, player: Player, mode: GameMode): Double {
-        val s = player.publicStats
-        val baseScore = when (player.role) {
-            PlayerRole.BAT -> ((s.runs ?: 0) / 1200.0) * 1.1 + max(0.0, ((s.strikeRate ?: 120.0) - 115.0) / 14.0)
-            PlayerRole.BOWL -> ((s.wickets ?: 0) / 32.0) * 1.15 + max(0.0, (9.2 - (s.economy ?: 8.5)) * 1.3)
-            PlayerRole.AR -> ((s.runs ?: 0) / 1400.0) * 0.8 + ((s.wickets ?: 0) / 40.0) * 0.9
-            PlayerRole.WK -> ((s.runs ?: 0) / 1200.0) * 0.95 + (s.catches ?: 0) / 65.0
-        }
-        var fair = max(player.basePriceCr, baseScore * 1.45 * (mode.startingPurseCr / 80.0))
-        // ±15% personality variance
-        fair *= Random.nextDouble(0.85, 1.15)
-        // +30% boost if lacking WK or < 3 bowlers
-        if ((player.role == PlayerRole.WK && !bot.hasWicketkeeper) ||
-            ((player.role == PlayerRole.BOWL || player.role == PlayerRole.AR) && bot.bowlingOptionsCount < 3)
-        ) {
-            fair *= 1.30
-        }
-        return AuctionEngine.roundCr(min(bot.purseRemainingCr * 0.48, fair * 1.12))
-    }
-
-    fun decideNextBotBid(
-        franchises: List<Franchise>,
-        player: Player,
-        currentBidCr: Double,
-        highestBidderId: String?,
-        mode: GameMode,
-        caps: Map<String, Double>
-    ): Pair<String, Double>? {
-        val nextBid = AuctionEngine.getNextBidAmount(currentBidCr, highestBidderId)
-        val leaderIsHuman = franchises.find { it.id == highestBidderId }?.isBot == false
-        val candidates = franchises.filter { bot ->
-            bot.isBot &&
-                AuctionEngine.validateBid(bot, player, nextBid, highestBidderId, mode).isSuccess &&
-                nextBid <= (caps[bot.id] ?: player.basePriceCr)
-        }
-        if (candidates.isEmpty()) return null
-        val chosen = candidates.maxByOrNull { caps[it.id] ?: 0.0 } ?: return null
-        val cap = caps[chosen.id] ?: player.basePriceCr
-        // 25% price-pusher trap against human bidders up to cap
-        if (leaderIsHuman && nextBid >= cap * 0.85 && Random.nextDouble() > 0.25) return null
-        return chosen.id to nextBid
-    }
-}`,
-  },
-  {
-    path: 'app/src/main/java/com/ipl/auctionsim/engine/MatchSimulator.kt',
-    category: '4. Match & Tournament',
-    content: `package com.ipl.auctionsim.engine
-
-import com.ipl.auctionsim.model.*
-import kotlin.math.max
-import kotlin.math.min
-import kotlin.random.Random
-
-object MatchSimulator {
-    fun simulateBall(
-        innings: InningsState,
-        batter: Player,
-        bowler: Player,
-        fieldingAvg: Double,
-        impactPlayer: Player?,
-        target: Int?
-    ): InningsState {
-        if (target != null && innings.runs >= target) return innings
-        if (innings.wickets >= innings.maxWickets || innings.ballsBowled >= innings.maxOvers * 6) return innings
-
-        // Impact Sub automatic trigger at 14th over (78 balls) or 5 wickets collapse
-        val collapseWickets = if (innings.maxWickets <= 5) 3 else 5
-        val impactTriggered = !innings.impactSubUsed && impactPlayer != null &&
-            (innings.ballsBowled >= 78 || innings.wickets >= collapseWickets)
-
-        val overIdx = innings.ballsBowled / 6
-        val phaseAgg = when {
-            overIdx >= 15 -> 1.24
-            overIdx < 6 -> 1.12
-            else -> 0.96
-        }
-
-        val bHit = batter.hiddenEngine.hittingRate
-        val bBound = batter.hiddenEngine.boundaryBias
-        val wAcc = bowler.hiddenEngine.wicketAccuracy
-        val eCtrl = bowler.hiddenEngine.economyControl
-
-        val wicketProb = min(0.16, max(0.02, (0.042 + wAcc * 0.045 + fieldingAvg * 0.014 - bHit * 0.032) * if (overIdx >= 15) 1.22 else 1.0))
-        val boundProb = min(0.34, max(0.08, (0.11 + bHit * 0.12 + bBound * 0.09 - eCtrl * 0.10) * phaseAgg))
-        val dotProb = min(0.45, max(0.16, 0.34 + eCtrl * 0.12 - bHit * 0.12))
-
-        val roll = Random.nextDouble()
-        var runs = 0
-        var wkt = 0
-        val line: String
-        when {
-            roll < wicketProb -> { wkt = 1; line = "OUT! \${bowler.name} removes \${batter.name}!" }
-            roll < wicketProb + boundProb -> {
-                runs = if (Random.nextDouble() < min(0.55, max(0.22, bBound * 0.55))) 6 else 4
-                line = if (runs == 6) "SIX! \${batter.name} clears the ropes!" else "FOUR! Pierces the infield!"
-            }
-            roll < wicketProb + boundProb + dotProb -> { line = "Dot ball." }
-            else -> { runs = if (Random.nextDouble() < 0.72) 1 else 2; line = "\$runs run(s)." }
-        }
-
-        val prefix = if (impactTriggered) "[IMPACT SUB: \${impactPlayer!!.name} IN] " else ""
-        return innings.copy(
-            runs = innings.runs + runs,
-            wickets = innings.wickets + wkt,
-            ballsBowled = innings.ballsBowled + 1,
-            impactSubUsed = innings.impactSubUsed || impactTriggered,
-            impactSubInName = if (impactTriggered) impactPlayer?.name else innings.impactSubInName,
-            commentaryLog = listOf("\$prefix\${overIdx}.\${(innings.ballsBowled % 6) + 1} \$line") + innings.commentaryLog
-        )
-    }
-}`,
-  },
-  {
     path: 'app/src/main/java/com/ipl/auctionsim/network/NetworkPacket.kt',
-    category: '5. Nearby P2P_STAR',
+    category: '3. Wi-Fi LAN & Ktor',
     content: `package com.ipl.auctionsim.network
 
-import com.ipl.auctionsim.model.Franchise
-import com.ipl.auctionsim.model.MatchLineup
-import com.ipl.auctionsim.model.RoomConfig
+import com.ipl.auctionsim.model.*
 import kotlinx.serialization.Serializable
 
 @Serializable
 sealed interface NetworkPacket {
     @Serializable
-    data class JoinRequest(val roomPin: String, val franchiseName: String) : NetworkPacket
+    data class JoinHandshake(val roomPin: String, val franchiseName: String) : NetworkPacket
 
     @Serializable
-    data class JoinResponse(val accepted: Boolean, val reason: String? = null, val assignedFranchiseId: String? = null) : NetworkPacket
+    data class JoinAck(val accepted: Boolean, val assignedFranchiseId: String? = null, val error: String? = null) : NetworkPacket
 
     @Serializable
     data class StateSync(
@@ -458,170 +316,310 @@ sealed interface NetworkPacket {
         val currentLotIndex: Int,
         val currentBidCr: Double,
         val highestBidderId: String?,
+        val skippedFranchiseIds: Set<String>,
+        val isAcceleratedRound: Boolean,
         val secondsRemaining: Int
     ) : NetworkPacket
 
     @Serializable
-    data class PlaceBid(val franchiseId: String, val amountCr: Double) : NetworkPacket
+    data class SubmitBid(val franchiseId: String, val amountCr: Double) : NetworkPacket
+
+    @Serializable
+    data class ToggleSkip(val franchiseId: String) : NetworkPacket
 
     @Serializable
     data class SubmitLineup(val lineup: MatchLineup) : NetworkPacket
+
+    @Serializable
+    data class TriggerImpactSub(
+        val franchiseId: String,
+        val subInPlayerId: String,
+        val replacePlayerId: String
+    ) : NetworkPacket
 
     @Serializable
     data class CloseRoomAndWipe(val timestampMs: Long) : NetworkPacket
 }`,
   },
   {
-    path: 'app/src/main/java/com/ipl/auctionsim/network/NearbyManagers.kt',
-    category: '5. Nearby P2P_STAR',
+    path: 'app/src/main/java/com/ipl/auctionsim/network/LanHostServer.kt',
+    category: '3. Wi-Fi LAN & Ktor',
     content: `package com.ipl.auctionsim.network
 
 import android.content.Context
-import com.google.android.gms.nearby.Nearby
-import com.google.android.gms.nearby.connection.*
+import android.net.nsd.NsdManager
+import android.net.nsd.NsdServiceInfo
+import io.ktor.server.application.*
+import io.ktor.server.cio.*
+import io.ktor.server.engine.*
+import io.ktor.server.routing.*
+import io.ktor.server.websocket.*
+import io.ktor.websocket.*
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.util.concurrent.CopyOnWriteArrayList
+
+class LanHostServer(
+    private val context: Context,
+    private val roomId: String,
+    private val expectedPin: String
+) {
+    private val nsdManager = context.getSystemService(Context.NSD_SERVICE) as NsdManager
+    private var server: EmbeddedServer<CIOApplicationEngine, CIOApplicationEngine.Configuration>? = null
+    private var nsdListener: NsdManager.RegistrationListener? = null
+    private val sessions = CopyOnWriteArrayList<DefaultWebSocketServerSession>()
+
+    private val _inbound = MutableSharedFlow<Pair<String, NetworkPacket>>(extraBufferCapacity = 32)
+    val inbound = _inbound.asSharedFlow()
+
+    suspend fun start(scope: CoroutineScope) {
+        val srv = embeddedServer(CIO, port = 0) {
+            install(WebSockets)
+            routing {
+                webSocket("/auction") {
+                    sessions.add(this)
+                    val sessionId = hashCode().toString()
+                    try {
+                        for (frame in incoming) {
+                            if (frame is Frame.Text) {
+                                val packet = Json.decodeFromString<NetworkPacket>(frame.readText())
+                                _inbound.emit(sessionId to packet)
+                            }
+                        }
+                    } finally {
+                        sessions.remove(this)
+                    }
+                }
+            }
+        }
+        server = srv.start(wait = false)
+        val boundPort = srv.engine.resolvedConnectors().first().port
+        registerNsd(boundPort)
+    }
+
+    private fun registerNsd(port: Int) {
+        val serviceInfo = NsdServiceInfo().apply {
+            serviceName = "IPLAYSIM_$roomId"
+            serviceType = "_iplaysim._tcp."
+            setPort(port)
+        }
+        nsdListener = object : NsdManager.RegistrationListener {
+            override fun onServiceRegistered(info: NsdServiceInfo) = Unit
+            override fun onRegistrationFailed(info: NsdServiceInfo, err: Int) = Unit
+            override fun onServiceUnregistered(info: NsdServiceInfo) = Unit
+            override fun onUnregistrationFailed(info: NsdServiceInfo, err: Int) = Unit
+        }
+        nsdManager.registerService(serviceInfo, NsdManager.PROTOCOL_DNS_SD, nsdListener)
+    }
+
+    suspend fun broadcast(packet: NetworkPacket) {
+        val payload = Json.encodeToString(packet)
+        sessions.forEach { runCatching { it.send(Frame.Text(payload)) } }
+    }
+
+    suspend fun closeRoomAndWipe() {
+        broadcast(NetworkPacket.CloseRoomAndWipe(System.currentTimeMillis()))
+        nsdListener?.let { runCatching { nsdManager.unregisterService(it) } }
+        sessions.clear()
+        server?.stop(100, 300)
+        server = null
+    }
+}`,
+  },
+  {
+    path: 'app/src/main/java/com/ipl/auctionsim/network/LanClientManager.kt',
+    category: '3. Wi-Fi LAN & Ktor',
+    content: `package com.ipl.auctionsim.network
+
+import android.content.Context
+import android.net.nsd.NsdManager
+import android.net.nsd.NsdServiceInfo
+import io.ktor.client.*
+import io.ktor.client.engine.cio.*
+import io.ktor.client.plugins.websocket.*
+import io.ktor.websocket.*
+import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
-class NearbyHostManager(context: Context) {
-    private val client = Nearby.getConnectionsClient(context)
-    private val serviceId = "com.ipl.auctionsim.P2P_STAR"
-    private val connectedEndpoints = mutableSetOf<String>()
+class LanClientManager(context: Context) {
+    private val nsdManager = context.getSystemService(Context.NSD_SERVICE) as NsdManager
+    private val httpClient = HttpClient(CIO) { install(WebSockets) }
+    private var wsSession: DefaultClientWebSocketSession? = null
+    private var discoveryListener: NsdManager.DiscoveryListener? = null
 
-    private val _incomingPackets = MutableStateFlow<Pair<String, NetworkPacket>?>(null)
-    val incomingPackets = _incomingPackets.asStateFlow()
+    private val _discoveredRooms = MutableStateFlow<List<NsdServiceInfo>>(emptyList())
+    val discoveredRooms = _discoveredRooms.asStateFlow()
 
-    fun startAdvertising(roomId: String, hostName: String) {
-        val options = AdvertisingOptions.Builder().setStrategy(Strategy.P2P_STAR).build()
-        client.startAdvertising("\$roomId|\$hostName", serviceId, lifecycleCallback, options)
-    }
-
-    fun broadcast(packet: NetworkPacket) {
-        if (connectedEndpoints.isEmpty()) return
-        val bytes = Json.encodeToString(packet).encodeToByteArray()
-        client.sendPayload(connectedEndpoints.toList(), Payload.fromBytes(bytes))
-    }
-
-    fun closeRoomAndWipe() {
-        broadcast(NetworkPacket.CloseRoomAndWipe(System.currentTimeMillis()))
-        client.stopAdvertising()
-        client.stopAllEndpoints()
-        connectedEndpoints.clear()
-    }
-
-    private val lifecycleCallback = object : ConnectionLifecycleCallback() {
-        override fun onConnectionInitiated(endpointId: String, info: ConnectionInfo) {
-            client.acceptConnection(endpointId, payloadCallback)
+    fun startDiscovery() {
+        discoveryListener = object : NsdManager.DiscoveryListener {
+            override fun onDiscoveryStarted(regType: String) = Unit
+            override fun onServiceFound(service: NsdServiceInfo) {
+                if (service.serviceName.startsWith("IPLAYSIM_")) {
+                    nsdManager.resolveService(service, object : NsdManager.ResolveListener {
+                        override fun onResolveFailed(info: NsdServiceInfo, err: Int) = Unit
+                        override fun onServiceResolved(resolved: NsdServiceInfo) {
+                            _discoveredRooms.value = (_discoveredRooms.value + resolved).distinctBy { it.serviceName }
+                        }
+                    })
+                }
+            }
+            override fun onServiceLost(service: NsdServiceInfo) {
+                _discoveredRooms.value = _discoveredRooms.value.filterNot { it.serviceName == service.serviceName }
+            }
+            override fun onDiscoveryStopped(serviceType: String) = Unit
+            override fun onStartDiscoveryFailed(serviceType: String, err: Int) = Unit
+            override fun onStopDiscoveryFailed(serviceType: String, err: Int) = Unit
         }
-        override fun onConnectionResult(endpointId: String, result: ConnectionResolution) {
-            if (result.status.isSuccess) connectedEndpoints.add(endpointId)
-        }
-        override fun onDisconnected(endpointId: String) { connectedEndpoints.remove(endpointId) }
+        nsdManager.discoverServices("_iplaysim._tcp.", NsdManager.PROTOCOL_DNS_SD, discoveryListener)
     }
 
-    private val payloadCallback = object : PayloadCallback() {
-        override fun onPayloadReceived(endpointId: String, payload: Payload) {
-            payload.asBytes()?.decodeToString()?.let { raw ->
-                _incomingPackets.value = endpointId to Json.decodeFromString<NetworkPacket>(raw)
+    suspend fun connect(hostIp: String, port: Int, pin: String, franchiseName: String, onPacket: (NetworkPacket) -> Unit) {
+        httpClient.webSocket(host = hostIp, port = port, path = "/auction") {
+            wsSession = this
+            send(Frame.Text(Json.encodeToString<NetworkPacket>(NetworkPacket.JoinHandshake(pin, franchiseName))))
+            for (frame in incoming) {
+                if (frame is Frame.Text) {
+                    onPacket(Json.decodeFromString(frame.readText()))
+                }
             }
         }
-        override fun onPayloadTransferUpdate(endpointId: String, update: PayloadTransferUpdate) = Unit
-    }
-}
-
-class NearbyClientManager(context: Context) {
-    private val client = Nearby.getConnectionsClient(context)
-    private val serviceId = "com.ipl.auctionsim.P2P_STAR"
-    private var hostEndpointId: String? = null
-
-    fun startDiscovery(onHostFound: (String, String) -> Unit) {
-        val options = DiscoveryOptions.Builder().setStrategy(Strategy.P2P_STAR).build()
-        client.startDiscovery(serviceId, object : EndpointDiscoveryCallback() {
-            override fun onEndpointFound(endpointId: String, info: DiscoveredEndpointInfo) {
-                onHostFound(endpointId, info.endpointName)
-            }
-            override fun onEndpointLost(endpointId: String) = Unit
-        }, options)
     }
 
-    fun sendPacket(packet: NetworkPacket) {
-        val target = hostEndpointId ?: return
-        val bytes = Json.encodeToString(packet).encodeToByteArray()
-        client.sendPayload(target, Payload.fromBytes(bytes))
+    suspend fun send(packet: NetworkPacket) {
+        wsSession?.send(Frame.Text(Json.encodeToString(packet)))
     }
 
     fun disconnect() {
-        client.stopDiscovery()
-        client.stopAllEndpoints()
-        hostEndpointId = null
+        discoveryListener?.let { runCatching { nsdManager.stopServiceDiscovery(it) } }
+        httpClient.close()
     }
 }`,
   },
   {
-    path: 'app/src/main/java/com/ipl/auctionsim/ui/Screens.kt',
-    category: '6. Compose UI Screens',
-    content: `package com.ipl.auctionsim.ui
+    path: 'app/src/main/java/com/ipl/auctionsim/engine/AuctionEngine.kt',
+    category: '4. Auction & Bot AI',
+    content: `package com.ipl.auctionsim.engine
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
+import com.ipl.auctionsim.model.*
+import kotlin.math.max
+import kotlin.math.roundToInt
+
+object AuctionEngine {
+    fun roundCr(v: Double): Double = (v * 100.0).roundToInt() / 100.0
+    fun getBidIncrement(curr: Double): Double = when { curr < 1.0 -> 0.10; curr < 5.0 -> 0.25; else -> 0.50 }
+    fun getNextBid(curr: Double, leaderId: String?): Double = if (leaderId == null) roundCr(curr) else roundCr(curr + getBidIncrement(curr))
+
+    fun requiredBowlersCount(mode: GameMode): Int =
+        kotlin.math.ceil(mode.oversPerInnings.toDouble() / mode.maxOversPerBowler).toInt()
+
+    fun validateBid(franchise: Franchise, player: Player, nextBid: Double, leaderId: String?, mode: GameMode): Result<Unit> {
+        if (leaderId == franchise.id) return Result.failure(IllegalStateException("Highest bidder"))
+        if (franchise.squad.size >= mode.maxSquad) return Result.failure(IllegalStateException("Squad full"))
+        if (player.isOverseas && franchise.overseasCount >= mode.maxOverseasSquad) return Result.failure(IllegalStateException("Overseas cap"))
+        if (!franchise.hasWicketkeeper && player.role != PlayerRole.WK && (mode.minSquad - franchise.squad.size) <= 1) {
+            return Result.failure(IllegalStateException("Final mandatory slot reserved for WK"))
+        }
+        if (player.role == PlayerRole.WK) {
+            val nonWkCount = franchise.squad.count { it.player.role != PlayerRole.WK }
+            val remainingAfter = max(0, mode.maxSquad - (franchise.squad.size + 1))
+            if (nonWkCount + remainingAfter < requiredBowlersCount(mode)) {
+                return Result.failure(IllegalStateException("Reserve slots for non-WK bowlers"))
+            }
+        }
+        val reserve = roundCr(max(0, mode.minSquad - (franchise.squad.size + 1)) * 0.20)
+        if (roundCr(franchise.purseRemainingCr - nextBid) < reserve) return Result.failure(IllegalStateException("Purse reserve lock"))
+        return Result.success(Unit)
+    }
+
+    fun isHumanSkipConsensusReached(franchises: List<Franchise>, skippedIds: Set<String>): Boolean {
+        val humans = franchises.filter { !it.isBot }
+        return humans.all { it.id in skippedIds }
+    }
+
+    fun resolveViaBotsOrUnsold(
+        franchises: List<Franchise>,
+        player: Player,
+        mode: GameMode,
+        botCaps: Map<String, Double>
+    ): Pair<String?, Double> {
+        val eligible = franchises.filter { f ->
+            f.isBot && validateBid(f, player, player.basePriceCr, null, mode).isSuccess && (botCaps[f.id] ?: 0.0) >= player.basePriceCr
+        }.sortedByDescending { botCaps[it.id] ?: 0.0 }
+        if (eligible.isEmpty()) return null to 0.0
+        val winner = eligible.first()
+        val runnerUpCap = eligible.getOrNull(1)?.let { botCaps[it.id] } ?: player.basePriceCr
+        var price = player.basePriceCr
+        val winCap = botCaps[winner.id] ?: player.basePriceCr
+        while (price < runnerUpCap && price < winCap) {
+            val step = getNextBid(price, winner.id)
+            if (step > winCap || validateBid(winner, player, step, null, mode).isFailure) break
+            price = step
+        }
+        return winner.id to price
+    }
+}`,
+  },
+  {
+    path: 'app/src/main/java/com/ipl/auctionsim/engine/MatchAndTournament.kt',
+    category: '5. Match & Playoffs',
+    content: `package com.ipl.auctionsim.engine
+
 import com.ipl.auctionsim.model.*
 
-private val MidnightNavy = Color(0xFF0B1021)
-private val StadiumSlate = Color(0xFF111830)
-private val MetallicGold = Color(0xFFD4AF37)
-private val ElectricCyan = Color(0xFF00E5FF)
-
-@Composable
-fun HomeScreen(onHostRoom: () -> Unit, onJoinRoom: () -> Unit) {
-    Column(
-        modifier = Modifier.fillMaxSize().background(MidnightNavy).padding(24.dp),
-        verticalArrangement = Arrangement.Center
-    ) {
-        Text("IPL STRATEGIC AUCTION", style = MaterialTheme.typography.displaySmall, color = Color.White, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(8.dp))
-        Text("Offline P2P_STAR · RAM-Only Lifecycle", color = ElectricCyan)
-        Spacer(Modifier.height(24.dp))
-        Button(onClick = onHostRoom, colors = ButtonDefaults.buttonColors(containerColor = MetallicGold, contentColor = MidnightNavy)) {
-            Text("Host Room", fontWeight = FontWeight.Bold)
-        }
-        Spacer(Modifier.height(12.dp))
-        OutlinedButton(onClick = onJoinRoom) { Text("Join Room", color = ElectricCyan) }
+object TournamentScheduler {
+    /**
+     * Compulsory Top-4 Playoffs across ALL 3 Modes (Blitz 12ov, Standard 16ov, Super Realistic 20ov):
+     * Qualifier 1 (1v2), Eliminator (3v4), Qualifier 2 (Loser Q1 vs Winner Elim), Grand Final.
+     */
+    fun buildPlayoffs(pointsTable: List<PointsRow>): List<Pair<String, Pair<String, String>>> {
+        if (pointsTable.size < 4) return emptyList()
+        return listOf(
+            "QUALIFIER_1" to (pointsTable[0].franchiseId to pointsTable[1].franchiseId),
+            "ELIMINATOR" to (pointsTable[2].franchiseId to pointsTable[3].franchiseId)
+        )
     }
 }
 
-@Composable
-fun AuctionArenaScreen(
-    player: Player,
-    currentBidCr: Double,
-    secondsRemaining: Int,
-    canBid: Boolean,
-    lockReason: String?,
-    onBid: () -> Unit
-) {
-    Column(modifier = Modifier.fillMaxSize().background(MidnightNavy).padding(20.dp)) {
-        Card(colors = CardDefaults.cardColors(containerColor = StadiumSlate), modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(20.dp)) {
-                Text("\${player.role} · \${player.nationality}", color = ElectricCyan)
-                Text(player.name, style = MaterialTheme.typography.headlineLarge, color = Color.White, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(12.dp))
-                // Strictly render publicStats only — hiddenEngine never exposed
-                Text("Runs: \${player.publicStats.runs ?: "-"}  SR: \${player.publicStats.strikeRate ?: "-"}", color = Color.LightGray)
-                Text("Wickets: \${player.publicStats.wickets ?: "-"}  Econ: \${player.publicStats.economy ?: "-"}", color = Color.LightGray)
-                Spacer(Modifier.height(16.dp))
-                Text("Bid: ₹\${"%.2f".format(currentBidCr)} Cr · Timer: \${secondsRemaining}s", color = MetallicGold, fontWeight = FontWeight.Bold)
+object InteractiveBowlingAndToss {
+    fun canBowlOver(bowler: BowlingLine, innings: InningsState): Result<Unit> {
+        if (bowler.isDesignatedWk || bowler.playerId == innings.designatedWkId || bowler.role == PlayerRole.WK) {
+            return Result.failure(IllegalStateException("WK - Cannot Bowl"))
+        }
+        if (bowler.balls >= innings.maxOversPerBowler * 6) {
+            return Result.failure(IllegalStateException("Max 3 Ov"))
+        }
+        if (innings.lastBowlerId == bowler.playerId) {
+            return Result.failure(IllegalStateException("Consecutive Over"))
+        }
+        return Result.success(Unit)
+    }
+}
+
+object InteractiveImpactSub {
+    fun canSwap(
+        innings: InningsState,
+        subIn: Player,
+        replaceId: String,
+        activePlayers: List<Player>,
+        mode: GameMode,
+        isBowlingSide: Boolean
+    ): Result<Unit> {
+        val out = activePlayers.find { it.id == replaceId } ?: return Result.failure(IllegalArgumentException("Not in active lineup"))
+        val nextOvs = activePlayers.count { it.isOverseas } - (if (out.isOverseas) 1 else 0) + (if (subIn.isOverseas) 1 else 0)
+        if (nextOvs > mode.maxOverseasXI) return Result.failure(IllegalStateException("Exceeds overseas cap"))
+        if (isBowlingSide) {
+            val bowl = innings.bowlingCard.find { it.playerId == replaceId }
+            if (bowl != null && bowl.balls >= mode.maxOversPerBowler * 6) {
+                return Result.failure(IllegalStateException("Bowler already bowled full quota"))
             }
         }
-        Spacer(Modifier.height(16.dp))
-        Button(onClick = onBid, enabled = canBid, modifier = Modifier.fillMaxWidth().height(52.dp)) {
-            Text(lockReason ?: "Place Bid")
-        }
+        return Result.success(Unit)
     }
 }`,
   },

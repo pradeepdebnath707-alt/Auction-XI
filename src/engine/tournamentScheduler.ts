@@ -2,6 +2,7 @@ import {
   autoSelectLineup,
   computeMatchResult,
   createInitialInnings,
+  decideBotToss,
   simulateFullInnings,
 } from './matchSimulator';
 import {
@@ -9,37 +10,56 @@ import {
   GameModeSpec,
   InningsState,
   MatchFixture,
+  OrangeCapRow,
   PointsRow,
+  PurpleCapRow,
+  SquadPlayerTournamentStat,
 } from './types';
 
+/**
+ * Generates league fixtures matching `matchesPerTeam` cleanly across all franchises
+ * (e.g. Blitz 2-3 matches/team, Standard min 4 matches/team, Super Realistic full rounds).
+ */
 export function generateLeagueSchedule(
   franchises: Franchise[],
-  rounds: 1 | 2,
+  matchesPerTeam: number,
 ): MatchFixture[] {
+  const n = franchises.length;
+  if (n < 2) return [];
+
+  // Standard circle-method round-robin generator (n is always even: 4, 6, 8, 10)
   const fixtures: MatchFixture[] = [];
+  const teams = [...franchises];
+  const fixed = teams[0];
+  let rotating = teams.slice(1);
   let matchNum = 1;
 
-  for (let r = 0; r < rounds; r++) {
-    for (let i = 0; i < franchises.length; i++) {
-      for (let j = i + 1; j < franchises.length; j++) {
-        const home = r % 2 === 0 ? franchises[i] : franchises[j];
-        const away = r % 2 === 0 ? franchises[j] : franchises[i];
-        fixtures.push({
-          id: `match_${matchNum}`,
-          stage: 'LEAGUE',
-          label: `Match ${matchNum}`,
-          homeFranchiseId: home.id,
-          awayFranchiseId: away.id,
-          completed: false,
-          winnerId: null,
-          resultSummary: null,
-          innings1: null,
-          innings2: null,
-        });
-        matchNum++;
-      }
+  for (let round = 0; round < matchesPerTeam; round++) {
+    const circle = [fixed, ...rotating];
+    const half = circle.length / 2;
+    for (let i = 0; i < half; i++) {
+      const a = circle[i];
+      const b = circle[circle.length - 1 - i];
+      const home = round % 2 === 0 ? a : b;
+      const away = round % 2 === 0 ? b : a;
+      fixtures.push({
+        id: `match_${matchNum}`,
+        stage: 'LEAGUE',
+        label: `Match ${matchNum}`,
+        homeFranchiseId: home.id,
+        awayFranchiseId: away.id,
+        completed: false,
+        winnerId: null,
+        resultSummary: null,
+        innings1: null,
+        innings2: null,
+      });
+      matchNum++;
     }
+    // Rotate clockwise
+    rotating = [rotating[rotating.length - 1], ...rotating.slice(0, -1)];
   }
+
   return fixtures;
 }
 
@@ -74,7 +94,6 @@ export function calculatePointsTable(
     const applyInnings = (inn: InningsState) => {
       const batRow = rows.get(inn.battingFranchiseId);
       const bowlRow = rows.get(inn.bowlingFranchiseId);
-      // Official cricket NRR rule: if all out, full quota of 120 balls counts
       const effectiveBalls =
         inn.wickets >= inn.maxWickets ? inn.maxOvers * 6 : inn.ballsBowled;
 
@@ -126,10 +145,15 @@ export function calculatePointsTable(
   );
 }
 
+/**
+ * Compulsory Top-4 IPL Playoffs across ALL 3 modes:
+ * Qualifier 1 (1st vs 2nd), Eliminator (3rd vs 4th),
+ * Qualifier 2 (Loser Q1 vs Winner Eliminator), and Grand Final.
+ */
 export function advancePlayoffBracket(
   fixtures: MatchFixture[],
   pointsTable: PointsRow[],
-  mode: GameModeSpec,
+  _mode: GameModeSpec,
 ): MatchFixture[] {
   const leagueFixtures = fixtures.filter((f) => f.stage === 'LEAGUE');
   if (leagueFixtures.some((f) => !f.completed)) {
@@ -137,28 +161,6 @@ export function advancePlayoffBracket(
   }
 
   const next = [...fixtures];
-
-  if (!mode.hasFullPlayoffs) {
-    // Blitz & Standard: Top 2 meet in Final
-    const hasFinal = next.some((f) => f.stage === 'FINAL');
-    if (!hasFinal && pointsTable.length >= 2) {
-      next.push({
-        id: 'match_final',
-        stage: 'FINAL',
-        label: 'Grand Final',
-        homeFranchiseId: pointsTable[0].franchiseId,
-        awayFranchiseId: pointsTable[1].franchiseId,
-        completed: false,
-        winnerId: null,
-        resultSummary: null,
-        innings1: null,
-        innings2: null,
-      });
-    }
-    return next;
-  }
-
-  // Super Realistic Mode: Qualifier 1 (1v2), Eliminator (3v4), Qualifier 2, Final
   const q1 = next.find((f) => f.stage === 'QUALIFIER_1');
   const elim = next.find((f) => f.stage === 'ELIMINATOR');
 
@@ -243,31 +245,59 @@ export function simulateFixtureInstant(
   const homeLineup = autoSelectLineup(home, mode);
   const awayLineup = autoSelectLineup(away, mode);
 
-  const inn1Init = createInitialInnings(home, away, homeLineup, awayLineup, 20);
+  const tossWinner = rng() < 0.5 ? home : away;
+  const tossLoser = tossWinner.id === home.id ? away : home;
+  const winnerLineup = tossWinner.id === home.id ? homeLineup : awayLineup;
+  const tossDecision = decideBotToss(tossWinner, tossLoser, winnerLineup);
+
+  const firstTeam =
+    tossDecision === 'BAT' ? tossWinner : tossLoser;
+  const secondTeam =
+    firstTeam.id === home.id ? away : home;
+  const firstLineup = firstTeam.id === home.id ? homeLineup : awayLineup;
+  const secondLineup = secondTeam.id === home.id ? homeLineup : awayLineup;
+
+  const inn1Init = createInitialInnings(
+    firstTeam,
+    secondTeam,
+    firstLineup,
+    secondLineup,
+    mode,
+  );
   const inn1 = simulateFullInnings(
     inn1Init,
     1,
-    home,
-    away,
-    homeLineup,
+    firstTeam,
+    secondTeam,
+    firstLineup,
     null,
     rng,
   );
 
-  const inn2Init = createInitialInnings(away, home, awayLineup, homeLineup, 20);
+  const inn2Init = createInitialInnings(
+    secondTeam,
+    firstTeam,
+    secondLineup,
+    firstLineup,
+    mode,
+  );
   const inn2 = simulateFullInnings(
     inn2Init,
     2,
-    away,
-    home,
-    awayLineup,
+    secondTeam,
+    firstTeam,
+    secondLineup,
     inn1.runs + 1,
     rng,
   );
 
-  const res = computeMatchResult(home, away, inn1, inn2);
+  const res = computeMatchResult(firstTeam, secondTeam, inn1, inn2);
   return {
     ...fixture,
+    tossWinnerId: tossWinner.id,
+    tossDecision,
+    firstInningsTeamId: firstTeam.id,
+    secondInningsTeamId: secondTeam.id,
     completed: true,
     winnerId: res.winnerId,
     resultSummary: res.resultSummary,
@@ -276,75 +306,178 @@ export function simulateFixtureInstant(
   };
 }
 
-export interface CapLeader {
-  playerId: string;
-  playerName: string;
-  franchiseName: string;
-  total: number;
+export interface TournamentLeaderboards {
+  orangeCapList: OrangeCapRow[];
+  purpleCapList: PurpleCapRow[];
+  squadStats: SquadPlayerTournamentStat[];
 }
 
-export function computeTournamentCaps(
+export function computeTournamentLeaderboards(
   fixtures: MatchFixture[],
   franchises: Franchise[],
-): { orangeCap: CapLeader | null; purpleCap: CapLeader | null } {
-  const runsMap = new Map<string, { name: string; franchiseName: string; total: number }>();
-  const wicketsMap = new Map<string, { name: string; franchiseName: string; total: number }>();
-
+): TournamentLeaderboards {
   const getFranchiseName = (id: string) =>
     franchises.find((f) => f.id === id)?.name ?? 'Franchise';
+
+  const batMap = new Map<
+    string,
+    {
+      playerName: string;
+      franchiseId: string;
+      franchiseName: string;
+      matches: Set<string>;
+      innings: number;
+      runs: number;
+      balls: number;
+      highestScore: number;
+    }
+  >();
+
+  const bowlMap = new Map<
+    string,
+    {
+      playerName: string;
+      franchiseId: string;
+      franchiseName: string;
+      matches: Set<string>;
+      oversBalls: number;
+      runsConceded: number;
+      wickets: number;
+      bestWickets: number;
+      bestRuns: number;
+    }
+  >();
 
   for (const fx of fixtures) {
     if (!fx.completed) continue;
     for (const inn of [fx.innings1, fx.innings2]) {
       if (!inn) continue;
-      const batTeam = getFranchiseName(inn.battingFranchiseId);
-      const bowlTeam = getFranchiseName(inn.bowlingFranchiseId);
+      const batFranchiseName = getFranchiseName(inn.battingFranchiseId);
+      const bowlFranchiseName = getFranchiseName(inn.bowlingFranchiseId);
 
       for (const b of inn.battingCard) {
-        const prev = runsMap.get(b.playerId) ?? {
-          name: b.name,
-          franchiseName: batTeam,
-          total: 0,
+        const entry = batMap.get(b.playerId) ?? {
+          playerName: b.name,
+          franchiseId: inn.battingFranchiseId,
+          franchiseName: batFranchiseName,
+          matches: new Set<string>(),
+          innings: 0,
+          runs: 0,
+          balls: 0,
+          highestScore: 0,
         };
-        prev.total += b.runs;
-        runsMap.set(b.playerId, prev);
+        entry.matches.add(fx.id);
+        if (b.balls > 0 || b.out) {
+          entry.innings += 1;
+        }
+        entry.runs += b.runs;
+        entry.balls += b.balls;
+        if (b.runs > entry.highestScore) {
+          entry.highestScore = b.runs;
+        }
+        batMap.set(b.playerId, entry);
       }
 
       for (const bw of inn.bowlingCard) {
-        const prev = wicketsMap.get(bw.playerId) ?? {
-          name: bw.name,
-          franchiseName: bowlTeam,
-          total: 0,
+        const entry = bowlMap.get(bw.playerId) ?? {
+          playerName: bw.name,
+          franchiseId: inn.bowlingFranchiseId,
+          franchiseName: bowlFranchiseName,
+          matches: new Set<string>(),
+          oversBalls: 0,
+          runsConceded: 0,
+          wickets: 0,
+          bestWickets: 0,
+          bestRuns: 999,
         };
-        prev.total += bw.wickets;
-        wicketsMap.set(bw.playerId, prev);
+        entry.matches.add(fx.id);
+        entry.oversBalls += bw.oversBalls;
+        entry.runsConceded += bw.runsConceded;
+        entry.wickets += bw.wickets;
+        if (
+          bw.wickets > entry.bestWickets ||
+          (bw.wickets === entry.bestWickets && bw.runsConceded < entry.bestRuns)
+        ) {
+          entry.bestWickets = bw.wickets;
+          entry.bestRuns = bw.runsConceded;
+        }
+        bowlMap.set(bw.playerId, entry);
       }
     }
   }
 
-  let orangeCap: CapLeader | null = null;
-  for (const [playerId, v] of runsMap.entries()) {
-    if (!orangeCap || v.total > orangeCap.total) {
-      orangeCap = {
-        playerId,
-        playerName: v.name,
-        franchiseName: v.franchiseName,
-        total: v.total,
-      };
+  const orangeCapList: OrangeCapRow[] = Array.from(batMap.entries())
+    .map(([playerId, v]) => ({
+      playerId,
+      playerName: v.playerName,
+      franchiseId: v.franchiseId,
+      franchiseName: v.franchiseName,
+      matches: v.matches.size,
+      innings: v.innings,
+      runs: v.runs,
+      balls: v.balls,
+      highestScore: v.highestScore,
+      strikeRate:
+        v.balls > 0 ? Math.round((v.runs / v.balls) * 1000) / 10 : 0,
+    }))
+    .sort((a, b) => b.runs - a.runs || b.strikeRate - a.strikeRate);
+
+  const purpleCapList: PurpleCapRow[] = Array.from(bowlMap.entries())
+    .filter(([, v]) => v.oversBalls > 0)
+    .map(([playerId, v]) => ({
+      playerId,
+      playerName: v.playerName,
+      franchiseId: v.franchiseId,
+      franchiseName: v.franchiseName,
+      matches: v.matches.size,
+      oversBalls: v.oversBalls,
+      runsConceded: v.runsConceded,
+      wickets: v.wickets,
+      economy:
+        v.oversBalls > 0
+          ? Math.round((v.runsConceded / (v.oversBalls / 6)) * 100) / 100
+          : 0,
+      bestWickets: v.bestWickets,
+      bestRuns: v.bestRuns === 999 ? 0 : v.bestRuns,
+    }))
+    .sort((a, b) => b.wickets - a.wickets || a.economy - b.economy);
+
+  const squadStats: SquadPlayerTournamentStat[] = [];
+  for (const f of franchises) {
+    for (const s of f.squad) {
+      const bat = batMap.get(s.player.id);
+      const bowl = bowlMap.get(s.player.id);
+      const runs = bat?.runs ?? 0;
+      const balls = bat?.balls ?? 0;
+      const wickets = bowl?.wickets ?? 0;
+      const oversBalls = bowl?.oversBalls ?? 0;
+      const econ =
+        oversBalls > 0
+          ? Math.round(((bowl?.runsConceded ?? 0) / (oversBalls / 6)) * 100) / 100
+          : 0;
+      const matchesSet = new Set<string>([
+        ...(bat ? Array.from(bat.matches) : []),
+        ...(bowl ? Array.from(bowl.matches) : []),
+      ]);
+      const mvpPoints = Math.round((runs * 1.0 + wickets * 25) * 10) / 10;
+
+      squadStats.push({
+        playerId: s.player.id,
+        playerName: s.player.name,
+        role: s.player.role,
+        isOverseas: s.player.isOverseas,
+        franchiseId: f.id,
+        matches: matchesSet.size,
+        runs,
+        balls,
+        strikeRate: balls > 0 ? Math.round((runs / balls) * 1000) / 10 : 0,
+        wickets,
+        oversBalls,
+        economy: econ,
+        mvpPoints,
+      });
     }
   }
 
-  let purpleCap: CapLeader | null = null;
-  for (const [playerId, v] of wicketsMap.entries()) {
-    if (!purpleCap || v.total > purpleCap.total) {
-      purpleCap = {
-        playerId,
-        playerName: v.name,
-        franchiseName: v.franchiseName,
-        total: v.total,
-      };
-    }
-  }
-
-  return { orangeCap, purpleCap };
+  return { orangeCapList, purpleCapList, squadStats };
 }

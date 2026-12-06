@@ -26,7 +26,10 @@ export const HostSetupScreen: React.FC<HostSetupScreenProps> = ({
   const [roomPin, setRoomPin] = useState<string>('1234');
   const [franchiseName, setFranchiseName] = useState<string>('Mumbai Mavericks');
   const [totalTeams, setTotalTeams] = useState<4 | 6 | 8 | 10>(4);
+  const [botAllowance, setBotAllowance] = useState<number>(3);
   const [mode, setMode] = useState<GameModeId>('BLITZ');
+  const [blitzMatches, setBlitzMatches] = useState<2 | 3>(2);
+  const [standardMatches, setStandardMatches] = useState<number>(4);
   const [leagueRounds, setLeagueRounds] = useState<1 | 2>(1);
   const [selectedEras, setSelectedEras] = useState<EraPool[]>(ALL_ERAS);
   const [error, setError] = useState<string | null>(null);
@@ -37,6 +40,11 @@ export const HostSetupScreen: React.FC<HostSetupScreenProps> = ({
     () => filterAndDeduplicatePool(selectedEras).length,
     [selectedEras],
   );
+
+  const handleTotalTeamsChange = (count: 4 | 6 | 8 | 10) => {
+    setTotalTeams(count);
+    setBotAllowance((prev) => Math.min(prev, count - 1));
+  };
 
   const toggleEra = (era: EraPool) => {
     setError(null);
@@ -52,6 +60,13 @@ export const HostSetupScreen: React.FC<HostSetupScreenProps> = ({
     );
   };
 
+  const computedMatchesPerTeam =
+    mode === 'BLITZ'
+      ? blitzMatches
+      : mode === 'STANDARD'
+        ? Math.max(4, standardMatches)
+        : (totalTeams - 1) * leagueRounds;
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!franchiseName.trim()) {
@@ -66,23 +81,30 @@ export const HostSetupScreen: React.FC<HostSetupScreenProps> = ({
       setError('Select at least one IPL Era pool.');
       return;
     }
+    if (mode === 'STANDARD' && standardMatches < 4) {
+      setError('Standard Mode requires a minimum of 4 league matches per team.');
+      return;
+    }
     onCreateRoom({
       roomId,
       roomPin,
       hostFranchiseName: franchiseName.trim(),
       totalTeams,
+      botAllowance,
       mode,
       selectedEras,
+      matchesPerTeam: computedMatchesPerTeam,
       leagueRounds: mode === 'SUPER_REALISTIC' ? leagueRounds : 1,
       rtmEnabled: false,
     });
   };
 
   const selectedSpec = GAME_MODES[mode];
+  const humanSlots = totalTeams - botAllowance;
 
   return (
     <main className="min-h-screen bg-[#0B1021] text-slate-100 px-6 py-8 sm:px-10">
-      <div className="mx-auto max-w-[1040px]">
+      <div className="mx-auto max-w-[1060px]">
         <div className="mb-6 flex items-center justify-between">
           <button
             type="button"
@@ -93,7 +115,7 @@ export const HostSetupScreen: React.FC<HostSetupScreenProps> = ({
             <span>Back</span>
           </button>
           <span className="text-xs font-medium text-slate-400">
-            No RTM · Ephemeral RAM Session
+            Wi-Fi LAN NSD · No RTM · Ephemeral RAM Session
           </span>
         </div>
 
@@ -101,11 +123,11 @@ export const HostSetupScreen: React.FC<HostSetupScreenProps> = ({
           Host Strategic Room
         </h1>
         <p className="text-sm text-slate-400 mb-8">
-          Configure local P2P room credentials, franchise count, tournament format, and deduplicated era pools.
+          Configure local LAN room credentials, team count, explicit AI Bot allowance, match format, and deduplicated era pools.
         </p>
 
-        <form onSubmit={handleSubmit} className="space-y-8">
-          {/* Room Identity & Teams */}
+        <form onSubmit={handleSubmit} className="space-y-6">
+          {/* Room Identity */}
           <div className="grid grid-cols-1 gap-6 rounded-xl border border-white/10 bg-[#111830] p-6 md:grid-cols-3">
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">
@@ -170,22 +192,20 @@ export const HostSetupScreen: React.FC<HostSetupScreenProps> = ({
             </div>
           </div>
 
-          {/* Total Teams Selector */}
-          <div className="rounded-xl border border-white/10 bg-[#111830] p-6">
-            <div className="flex flex-wrap items-center justify-between gap-4 mb-4">
-              <div>
-                <h2 className="text-base font-bold text-white">Total Teams</h2>
-                <p className="text-xs text-slate-400">
-                  Unclaimed slots are automatically filled by smart local AI Bot franchises.
-                </p>
-              </div>
-              <div className="flex items-center gap-2 rounded-lg bg-[#0B1021] p-1 border border-white/10">
+          {/* Total Teams & Explicit Bot Allowance */}
+          <div className="grid grid-cols-1 gap-6 rounded-xl border border-white/10 bg-[#111830] p-6 md:grid-cols-2">
+            <div>
+              <h2 className="text-base font-bold text-white mb-1">Total Teams</h2>
+              <p className="text-xs text-slate-400 mb-3">
+                Select league size (4 to 10 franchises).
+              </p>
+              <div className="flex flex-wrap items-center gap-2 rounded-lg bg-[#0B1021] p-1 border border-white/10">
                 {([4, 6, 8, 10] as const).map((count) => (
                   <button
                     key={count}
                     type="button"
-                    onClick={() => setTotalTeams(count)}
-                    className={`min-w-[64px] rounded-md px-3.5 py-2 text-sm font-bold tabular-nums transition-colors ${
+                    onClick={() => handleTotalTeamsChange(count)}
+                    className={`flex-1 min-w-[68px] rounded-md px-3 py-2 text-xs font-bold tabular-nums transition-colors ${
                       totalTeams === count
                         ? 'bg-[#00E5FF] text-[#0B1021]'
                         : 'text-slate-300 hover:text-white'
@@ -196,11 +216,39 @@ export const HostSetupScreen: React.FC<HostSetupScreenProps> = ({
                 ))}
               </div>
             </div>
+
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <h2 className="text-base font-bold text-white">Bot Allowance</h2>
+                <span className="font-mono-num text-xs font-bold text-[#D4AF37]">
+                  {botAllowance} AI Bots · {humanSlots} Human{humanSlots > 1 ? 's' : ''}
+                </span>
+              </div>
+              <p className="text-xs text-slate-400 mb-3">
+                Choose 0 to {totalTeams - 1} AI Bot franchises alongside human LAN players.
+              </p>
+              <div className="flex items-center gap-3">
+                <input
+                  type="range"
+                  aria-label="Bot Allowance"
+                  min={0}
+                  max={totalTeams - 1}
+                  value={botAllowance}
+                  onChange={(e) => setBotAllowance(Number(e.target.value))}
+                  className="flex-1 accent-[#D4AF37]"
+                />
+                <span className="w-14 rounded-lg border border-white/10 bg-[#0B1021] py-1.5 text-center font-mono-num text-sm font-bold text-white">
+                  {botAllowance}
+                </span>
+              </div>
+            </div>
           </div>
 
-          {/* Game Mode Selector */}
+          {/* Game Mode & League Matches Config */}
           <div className="space-y-3">
-            <h2 className="text-base font-bold text-white">Game Mode</h2>
+            <h2 className="text-base font-bold text-white">
+              Game Mode &amp; Compulsory Playoffs
+            </h2>
             <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
               {(Object.keys(GAME_MODES) as GameModeId[]).map((mId) => {
                 const spec = GAME_MODES[mId];
@@ -228,50 +276,106 @@ export const HostSetupScreen: React.FC<HostSetupScreenProps> = ({
                         ₹{spec.startingPurseCr} Cr
                       </span>
                     </div>
-                    <p className="text-xs text-slate-300 mb-3">
+                    <p className="text-xs text-slate-300 mb-2">
                       {spec.minSquadSize === spec.maxSquadSize
                         ? `${spec.minSquadSize} Players`
                         : `${spec.minSquadSize}–${spec.maxSquadSize} Players`}{' '}
-                      · Playing {spec.playingCount} + Impact Sub
+                      · Playing {spec.playingCount} + Subs
                     </p>
-                    <p className="text-xs text-slate-400">
+                    <p className="text-xs text-slate-400 mb-2">
                       Max {spec.maxOverseasSquad} Overseas ({spec.maxOverseasPlaying} in XI) ·{' '}
                       {spec.bidTimerSeconds}s Bid Timer
                     </p>
-                    <p className="mt-2 text-xs text-[#00E5FF]">
-                      {spec.leagueRoundsDescription}
-                    </p>
+                    <p className="text-xs text-[#00E5FF]">{spec.formatSummary}</p>
                   </button>
                 );
               })}
             </div>
 
-            {mode === 'SUPER_REALISTIC' && (
-              <div className="flex items-center justify-between rounded-xl border border-white/10 bg-[#111830] px-5 py-3.5">
-                <span className="text-sm font-medium text-slate-200">
-                  Super Realistic League Rounds
-                </span>
+            {/* Mode-Specific League Matches Selector */}
+            <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-white/10 bg-[#111830] px-5 py-4">
+              <div>
+                <div className="text-sm font-bold text-white">
+                  League Matches per Team
+                </div>
+                <div className="text-xs text-slate-400">
+                  {mode === 'BLITZ'
+                    ? 'Blitz requires 2 or 3 league matches per franchise before Top-4 Playoffs.'
+                    : mode === 'STANDARD'
+                      ? 'Standard requires a minimum of 4 compulsory league matches per franchise.'
+                      : 'Configure Single or Double round-robin before Top-4 Playoffs.'}
+                </div>
+              </div>
+
+              {mode === 'BLITZ' && (
+                <div className="flex items-center gap-2 rounded-lg bg-[#0B1021] p-1 border border-white/10">
+                  {([2, 3] as const).map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => setBlitzMatches(m)}
+                      className={`rounded-md px-4 py-1.5 text-xs font-bold ${
+                        blitzMatches === m
+                          ? 'bg-[#D4AF37] text-[#0B1021]'
+                          : 'text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      {m} Matches / Team
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {mode === 'STANDARD' && (
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setStandardMatches((v) => Math.max(4, v - 1))}
+                    className="h-9 w-9 rounded-lg border border-white/10 bg-[#0B1021] text-sm font-bold text-white"
+                  >
+                    -
+                  </button>
+                  <span className="font-mono-num text-sm font-bold text-[#D4AF37]">
+                    {standardMatches} Matches / Team (min 4)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setStandardMatches((v) =>
+                        Math.min(Math.max(4, (totalTeams - 1) * 2), v + 1),
+                      )
+                    }
+                    className="h-9 w-9 rounded-lg border border-white/10 bg-[#0B1021] text-sm font-bold text-white"
+                  >
+                    +
+                  </button>
+                </div>
+              )}
+
+              {mode === 'SUPER_REALISTIC' && (
                 <div className="flex items-center gap-2 rounded-lg bg-[#0B1021] p-1 border border-white/10">
                   {([1, 2] as const).map((r) => (
                     <button
                       key={r}
                       type="button"
                       onClick={() => setLeagueRounds(r)}
-                      className={`rounded-md px-3 py-1.5 text-xs font-bold ${
+                      className={`rounded-md px-3.5 py-1.5 text-xs font-bold ${
                         leagueRounds === r
                           ? 'bg-[#D4AF37] text-[#0B1021]'
                           : 'text-slate-300 hover:text-white'
                       }`}
                     >
-                      {r === 1 ? 'Single Round-Robin' : 'Double Round-Robin'}
+                      {r === 1
+                        ? `Single Round (${totalTeams - 1} each)`
+                        : `Double Round (${(totalTeams - 1) * 2} each)`}
                     </button>
                   ))}
                 </div>
-              </div>
-            )}
+              )}
+            </div>
           </div>
 
-          {/* Era / Year Pool Filter */}
+          {/* Era Pool Filter */}
           <div className="rounded-xl border border-white/10 bg-[#111830] p-6">
             <div className="flex flex-wrap items-center justify-between gap-4 mb-4">
               <div>
@@ -279,7 +383,7 @@ export const HostSetupScreen: React.FC<HostSetupScreenProps> = ({
                   Era / Year Pool Filter
                 </h2>
                 <p className="text-xs text-slate-400">
-                  Multi-era stars are deduplicated automatically so no clones ever appear.
+                  Multi-era legends are deduplicated via master eras array in players.json.
                 </p>
               </div>
               <span className="font-mono-num text-sm font-semibold text-[#00E5FF]">
@@ -340,13 +444,14 @@ export const HostSetupScreen: React.FC<HostSetupScreenProps> = ({
 
           <div className="flex flex-wrap items-center justify-between gap-4 border-t border-white/10 pt-6">
             <div className="text-xs text-slate-400">
-              {selectedSpec.label} · {totalTeams} Franchises · ₹{selectedSpec.startingPurseCr} Cr Purse · No RTM
+              {selectedSpec.label} · {totalTeams} Teams ({botAllowance} Bots) · ₹
+              {selectedSpec.startingPurseCr} Cr · {selectedSpec.oversPerInnings} Overs · Top-4 Playoffs
             </div>
             <button
               type="submit"
               className="min-h-[48px] rounded-lg bg-[#D4AF37] px-8 py-3 text-sm font-bold tracking-wide text-[#0B1021] transition-colors hover:bg-[#E5C454] focus-visible:outline-2 focus-visible:outline-[#00E5FF]"
             >
-              Open Room Lobby
+              Open LAN Room Lobby
             </button>
           </div>
         </form>

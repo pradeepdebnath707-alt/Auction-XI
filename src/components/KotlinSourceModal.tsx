@@ -42,7 +42,7 @@ export const KotlinSourceModal: React.FC<KotlinSourceModalProps> = ({
               Android Kotlin &amp; Jetpack Compose Source
             </h2>
             <p className="text-xs text-slate-400">
-              Material 3 · kotlinx.serialization · Google Nearby Connections (Strategy.P2P_STAR)
+              Material 3 · kotlinx.serialization · Local Wi-Fi LAN (Android NSD + Ktor CIO WebSockets)
             </p>
           </div>
           <button
@@ -56,7 +56,6 @@ export const KotlinSourceModal: React.FC<KotlinSourceModalProps> = ({
         </div>
 
         <div className="flex flex-1 overflow-hidden flex-col md:flex-row">
-          {/* File Tree */}
           <nav className="w-full md:w-72 shrink-0 overflow-y-auto border-b md:border-b-0 md:border-r border-white/10 bg-[#111830]/60 p-3 space-y-1">
             {KOTLIN_DELIVERABLES.map((file) => {
               const selected = file.path === activeFile.path;
@@ -74,13 +73,14 @@ export const KotlinSourceModal: React.FC<KotlinSourceModalProps> = ({
                   <div className="text-[10px] uppercase tracking-wider text-slate-500">
                     {file.category}
                   </div>
-                  <div className="truncate font-mono">{file.path.split('/').pop()}</div>
+                  <div className="truncate font-mono">
+                    {file.path.split('/').pop()}
+                  </div>
                 </button>
               );
             })}
           </nav>
 
-          {/* Code Pane */}
           <div className="flex flex-1 flex-col overflow-hidden bg-[#0B1021]">
             <div className="flex items-center justify-between border-b border-white/10 px-5 py-2.5">
               <span className="truncate font-mono text-xs text-slate-400">

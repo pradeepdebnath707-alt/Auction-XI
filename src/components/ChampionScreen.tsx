@@ -1,13 +1,18 @@
 import React from 'react';
 import { Award, Flame, Power, Trophy } from 'lucide-react';
-import { CapLeader } from '../engine/tournamentScheduler';
-import { Franchise, MatchFixture, PointsRow } from '../engine/types';
+import {
+  Franchise,
+  MatchFixture,
+  OrangeCapRow,
+  PointsRow,
+  PurpleCapRow,
+} from '../engine/types';
 
 interface ChampionScreenProps {
   champion: Franchise;
   finalFixture: MatchFixture | undefined;
-  orangeCap: CapLeader | null;
-  purpleCap: CapLeader | null;
+  orangeCap: OrangeCapRow | null;
+  purpleCap: PurpleCapRow | null;
   pointsTable: PointsRow[];
   onWipeMemoryAndClose: () => void;
 }
@@ -61,7 +66,8 @@ export const ChampionScreen: React.FC<ChampionScreenProps> = ({
                     <div className="text-xs text-slate-400">
                       {orangeCap.franchiseName} ·{' '}
                       <span className="font-mono-num font-bold text-orange-300">
-                        {orangeCap.total} Runs
+                        {orangeCap.runs} Runs (HS {orangeCap.highestScore} · SR{' '}
+                        {orangeCap.strikeRate.toFixed(1)})
                       </span>
                     </div>
                   </>
@@ -83,7 +89,8 @@ export const ChampionScreen: React.FC<ChampionScreenProps> = ({
                     <div className="text-xs text-slate-400">
                       {purpleCap.franchiseName} ·{' '}
                       <span className="font-mono-num font-bold text-purple-300">
-                        {purpleCap.total} Wickets
+                        {purpleCap.wickets} Wickets (Best {purpleCap.bestWickets}/
+                        {purpleCap.bestRuns} · Econ {purpleCap.economy.toFixed(2)})
                       </span>
                     </div>
                   </>
@@ -126,7 +133,7 @@ export const ChampionScreen: React.FC<ChampionScreenProps> = ({
             className="inline-flex min-h-[52px] items-center gap-2.5 rounded-lg bg-rose-600 px-8 py-3 text-sm font-bold text-white transition-colors hover:bg-rose-500 focus-visible:outline-2 focus-visible:outline-[#00E5FF]"
           >
             <Power className="h-4 w-4" />
-            <span>End Room &amp; Wipe Memory</span>
+            <span>Close Room &amp; Wipe Memory</span>
           </button>
         </div>
       </div>

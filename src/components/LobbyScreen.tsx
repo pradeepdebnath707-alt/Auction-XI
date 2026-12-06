@@ -20,18 +20,20 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
 }) => {
   const modeSpec = GAME_MODES[config.mode];
 
-  // Advertise over BroadcastChannel so another browser tab can discover this room
   useEffect(() => {
     if (typeof BroadcastChannel === 'undefined') return;
-    const channel = new BroadcastChannel('ipl_auction_p2p_star');
-    channel.postMessage({ type: 'HOST_ADVERTISE', config });
+    const channel = new BroadcastChannel('ipl_auction_lan_ws');
+    channel.postMessage({ type: 'NSD_ADVERTISE', config });
     channel.onmessage = (ev) => {
-      if (ev.data?.type === 'DISCOVER_HOSTS') {
-        channel.postMessage({ type: 'HOST_ADVERTISE', config });
+      if (ev.data?.type === 'NSD_DISCOVER') {
+        channel.postMessage({ type: 'NSD_ADVERTISE', config });
       }
     };
     return () => channel.close();
   }, [config]);
+
+  const botCount = franchises.filter((f) => f.isBot).length;
+  const humanCount = franchises.length - botCount;
 
   return (
     <main className="min-h-screen bg-[#0B1021] text-slate-100 px-6 py-8 sm:px-10">
@@ -58,10 +60,11 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
         <div className="mb-8 flex flex-wrap items-end justify-between gap-6 border-b border-white/10 pb-6">
           <div>
             <h1 className="font-display text-4xl font-bold tracking-wide text-white mb-1">
-              Auction Room Lobby
+              LAN Auction Lobby
             </h1>
             <p className="text-sm text-slate-400">
-              {franchises.length} Franchises · {modeSpec.minSquadSize === modeSpec.maxSquadSize ? `${modeSpec.minSquadSize} Squad Slots` : `${modeSpec.minSquadSize}–${modeSpec.maxSquadSize} Squad Slots`} · Max {modeSpec.maxOverseasSquad} Overseas · Eras: {config.selectedEras.join(', ')}
+              {humanCount} Human · {botCount} AI Bots · {modeSpec.oversPerInnings} Overs/inn ·{' '}
+              {config.matchesPerTeam} Matches/Team + Top-4 Playoffs
             </p>
           </div>
 
@@ -96,11 +99,14 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                       {f.shortCode}
                     </div>
                     <div>
-                      <h2 className="text-base font-bold text-white">
-                        {f.name}
-                      </h2>
+                      <h2 className="text-base font-bold text-white">{f.name}</h2>
                       <p className="text-xs text-slate-400">
-                        Slot {index + 1} · {f.isBot ? 'AI Bot Franchise' : isYou ? 'You (Human)' : 'Local Player'}
+                        Slot {index + 1} ·{' '}
+                        {f.isBot
+                          ? 'AI Bot Franchise'
+                          : isYou
+                            ? 'You (Host/Client)'
+                            : 'Human LAN Seat'}
                       </p>
                     </div>
                   </div>
