@@ -1,0 +1,482 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import { useEffect, useMemo, useState } from 'react';
+import { AuctionArenaScreen } from './components/AuctionArenaScreen';
+import { ChampionScreen } from './components/ChampionScreen';
+import { HomeScreen } from './components/HomeScreen';
+import { HostSetupScreen } from './components/HostSetupScreen';
+import { JoinRoomScreen } from './components/JoinRoomScreen';
+import { KotlinSourceModal } from './components/KotlinSourceModal';
+import { LineupScreen } from './components/LineupScreen';
+import { LobbyScreen } from './components/LobbyScreen';
+import { MatchSimScreen } from './components/MatchSimScreen';
+import { TournamentHubScreen } from './components/TournamentHubScreen';
+import {
+  createInitialAuctionState,
+  createInitialFranchises,
+} from './engine/auctionEngine';
+import { autoSelectLineup } from './engine/matchSimulator';
+import {
+  advancePlayoffBracket,
+  calculatePointsTable,
+  computeTournamentCaps,
+  generateLeagueSchedule,
+  simulateFixtureInstant,
+} from './engine/tournamentScheduler';
+import {
+  ALL_ERAS,
+  AuctionState,
+  Franchise,
+  GAME_MODES,
+  MatchFixture,
+  MatchLineup,
+  RoomConfig,
+  ScreenRoute,
+} from './engine/types';
+import { soundFx } from './utils/soundFx';
+
+interface SessionState {
+  route: ScreenRoute;
+  config: RoomConfig | null;
+  franchises: Franchise[];
+  userFranchiseId: string;
+  auction: AuctionState | null;
+  fixtures: MatchFixture[];
+  activeFixtureId: string | null;
+  activeHomeLineup: MatchLineup | null;
+  activeAwayLineup: MatchLineup | null;
+}
+
+const INITIAL_SESSION: SessionState = {
+  route: 'HOME',
+  config: null,
+  franchises: [],
+  userFranchiseId: 'team_host',
+  auction: null,
+  fixtures: [],
+  activeFixtureId: null,
+  activeHomeLineup: null,
+  activeAwayLineup: null,
+};
+
+function createAutostartSession(): SessionState {
+  const cfg: RoomConfig = {
+    roomId: '7420',
+    roomPin: '1234',
+    hostFranchiseName: 'Mumbai Mavericks',
+    totalTeams: 4,
+    mode: 'BLITZ',
+    selectedEras: ALL_ERAS,
+    leagueRounds: 1,
+    rtmEnabled: false,
+  };
+  return {
+    route: 'AUCTION',
+    config: cfg,
+    franchises: createInitialFranchises(cfg),
+    userFranchiseId: 'team_host',
+    auction: createInitialAuctionState(cfg),
+    fixtures: [],
+    activeFixtureId: null,
+    activeHomeLineup: null,
+    activeAwayLineup: null,
+  };
+}
+
+export default function App() {
+  const [session, setSession] = useState<SessionState>(() => {
+    if (
+      typeof window !== 'undefined' &&
+      new URLSearchParams(window.location.search).get('autostart') === '1'
+    ) {
+      return createAutostartSession();
+    }
+    return INITIAL_SESSION;
+  });
+
+  const [muted, setMuted] = useState<boolean>(false);
+  const [showKotlinModal, setShowKotlinModal] = useState<boolean>(false);
+
+  const toggleMute = () => {
+    setMuted((prev) => {
+      const next = !prev;
+      soundFx.muted = next;
+      return next;
+    });
+  };
+
+  // Global 'M' mute key
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement
+      ) {
+        return;
+      }
+      if (e.key.toLowerCase() === 'm') {
+        toggleMute();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  // Mirror game state to document.body.dataset.state
+  useEffect(() => {
+    if (session.route === 'HOME') {
+      document.body.dataset.state = 'title';
+    } else if (session.route === 'CHAMPION') {
+      document.body.dataset.state = 'gameover';
+    } else {
+      document.body.dataset.state = 'playing';
+    }
+  }, [session.route]);
+
+  const pointsTable = useMemo(
+    () => calculatePointsTable(session.franchises, session.fixtures),
+    [session.franchises, session.fixtures],
+  );
+
+  const handleCreateRoom = (cfg: RoomConfig) => {
+    const franchises = createInitialFranchises(cfg);
+    setSession({
+      route: 'LOBBY',
+      config: cfg,
+      franchises,
+      userFranchiseId: 'team_host',
+      auction: null,
+      fixtures: [],
+      activeFixtureId: null,
+      activeHomeLineup: null,
+      activeAwayLineup: null,
+    });
+  };
+
+  const handleJoinRoom = (cfg: RoomConfig, guestName: string) => {
+    const shortCode =
+      guestName
+        .split(/\s+/)
+        .map((w) => w[0])
+        .join('')
+        .toUpperCase()
+        .slice(0, 3) || 'GST';
+    const franchises = createInitialFranchises(cfg, [
+      { name: guestName, shortCode },
+    ]);
+    setSession({
+      route: 'LOBBY',
+      config: cfg,
+      franchises,
+      userFranchiseId: 'team_guest_1',
+      auction: null,
+      fixtures: [],
+      activeFixtureId: null,
+      activeHomeLineup: null,
+      activeAwayLineup: null,
+    });
+  };
+
+  const handleStartAuction = () => {
+    if (!session.config) return;
+    setSession((prev) => ({
+      ...prev,
+      route: 'AUCTION',
+      auction: createInitialAuctionState(prev.config!),
+    }));
+  };
+
+  const handleProceedToTournament = (finalFranchises: Franchise[]) => {
+    if (!session.config) return;
+    const schedule = generateLeagueSchedule(
+      finalFranchises,
+      session.config.leagueRounds,
+    );
+    setSession((prev) => ({
+      ...prev,
+      route: 'TOURNAMENT_HUB',
+      franchises: finalFranchises,
+      fixtures: schedule,
+    }));
+  };
+
+  const handlePlayMatch = (fixture: MatchFixture) => {
+    if (!session.config) return;
+    const mode = GAME_MODES[session.config.mode];
+    const home = session.franchises.find((f) => f.id === fixture.homeFranchiseId);
+    const away = session.franchises.find((f) => f.id === fixture.awayFranchiseId);
+    if (!home || !away) return;
+
+    const userInMatch =
+      home.id === session.userFranchiseId || away.id === session.userFranchiseId;
+
+    if (userInMatch) {
+      setSession((prev) => ({
+        ...prev,
+        route: 'LINEUP',
+        activeFixtureId: fixture.id,
+      }));
+    } else {
+      // Bot vs Bot live watch
+      setSession((prev) => ({
+        ...prev,
+        route: 'MATCH_SIM',
+        activeFixtureId: fixture.id,
+        activeHomeLineup: autoSelectLineup(home, mode),
+        activeAwayLineup: autoSelectLineup(away, mode),
+      }));
+    }
+  };
+
+  const handleLockLineup = (userLineup: MatchLineup) => {
+    if (!session.config || !session.activeFixtureId) return;
+    const mode = GAME_MODES[session.config.mode];
+    const fixture = session.fixtures.find((f) => f.id === session.activeFixtureId);
+    if (!fixture) return;
+
+    const home = session.franchises.find((f) => f.id === fixture.homeFranchiseId);
+    const away = session.franchises.find((f) => f.id === fixture.awayFranchiseId);
+    if (!home || !away) return;
+
+    const homeLineup =
+      home.id === session.userFranchiseId
+        ? userLineup
+        : autoSelectLineup(home, mode);
+    const awayLineup =
+      away.id === session.userFranchiseId
+        ? userLineup
+        : autoSelectLineup(away, mode);
+
+    setSession((prev) => ({
+      ...prev,
+      route: 'MATCH_SIM',
+      activeHomeLineup: homeLineup,
+      activeAwayLineup: awayLineup,
+    }));
+  };
+
+  const applyCompletedFixture = (completed: MatchFixture) => {
+    if (!session.config) return;
+    const mode = GAME_MODES[session.config.mode];
+    setSession((prev) => {
+      const updated = prev.fixtures.map((f) =>
+        f.id === completed.id ? completed : f,
+      );
+      const table = calculatePointsTable(prev.franchises, updated);
+      const withPlayoffs = advancePlayoffBracket(updated, table, mode);
+      return {
+        ...prev,
+        route: 'TOURNAMENT_HUB',
+        fixtures: withPlayoffs,
+        activeFixtureId: null,
+        activeHomeLineup: null,
+        activeAwayLineup: null,
+      };
+    });
+  };
+
+  const handleSimSingleFixture = (fixtureId: string) => {
+    if (!session.config) return;
+    const mode = GAME_MODES[session.config.mode];
+    setSession((prev) => {
+      const updated = prev.fixtures.map((fx) =>
+        fx.id === fixtureId && !fx.completed
+          ? simulateFixtureInstant(fx, prev.franchises, mode)
+          : fx,
+      );
+      const table = calculatePointsTable(prev.franchises, updated);
+      const withPlayoffs = advancePlayoffBracket(updated, table, mode);
+      return {
+        ...prev,
+        fixtures: withPlayoffs,
+      };
+    });
+  };
+
+  const handleSimAllRemaining = () => {
+    if (!session.config) return;
+    const mode = GAME_MODES[session.config.mode];
+    setSession((prev) => {
+      let current = [...prev.fixtures];
+      let guard = 0;
+      while (current.some((f) => !f.completed) && guard < 10) {
+        guard++;
+        current = current.map((fx) =>
+          fx.completed ? fx : simulateFixtureInstant(fx, prev.franchises, mode),
+        );
+        const table = calculatePointsTable(prev.franchises, current);
+        current = advancePlayoffBracket(current, table, mode);
+      }
+      return {
+        ...prev,
+        fixtures: current,
+      };
+    });
+  };
+
+  const handleWipeMemoryAndClose = () => {
+    setSession(INITIAL_SESSION);
+  };
+
+  const activeFixture = session.fixtures.find(
+    (f) => f.id === session.activeFixtureId,
+  );
+
+  return (
+    <>
+      {session.route === 'HOME' && (
+        <HomeScreen
+          muted={muted}
+          onToggleMute={toggleMute}
+          onHostRoom={() =>
+            setSession((prev) => ({ ...prev, route: 'HOST_SETUP' }))
+          }
+          onJoinRoom={() =>
+            setSession((prev) => ({ ...prev, route: 'JOIN_ROOM' }))
+          }
+          onOpenKotlinSource={() => setShowKotlinModal(true)}
+        />
+      )}
+
+      {session.route === 'HOST_SETUP' && (
+        <HostSetupScreen
+          onBack={() => setSession(INITIAL_SESSION)}
+          onCreateRoom={handleCreateRoom}
+        />
+      )}
+
+      {session.route === 'JOIN_ROOM' && (
+        <JoinRoomScreen
+          onBack={() => setSession(INITIAL_SESSION)}
+          onJoinSuccess={handleJoinRoom}
+        />
+      )}
+
+      {session.route === 'LOBBY' && session.config && (
+        <LobbyScreen
+          config={session.config}
+          franchises={session.franchises}
+          userFranchiseId={session.userFranchiseId}
+          onLeaveRoom={handleWipeMemoryAndClose}
+          onStartAuction={handleStartAuction}
+        />
+      )}
+
+      {session.route === 'AUCTION' && session.config && session.auction && (
+        <AuctionArenaScreen
+          config={session.config}
+          franchises={session.franchises}
+          auction={session.auction}
+          userFranchiseId={session.userFranchiseId}
+          muted={muted}
+          onToggleMute={toggleMute}
+          onUpdateState={(nextAuction, nextFranchises) =>
+            setSession((prev) => ({
+              ...prev,
+              auction: nextAuction,
+              franchises: nextFranchises,
+            }))
+          }
+          onProceedToTournament={handleProceedToTournament}
+        />
+      )}
+
+      {session.route === 'TOURNAMENT_HUB' && session.config && (
+        <TournamentHubScreen
+          config={session.config}
+          franchises={session.franchises}
+          fixtures={session.fixtures}
+          pointsTable={pointsTable}
+          userFranchiseId={session.userFranchiseId}
+          onPlayMatch={handlePlayMatch}
+          onSimSingleFixture={handleSimSingleFixture}
+          onSimAllRemaining={handleSimAllRemaining}
+          onViewChampion={() => {
+            soundFx.playChampionFanfare();
+            setSession((prev) => ({ ...prev, route: 'CHAMPION' }));
+          }}
+        />
+      )}
+
+      {session.route === 'LINEUP' &&
+        session.config &&
+        activeFixture &&
+        (() => {
+          const userTeam = session.franchises.find(
+            (f) => f.id === session.userFranchiseId,
+          );
+          const oppId =
+            activeFixture.homeFranchiseId === session.userFranchiseId
+              ? activeFixture.awayFranchiseId
+              : activeFixture.homeFranchiseId;
+          const oppTeam = session.franchises.find((f) => f.id === oppId);
+          if (!userTeam || !oppTeam) return null;
+          return (
+            <LineupScreen
+              config={session.config}
+              fixture={activeFixture}
+              userFranchise={userTeam}
+              opponentFranchise={oppTeam}
+              onLockLineup={handleLockLineup}
+            />
+          );
+        })()}
+
+      {session.route === 'MATCH_SIM' &&
+        activeFixture &&
+        session.activeHomeLineup &&
+        session.activeAwayLineup &&
+        (() => {
+          const home = session.franchises.find(
+            (f) => f.id === activeFixture.homeFranchiseId,
+          );
+          const away = session.franchises.find(
+            (f) => f.id === activeFixture.awayFranchiseId,
+          );
+          if (!home || !away) return null;
+          return (
+            <MatchSimScreen
+              fixture={activeFixture}
+              homeFranchise={home}
+              awayFranchise={away}
+              homeLineup={session.activeHomeLineup}
+              awayLineup={session.activeAwayLineup}
+              muted={muted}
+              onToggleMute={toggleMute}
+              onMatchComplete={applyCompletedFixture}
+            />
+          );
+        })()}
+
+      {session.route === 'CHAMPION' &&
+        (() => {
+          const finalFx = session.fixtures.find((f) => f.stage === 'FINAL');
+          const champion =
+            session.franchises.find((f) => f.id === finalFx?.winnerId) ??
+            session.franchises[0];
+          const caps = computeTournamentCaps(
+            session.fixtures,
+            session.franchises,
+          );
+          if (!champion) return null;
+          return (
+            <ChampionScreen
+              champion={champion}
+              finalFixture={finalFx}
+              orangeCap={caps.orangeCap}
+              purpleCap={caps.purpleCap}
+              pointsTable={pointsTable}
+              onWipeMemoryAndClose={handleWipeMemoryAndClose}
+            />
+          );
+        })()}
+
+      {showKotlinModal && (
+        <KotlinSourceModal onClose={() => setShowKotlinModal(false)} />
+      )}
+    </>
+  );
+}

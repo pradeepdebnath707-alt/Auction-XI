@@ -1,0 +1,6 @@
+{
+  "name": "IPL Strategic Auction & Tournament Simulator",
+  "description": "Offline-first, stat-driven IPL strategic auction and ball-by-ball tournament simulator with smart bot bidding, dual-layer scouting stats, Impact Player tactics, and Android Jetpack Compose blueprint export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
