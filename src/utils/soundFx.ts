@@ -50,7 +50,7 @@ class SoundFxEngine {
     this.tone(720, 0.08, 'sine', 0.05, 0.04);
   }
 
-  playSoldGavel() {
+  playSoldConfirm() {
     this.tone(180, 0.14, 'square', 0.09, 0);
     this.tone(140, 0.22, 'triangle', 0.11, 0.09);
     this.tone(523.25, 0.2, 'sine', 0.07, 0.14);

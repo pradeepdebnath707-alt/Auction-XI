@@ -3,17 +3,25 @@ import assert from 'node:assert/strict';
 import {
   assignAllBotCaptains,
   autoSelectCaptain,
+  beginAuctionSet,
   buildAuctionPool,
+  createInitialAuctionState,
   createInitialFranchises,
   filterAndDeduplicatePool,
   getBasePlayers,
   getBidIncrement,
   getNextBidAmount,
   getRequiredBowlersCount,
+  resolveCurrentLot,
   switchFranchiseSelection,
   toggleHumanSkip,
   validateBid,
 } from './auctionEngine';
+import {
+  buildSetWiseAuctionPool,
+  getSetPlayersPreview,
+  groupPlayersByAuctionSet,
+} from './playerLoader';
 import {
   applyInteractiveBattingImpactSub,
   autoSelectLineup,
@@ -34,9 +42,11 @@ import {
 } from './tournamentScheduler';
 import {
   ALL_ERAS,
+  AUCTION_SET_ORDER,
   GAME_MODES,
   OFFICIAL_IPL_FRANCHISES,
   RoomConfig,
+  resolveModeSpec,
 } from './types';
 
 test('mode budgets, Blitz 7-player squad, match overs, and universal 3-over bowler cap strictly match specification', () => {
@@ -62,14 +72,73 @@ test('mode budgets, Blitz 7-player squad, match overs, and universal 3-over bowl
   assert.equal(getRequiredBowlersCount(GAME_MODES.SUPER_REALISTIC), 7);
 });
 
-test('players.json contains 30 unique iconic players with career matches and abilities', () => {
+test('curated players.json loads 560+ real IPL players with auctionSet 1..5, matches, abilities, and zero fake IDs', () => {
   const players = getBasePlayers();
-  assert.equal(players.length, 30);
-  assert.equal(filterAndDeduplicatePool(ALL_ERAS).length, 30);
+  assert.ok(players.length >= 550, `Expected 550+ curated players, got ${players.length}`);
+  assert.equal(filterAndDeduplicatePool(ALL_ERAS).length, players.length);
+  const grouped = groupPlayersByAuctionSet(players);
+  for (const setId of AUCTION_SET_ORDER) {
+    assert.ok(grouped[setId].length >= 15, `Expected ample players in set ${setId}`);
+  }
+  const seenNames = new Set<string>();
   for (const p of players) {
+    assert.ok(!p.id.startsWith('supp_'), `Unexpected supplemental dummy ID ${p.id}`);
+    assert.ok(AUCTION_SET_ORDER.includes(p.auctionSet), `Invalid auctionSet on ${p.name}`);
     assert.ok((p.publicStats.matches ?? 0) > 0, `${p.name} missing IPL matches`);
     assert.ok(p.abilities.length > 0, `${p.name} missing abilities`);
+    assert.equal(seenNames.has(p.name.toLowerCase()), false, `Duplicate player name ${p.name}`);
+    seenNames.add(p.name.toLowerCase());
   }
+});
+
+test('PlayerLoader orders sets strictly MARQUEE -> BAT -> ALL -> WK -> BOWL with set-boundary SET_PREVIEW transitions', () => {
+  const players = getBasePlayers();
+  const config: RoomConfig = {
+    roomId: '8888',
+    roomPin: '1234',
+    hostFranchiseName: 'Chennai Super Kings',
+    totalTeams: 4,
+    botAllowance: 3,
+    mode: 'BLITZ',
+    selectedEras: ALL_ERAS,
+    matchesPerTeam: 2,
+    leagueRounds: 1,
+    rtmEnabled: false,
+  };
+
+  const ordered = buildSetWiseAuctionPool(config, () => 0.37);
+  assert.equal(ordered.length, players.length);
+
+  let seenRank = -1;
+  for (const p of ordered) {
+    const rank = AUCTION_SET_ORDER.indexOf(p.auctionSet);
+    assert.ok(rank >= seenRank, `Set order regressed at ${p.name} (${p.auctionSet})`);
+    seenRank = rank;
+  }
+
+  const initial = createInitialAuctionState(config);
+  assert.equal(initial.status, 'SET_PREVIEW');
+  assert.equal(initial.activeSet, 'MARQUEE');
+  const marqueePreview = getSetPlayersPreview(initial.pool, 'MARQUEE', false);
+  assert.ok(marqueePreview.length >= 15);
+
+  const started = beginAuctionSet(initial);
+  assert.equal(started.status, 'BIDDING');
+
+  // Verify crossing from last MARQUEE player to first BAT player enters SET_PREVIEW for BAT
+  const firstBatIdx = started.pool.findIndex((p) => p.auctionSet === 'BAT');
+  assert.ok(firstBatIdx > 0);
+  const boundaryAuction = {
+    ...started,
+    currentIndex: firstBatIdx - 1,
+    currentBidCr: started.pool[firstBatIdx - 1].basePriceCr,
+  };
+  const franchises = createInitialFranchises(config);
+  const mode = resolveModeSpec(config);
+  const crossed = resolveCurrentLot(boundaryAuction, franchises, mode);
+  assert.equal(crossed.nextAuction.status, 'SET_PREVIEW');
+  assert.equal(crossed.nextAuction.activeSet, 'BAT');
+  assert.equal(crossed.nextAuction.currentIndex, firstBatIdx);
 });
 
 test('15 Official IPL Franchises (10 Active + 5 Historic) assign uniquely with Taken locks', () => {
@@ -194,6 +263,7 @@ test('human consensus skip triggers immediate bot resolution or unsold recall ro
     pool: [players[0]],
     unsoldPool: [],
     isAcceleratedRound: false,
+    activeSet: players[0].auctionSet,
     currentIndex: 0,
     currentBidCr: players[0].basePriceCr,
     highestBidderId: null,
@@ -578,4 +648,114 @@ test('bowler eligibility enforces WK prohibition, consecutive over lock, 3-over 
   assert.ok(simFx.firstInningsTeamId);
   assert.ok(simFx.secondInningsTeamId);
   assert.notEqual(simFx.firstInningsTeamId, simFx.secondInningsTeamId);
+});
+
+test('Freestyle Mode resolves custom purse, squad size, dual overseas caps, overs/bowler cap, and compulsory playoffs', () => {
+  const players = getBasePlayers();
+  const config: RoomConfig = {
+    roomId: '9090',
+    roomPin: '4321',
+    hostFranchiseName: 'Royal Challengers Bengaluru',
+    totalTeams: 4,
+    botAllowance: 3,
+    mode: 'FREESTYLE',
+    selectedEras: ALL_ERAS,
+    matchesPerTeam: 2,
+    leagueRounds: 1,
+    rtmEnabled: false,
+    customRules: {
+      purseCr: 185,
+      minSquadSize: 8,
+      maxSquadSize: 12,
+      playingCount: 7,
+      maxOverseasSquad: 4,
+      maxOverseasPlaying: 2,
+      oversPerInnings: 10,
+      maxOversPerBowler: 2,
+      matchesPerTeam: 2,
+    },
+  };
+
+  const spec = resolveModeSpec(config);
+  assert.equal(spec.id, 'FREESTYLE');
+  assert.equal(spec.startingPurseCr, 185);
+  assert.equal(spec.minSquadSize, 8);
+  assert.equal(spec.maxSquadSize, 12);
+  assert.equal(spec.playingCount, 7);
+  assert.equal(spec.maxOverseasSquad, 4);
+  assert.equal(spec.maxOverseasPlaying, 2);
+  assert.equal(spec.oversPerInnings, 10);
+  assert.equal(spec.maxOversPerBowler, 2);
+  assert.equal(getRequiredBowlersCount(spec), 5);
+
+  const [home, away] = createInitialFranchises(config);
+  assert.equal(home.purseRemainingCr, 185);
+
+  const wkDom = players.find((p) => p.role === 'WK' && !p.isOverseas)!;
+  const ovsNonWks = players.filter((p) => p.isOverseas && p.role !== 'WK');
+  const domNonWks = players.filter((p) => !p.isOverseas && p.role !== 'WK');
+
+  // Lineup allows up to maxOverseasSquad (4) in squad, but caps Playing XI/VII at maxOverseasPlaying (2)
+  const tooManyOvsLineup = validateLineupSelection(
+    [wkDom, ovsNonWks[0], ovsNonWks[1], ovsNonWks[2], domNonWks[0], domNonWks[1], domNonWks[2]],
+    spec,
+    wkDom.id,
+  );
+  assert.equal(tooManyOvsLineup.valid, false);
+  assert.match(tooManyOvsLineup.error ?? '', /2 overseas/i);
+
+  const validFreestylePlayers = [
+    wkDom,
+    ovsNonWks[0],
+    ovsNonWks[1],
+    domNonWks[0],
+    domNonWks[1],
+    domNonWks[2],
+    domNonWks[3],
+  ];
+  const validLineupCheck = validateLineupSelection(validFreestylePlayers, spec, wkDom.id);
+  assert.equal(validLineupCheck.valid, true);
+
+  const homeSquad = [
+    ...validFreestylePlayers,
+    ovsNonWks[2], // 3rd overseas sits on bench (legal in squad since maxOverseasSquad=4)
+  ].map((p) => ({ player: p, boughtPriceCr: 3 }));
+  const awaySquad = [
+    wkDom,
+    ...domNonWks.slice(10, 17),
+  ].map((p) => ({ player: p, boughtPriceCr: 3 }));
+
+  const homeFull = { ...home, squad: homeSquad };
+  const awayFull = { ...away, squad: awaySquad };
+  const homeLineup = autoSelectLineup(homeFull, spec);
+  const awayLineup = autoSelectLineup(awayFull, spec);
+
+  const inn = createInitialInnings(homeFull, awayFull, homeLineup, awayLineup, spec);
+  assert.equal(inn.maxOvers, 10);
+  assert.equal(inn.maxOversPerBowler, 2);
+
+  // Trying to Impact-Sub a 3rd overseas bench player for a domestic active batter violates maxOverseasPlaying=2
+  const ovsBench = ovsNonWks[2];
+  const domBatter = domNonWks[0];
+  const blockedSub = validateImpactSubSwap(
+    inn,
+    'BATTING',
+    ovsBench,
+    domBatter.id,
+    homeLineup,
+    homeFull,
+    spec,
+  );
+  assert.equal(blockedSub.allowed, false);
+  assert.match(blockedSub.reason ?? '', /overseas/i);
+
+  // Verify custom maxOversPerBowler = 2 lock triggers after 12 balls
+  const finished = simulateFullInnings(inn, 1, homeFull, awayFull, homeLineup, null, () => 0.45);
+  for (const bw of finished.bowlingCard) {
+    assert.ok(bw.oversBalls <= 12, `${bw.name} exceeded Freestyle 2-over cap`);
+  }
+  const cappedBowler = getBowlerEligibility(finished).find((e) => e.bowler.oversBalls >= 12);
+  if (cappedBowler) {
+    assert.equal(cappedBowler.lockReason, 'Max 2 Ov');
+  }
 });

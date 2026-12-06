@@ -2,7 +2,9 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
   FastForward,
-  Gavel,
+  HandCoins,
+  Layers,
+  Play,
   ShieldAlert,
   SkipForward,
   Volume2,
@@ -11,6 +13,7 @@ import {
 } from 'lucide-react';
 import {
   allSquadsMeetMinimum,
+  beginAuctionSet,
   formatCr,
   getBidIncrement,
   getNextBidAmount,
@@ -23,12 +26,14 @@ import {
   validateBid,
 } from '../engine/auctionEngine';
 import { evaluatePlayerForBot, pickBotBidder } from '../engine/botBidderAI';
+import { getSetPlayersPreview } from '../engine/playerLoader';
 import {
+  AUCTION_SET_META,
   AuctionState,
   Franchise,
-  GAME_MODES,
   Player,
   RoomConfig,
+  resolveModeSpec,
 } from '../engine/types';
 import { soundFx } from '../utils/soundFx';
 
@@ -77,6 +82,20 @@ function renderPublicStatLines(player: Player): Array<{ label: string; value: st
   ];
 }
 
+function formatCompactSetStat(player: Player): string {
+  const s = player.publicStats;
+  if (player.role === 'BAT') {
+    return `${s.runs ?? 0} R · SR ${(s.strikeRate ?? 0).toFixed(1)}`;
+  }
+  if (player.role === 'BOWL') {
+    return `${s.wickets ?? 0} W · Econ ${(s.economy ?? 0).toFixed(2)}`;
+  }
+  if (player.role === 'WK') {
+    return `${s.runs ?? 0} R · SR ${(s.strikeRate ?? 0).toFixed(1)} · ${s.catches ?? 0} Ct`;
+  }
+  return `${s.runs ?? 0} R · ${s.wickets ?? 0} W`;
+}
+
 export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
   config,
   franchises,
@@ -87,7 +106,7 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
   onUpdateState,
   onProceedToCaptainSelect,
 }) => {
-  const mode = GAME_MODES[config.mode];
+  const mode = resolveModeSpec(config);
   const currentPlayer = auction.pool[auction.currentIndex] ?? null;
   const userFranchise =
     franchises.find((f) => f.id === userFranchiseId) ?? franchises[0];
@@ -152,14 +171,14 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
     const lastSale = nextAuction.soldLog[0];
     if (!lastSale) return;
     if (lastSale.sold) {
-      soundFx.playSoldGavel();
+      soundFx.playSoldConfirm();
       if (lastSale.franchiseId === userFranchiseId) {
         setBannerText(
           `${prefix}SIGNED: ${lastSale.player.name} joined your squad (${formatCr(lastSale.priceCr)})`,
         );
       } else {
         setBannerText(
-          `${prefix}SOLD: ${lastSale.player.name} hammered (${formatCr(lastSale.priceCr)})`,
+          `${prefix}SOLD: ${lastSale.player.name} signed for ${formatCr(lastSale.priceCr)}`,
         );
       }
     } else {
@@ -201,12 +220,12 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
       botCapsRef.current.caps,
     );
     if (resolvedBySkip) {
-      announceSale(nextAuction, 'Consensus Skip · ');
+      announceSale(nextAuction, 'Skip · ');
     }
     onUpdateState(nextAuction, nextFranchises);
   };
 
-  const handleHammerNow = () => {
+  const handleTimerExpiredResolution = () => {
     if (!currentPlayer || auction.status !== 'BIDDING') return;
     const { nextAuction, nextFranchises } = resolveCurrentLot(
       auction,
@@ -217,11 +236,21 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
     onUpdateState(nextAuction, nextFranchises);
   };
 
+  const handleBeginSetBidding = () => {
+    soundFx.playBid();
+    setBannerText(null);
+    onUpdateState(beginAuctionSet(auction), franchises);
+  };
+
   const handleSimRemainingAuction = () => {
-    let currAuction = auction;
+    let currAuction =
+      auction.status === 'SET_PREVIEW' ? beginAuctionSet(auction) : auction;
     let currFranchises = franchises;
     let safetyLots = 0;
-    while (currAuction.status !== 'COMPLETE' && safetyLots < 250) {
+    while (currAuction.status !== 'COMPLETE' && safetyLots < 1500) {
+      if (currAuction.status === 'SET_PREVIEW') {
+        currAuction = beginAuctionSet(currAuction);
+      }
       safetyLots++;
       const player = currAuction.pool[currAuction.currentIndex];
       if (!player) break;
@@ -262,7 +291,7 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
       currAuction = res.nextAuction;
       currFranchises = res.nextFranchises;
     }
-    soundFx.playSoldGavel();
+    soundFx.playSoldConfirm();
     onUpdateState(currAuction, currFranchises);
   };
 
@@ -270,7 +299,7 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
     if (auction.status !== 'BIDDING') return;
     const id = window.setInterval(() => {
       if (auction.secondsRemaining <= 1) {
-        handleHammerNow();
+        handleTimerExpiredResolution();
       } else {
         onUpdateState(
           { ...auction, secondsRemaining: auction.secondsRemaining - 1 },
@@ -364,6 +393,17 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
     },
   ];
 
+  const activeSetInfo = AUCTION_SET_META[auction.activeSet];
+
+  const previewPlayers = useMemo(() => {
+    if (auction.status !== 'SET_PREVIEW') return [];
+    return getSetPlayersPreview(
+      auction.pool,
+      auction.activeSet,
+      auction.isAcceleratedRound,
+    );
+  }, [auction.status, auction.pool, auction.activeSet, auction.isAcceleratedRound]);
+
   if (auction.status === 'COMPLETE' || !currentPlayer) {
     return (
       <main className="min-h-screen bg-[#0B1021] text-slate-100 px-6 py-10 sm:px-10">
@@ -424,6 +464,184 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
     );
   }
 
+  /* Dedicated Upcoming Auction Set Preview Screen */
+  if (auction.status === 'SET_PREVIEW') {
+    const canConcludeEarly =
+      auction.isAcceleratedRound && allSquadsMeetMinimum(franchises, mode);
+    return (
+      <main className="min-h-screen bg-[#0B1021] text-slate-100 px-5 py-6 sm:px-8">
+        <div className="mx-auto max-w-[1220px] space-y-6">
+          <header className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-5">
+            <div>
+              <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#00E5FF] mb-1">
+                <Layers className="h-4 w-4" />
+                <span>
+                  Upcoming Auction Set · Room #{config.roomId} · {mode.label}
+                </span>
+              </div>
+              <h1 className="font-display text-4xl sm:text-5xl font-extrabold tracking-wide text-[#D4AF37]">
+                {activeSetInfo.title}
+              </h1>
+              <p className="text-sm text-slate-300 mt-1">
+                {activeSetInfo.subtitle} Players arrive in randomized order within this set.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              {canConcludeEarly && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateState({ ...auction, status: 'COMPLETE' }, franchises)
+                  }
+                  className="inline-flex items-center gap-2 rounded-lg border border-[#00E5FF] bg-[#0B1021] px-4 py-2.5 text-xs font-bold text-[#00E5FF]"
+                >
+                  <span>Conclude Auction</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={handleSimRemainingAuction}
+                className="inline-flex items-center gap-2 rounded-lg border border-white/15 bg-[#111830] px-4 py-2.5 text-xs font-semibold text-slate-200 hover:border-[#D4AF37]/60 hover:text-white"
+              >
+                <FastForward className="h-3.5 w-3.5 text-[#D4AF37]" />
+                <span>Auto-Complete Auction</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleBeginSetBidding}
+                className="inline-flex min-h-[48px] items-center gap-2 rounded-lg bg-[#D4AF37] px-6 py-3 text-sm font-bold text-[#0B1021] transition-colors hover:bg-[#E5C454]"
+              >
+                <Play className="h-4 w-4 fill-current" />
+                <span>Begin Set Bidding ({previewPlayers.length} Players)</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={(e) => {
+                  onToggleMute();
+                  e.currentTarget.blur();
+                }}
+                tabIndex={-1}
+                aria-label={muted ? 'Unmute audio [M]' : 'Mute audio [M]'}
+                className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-white/15 bg-[#111830] text-slate-200 hover:border-[#00E5FF]"
+              >
+                {muted ? (
+                  <VolumeX className="h-4 w-4 text-rose-400" />
+                ) : (
+                  <Volume2 className="h-4 w-4 text-[#00E5FF]" />
+                )}
+              </button>
+            </div>
+          </header>
+
+          {/* Strategy Planning Strip */}
+          <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[#00E5FF]/35 bg-[#111830] px-5 py-4 text-xs">
+            <div className="flex flex-wrap items-center gap-5">
+              <span>
+                Your Franchise:{' '}
+                <strong className="text-white">{userFranchise.name}</strong>
+              </span>
+              <span>
+                Purse Remaining:{' '}
+                <strong className="font-mono-num text-[#D4AF37]">
+                  {formatCr(userFranchise.purseRemainingCr)}
+                </strong>
+              </span>
+              <span>
+                Squad:{' '}
+                <strong className="font-mono-num text-white">
+                  {userFranchise.squad.length} / {mode.maxSquadSize} (Min {mode.minSquadSize})
+                </strong>
+              </span>
+              <span>
+                Overseas:{' '}
+                <strong className="font-mono-num text-[#00E5FF]">
+                  {userOverseasCount} / {mode.maxOverseasSquad}
+                </strong>
+              </span>
+              <span
+                className={
+                  userWkCount >= 1
+                    ? 'font-bold text-emerald-400'
+                    : 'font-bold text-amber-300'
+                }
+              >
+                {userWkCount >= 1
+                  ? `WK Filled (${userWkCount})`
+                  : '1 WK Mandatory (0/1)'}
+              </span>
+            </div>
+
+            <span className="font-mono-num font-bold text-[#00E5FF]">
+              {previewPlayers.length} Curated Players in Set
+            </span>
+          </div>
+
+          {/* Full Upcoming Set Roster Table */}
+          <section
+            aria-label="Upcoming Auction Set Players"
+            className="rounded-xl border border-white/10 bg-[#111830] p-5 overflow-x-auto"
+          >
+            <div className="max-h-[540px] overflow-y-auto pr-1">
+              <table className="w-full text-left text-xs">
+                <thead className="sticky top-0 bg-[#111830] border-b border-white/15 text-[11px] uppercase text-slate-400">
+                  <tr>
+                    <th className="py-2.5 pr-3">#</th>
+                    <th className="py-2.5 pr-3">Player</th>
+                    <th className="py-2.5 pr-3">Role</th>
+                    <th className="py-2.5 pr-3">Category</th>
+                    <th className="py-2.5 pr-3 text-right">Base Price</th>
+                    <th className="py-2.5 px-3 text-right">IPL Mat</th>
+                    <th className="py-2.5 px-3">Career Stats</th>
+                    <th className="py-2.5 pl-3">Role Abilities</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {previewPlayers.map((p, idx) => (
+                    <tr
+                      key={p.id}
+                      className="border-b border-white/5 text-slate-200 hover:bg-[#16203D]/60"
+                    >
+                      <td className="py-2.5 pr-3 font-mono-num text-slate-400">
+                        {idx + 1}
+                      </td>
+                      <td className="py-2.5 pr-3 font-bold text-white">
+                        {p.name}
+                      </td>
+                      <td className="py-2.5 pr-3">
+                        <span className="rounded bg-[#0B1021] border border-white/10 px-2 py-0.5 text-[11px] font-semibold text-[#00E5FF]">
+                          {p.role === 'AR' ? 'ALL' : p.role}
+                        </span>
+                      </td>
+                      <td className="py-2.5 pr-3 text-slate-300">
+                        {p.isOverseas ? `Overseas (${p.nationality})` : 'India (IND)'}
+                      </td>
+                      <td className="py-2.5 pr-3 text-right font-mono-num font-bold text-[#D4AF37]">
+                        {formatCr(p.basePriceCr)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono-num">
+                        {p.publicStats.matches ?? 0}
+                      </td>
+                      <td className="py-2.5 px-3 font-mono-num text-slate-300">
+                        {formatCompactSetStat(p)}
+                      </td>
+                      <td className="py-2.5 pl-3 text-slate-400">
+                        {p.abilities.slice(0, 2).join(' · ')}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+      </main>
+    );
+  }
+
   const statLines = renderPublicStatLines(currentPlayer);
   const maxTimer = auction.isAcceleratedRound
     ? mode.acceleratedTimerSeconds
@@ -441,9 +659,7 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-4">
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
             <h1 className="font-display text-3xl font-bold tracking-wide text-white whitespace-nowrap">
-              {auction.isAcceleratedRound
-                ? 'Unsold Accelerated Round'
-                : 'Auction Arena'}
+              {activeSetInfo.title}
             </h1>
             <span className="text-xs font-medium text-slate-400">
               Room #{config.roomId} · {mode.label} · Lot {auction.currentIndex + 1} of{' '}
@@ -499,7 +715,7 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
           <div className="flex items-center gap-2 rounded-lg border border-[#00E5FF]/40 bg-[#16203D] px-4 py-2.5 text-xs font-semibold text-[#00E5FF]">
             <Zap className="h-4 w-4 shrink-0" />
             <span>
-              Accelerated Recall Round (6s Timer): Unsold players return at ₹0.20 Cr base price so squads can complete open slots.
+              Accelerated Recall Round (6s Bid Timer): Unsold players return at ₹0.20 Cr base price so squads can complete open slots.
             </span>
           </div>
         )}
@@ -511,7 +727,7 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
         )}
 
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-          {/* Left: Current Player Scouting Card + Bidding Controls */}
+          {/* Left: Current Player Scouting Card + Instant-Resolution Bidding Controls */}
           <section className="lg:col-span-7 space-y-5">
             <div className="rounded-xl border border-white/10 bg-[#111830] p-6">
               <div className="flex flex-wrap items-start justify-between gap-4 mb-5">
@@ -573,7 +789,7 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
                 </div>
               )}
 
-              {/* Live Bid & Timer */}
+              {/* Live Bid & Instant Resolution Timer */}
               <div className="mt-5 flex flex-wrap items-center justify-between gap-4">
                 <div>
                   <div className="text-xs uppercase tracking-wider text-slate-400">
@@ -596,7 +812,7 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
 
                 <div className="text-right min-w-[120px]">
                   <div className="text-xs uppercase tracking-wider text-slate-400">
-                    Gavel Timer
+                    Bid Timer
                   </div>
                   <div
                     className={`font-mono-num text-3xl font-bold ${
@@ -624,7 +840,7 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
                   disabled={!userBidValidation.allowed}
                   className="sm:flex-1 min-h-[52px] inline-flex items-center justify-center gap-2 rounded-lg bg-[#D4AF37] px-5 py-3 text-sm sm:text-base font-bold text-[#0B1021] transition-colors hover:bg-[#E5C454] disabled:cursor-not-allowed disabled:bg-slate-700 disabled:text-slate-400 whitespace-nowrap"
                 >
-                  <Gavel className="h-4 w-4 shrink-0" />
+                  <HandCoins className="h-4 w-4 shrink-0" />
                   <span>
                     {auction.highestBidderId
                       ? `Raise Bid · ${formatCr(nextBidAmount)} (+${incrementAmount.toFixed(2)})`
@@ -648,16 +864,6 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
                       : 'Skip Player'}
                   </span>
                 </button>
-
-                {auction.highestBidderId && (
-                  <button
-                    type="button"
-                    onClick={handleHammerNow}
-                    className="min-h-[52px] inline-flex items-center justify-center rounded-lg border border-white/15 bg-[#0B1021] px-4 py-3 text-xs font-semibold text-slate-300 hover:border-white/30 hover:text-white whitespace-nowrap shrink-0"
-                  >
-                    Hammer Now
-                  </button>
-                )}
               </div>
 
               {!userBidValidation.allowed && userBidValidation.reason && (

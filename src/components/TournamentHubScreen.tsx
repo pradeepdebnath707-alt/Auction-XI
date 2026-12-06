@@ -4,10 +4,10 @@ import { formatOvers } from '../engine/matchSimulator';
 import { computeTournamentLeaderboards } from '../engine/tournamentScheduler';
 import {
   Franchise,
-  GAME_MODES,
   MatchFixture,
   PointsRow,
   RoomConfig,
+  resolveModeSpec,
 } from '../engine/types';
 
 interface TournamentHubScreenProps {
@@ -35,7 +35,7 @@ export const TournamentHubScreen: React.FC<TournamentHubScreenProps> = ({
   onSimAllRemaining,
   onViewChampion,
 }) => {
-  const mode = GAME_MODES[config.mode];
+  const mode = resolveModeSpec(config);
   const [activeTab, setActiveTab] = useState<HubTab>('STANDINGS');
   const [selectedSquadTeamId, setSelectedSquadTeamId] = useState<string>(
     userFranchiseId,

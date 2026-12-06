@@ -92,6 +92,19 @@ import kotlinx.serialization.Serializable
 enum class PlayerRole { BAT, BOWL, AR, WK }
 
 @Serializable
+enum class AuctionSet(val title: String) {
+    MARQUEE("Set 1: Marquee Set"),
+    BAT("Set 2: Specialist Batters"),
+    ALL("Set 3: All-Rounders"),
+    WK("Set 4: Wicketkeepers"),
+    BOWL("Set 5: Specialist Bowlers");
+
+    companion object {
+        val STRICT_ORDER = listOf(MARQUEE, BAT, ALL, WK, BOWL)
+    }
+}
+
+@Serializable
 data class PublicStats(
     val matches: Int? = null,
     val runs: Int? = null,
@@ -115,6 +128,7 @@ data class Player(
     val id: String,
     val name: String,
     val role: PlayerRole,
+    val auctionSet: AuctionSet = AuctionSet.BAT,
     val nationality: String,
     val isOverseas: Boolean,
     val basePriceCr: Double,
@@ -123,6 +137,36 @@ data class Player(
     val publicStats: PublicStats,
     val hiddenEngine: HiddenEngine
 )`,
+  },
+  {
+    path: 'app/src/main/java/com/ipl/auctionsim/engine/PlayerLoader.kt',
+    category: '2. Data Models',
+    content: `package com.ipl.auctionsim.engine
+
+import android.content.Context
+import com.ipl.auctionsim.model.AuctionSet
+import com.ipl.auctionsim.model.Player
+import com.ipl.auctionsim.model.RoomConfig
+import kotlinx.serialization.json.Json
+
+object PlayerLoader {
+    private val json = Json { ignoreUnknownKeys = true }
+
+    fun loadCuratedPlayers(context: Context): List<Player> {
+        val raw = context.assets.open("players.json").bufferedReader().use { it.readText() }
+        return json.decodeFromString<List<Player>>(raw)
+    }
+
+    fun buildSetWisePool(allPlayers: List<Player>, config: RoomConfig): List<Player> {
+        val filtered = allPlayers
+            .distinctBy { it.id }
+            .filter { p -> p.eras.any { it in config.selectedEras } }
+        val grouped = filtered.groupBy { it.auctionSet }
+        return AuctionSet.STRICT_ORDER.flatMap { set ->
+            (grouped[set] ?: emptyList()).shuffled()
+        }
+    }
+}`,
   },
   {
     path: 'app/src/main/java/com/ipl/auctionsim/model/RoomConfig.kt',
@@ -157,6 +201,36 @@ enum class OfficialIplFranchise(
 }
 
 @Serializable
+data class FreestyleRules(
+    val purseCr: Double = 90.0,
+    val minSquadSize: Int = 12,
+    val maxSquadSize: Int = 18,
+    val playingCount: Int = 11,
+    val maxOverseasSquad: Int = 6,
+    val maxOverseasPlaying: Int = 4,
+    val oversPerInnings: Int = 20,
+    val maxOversPerBowler: Int = 3,
+    val matchesPerTeam: Int = 4
+)
+
+data class EffectiveModeSpec(
+    val label: String,
+    val minSquad: Int,
+    val maxSquad: Int,
+    val playingCount: Int,
+    val maxNamedSubs: Int,
+    val startingPurseCr: Double,
+    val maxOverseasSquad: Int,
+    val maxOverseasXI: Int,
+    val oversPerInnings: Int,
+    val maxOversPerBowler: Int,
+    val bidTimerSec: Int,
+    val acceleratedTimerSec: Int,
+    val minMatchesPerTeam: Int,
+    val maxMatchesPerTeam: Int
+)
+
+@Serializable
 enum class GameMode(
     val label: String,
     val minSquad: Int,
@@ -176,7 +250,8 @@ enum class GameMode(
 ) {
     BLITZ("Blitz Mode", 7, 7, 5, 2, 20.0, 2, 2, 12, 3, 8, 6, 120, 2),
     STANDARD("Standard Mode", 15, 15, 11, 4, 60.0, 5, 3, 16, 3, 12, 6, 120, 4),
-    SUPER_REALISTIC("Super Realistic", 18, 25, 11, 4, 130.0, 8, 4, 20, 3, 15, 6, 120, 3)
+    SUPER_REALISTIC("Super Realistic", 18, 25, 11, 4, 130.0, 8, 4, 20, 3, 15, 6, 120, 3),
+    FREESTYLE("Freestyle Mode", 12, 18, 11, 4, 90.0, 6, 4, 20, 3, 12, 6, 120, 1)
 }
 
 @Serializable
@@ -189,8 +264,51 @@ data class RoomConfig(
     val mode: GameMode,
     val selectedEras: Set<String>,
     val matchesPerTeam: Int,
-    val rtmEnabled: Boolean = false
-)`
+    val rtmEnabled: Boolean = false,
+    val customRules: FreestyleRules? = null
+) {
+    fun effectiveSpec(): EffectiveModeSpec {
+        if (mode != GameMode.FREESTYLE) {
+            return EffectiveModeSpec(
+                label = mode.label,
+                minSquad = mode.minSquad,
+                maxSquad = mode.maxSquad,
+                playingCount = mode.playingCount,
+                maxNamedSubs = mode.maxNamedSubs,
+                startingPurseCr = mode.startingPurseCr,
+                maxOverseasSquad = mode.maxOverseasSquad,
+                maxOverseasXI = mode.maxOverseasXI,
+                oversPerInnings = mode.oversPerInnings,
+                maxOversPerBowler = mode.maxOversPerBowler,
+                bidTimerSec = mode.bidTimerSec,
+                acceleratedTimerSec = mode.acceleratedTimerSec,
+                minMatchesPerTeam = mode.minMatchesPerTeam,
+                maxMatchesPerTeam = 14
+            )
+        }
+        val r = customRules ?: FreestyleRules()
+        val maxSquad = r.maxSquadSize.coerceIn(5, 30)
+        val minSquad = r.minSquadSize.coerceIn(5, maxSquad)
+        val playing = r.playingCount.coerceIn(5, minSquad.coerceAtMost(11))
+        val overs = r.oversPerInnings.coerceIn(5, 20)
+        return EffectiveModeSpec(
+            label = mode.label,
+            minSquad = minSquad,
+            maxSquad = maxSquad,
+            playingCount = playing,
+            maxNamedSubs = (maxSquad - playing).coerceIn(0, 4),
+            startingPurseCr = r.purseCr.coerceIn(10.0, 250.0),
+            maxOverseasSquad = r.maxOverseasSquad.coerceIn(0, maxSquad),
+            maxOverseasXI = r.maxOverseasPlaying.coerceIn(0, playing),
+            oversPerInnings = overs,
+            maxOversPerBowler = r.maxOversPerBowler.coerceIn(1, overs),
+            bidTimerSec = 12,
+            acceleratedTimerSec = 6,
+            minMatchesPerTeam = 1,
+            maxMatchesPerTeam = 14
+        )
+    }
+}`
   },
   {
     path: 'app/src/main/java/com/ipl/auctionsim/model/Franchise.kt',
@@ -344,6 +462,8 @@ sealed interface NetworkPacket {
     data class StateSync(
         val config: RoomConfig,
         val franchises: List<Franchise>,
+        val activeSet: String,
+        val auctionStatus: String, // SET_PREVIEW | BIDDING | COMPLETE
         val currentLotIndex: Int,
         val currentBidCr: Double,
         val highestBidderId: String?,
@@ -541,29 +661,36 @@ import com.ipl.auctionsim.model.*
 import kotlin.math.max
 import kotlin.math.roundToInt
 
+enum class AuctionStatus { SET_PREVIEW, BIDDING, COMPLETE }
+
+/**
+ * AuctionEngine operates strictly via Bid Timer expiry or 100% Human Skip consensus.
+ * No auction hammer states or manual hammer overrides exist; set boundaries transition
+ * cleanly into SET_PREVIEW for upcoming set review before bidding resumes.
+ */
 object AuctionEngine {
     fun roundCr(v: Double): Double = (v * 100.0).roundToInt() / 100.0
     fun getBidIncrement(curr: Double): Double = when { curr < 1.0 -> 0.10; curr < 5.0 -> 0.25; else -> 0.50 }
     fun getNextBid(curr: Double, leaderId: String?): Double = if (leaderId == null) roundCr(curr) else roundCr(curr + getBidIncrement(curr))
 
-    fun requiredBowlersCount(mode: GameMode): Int =
-        kotlin.math.ceil(mode.oversPerInnings.toDouble() / mode.maxOversPerBowler).toInt()
+    fun requiredBowlersCount(spec: EffectiveModeSpec): Int =
+        kotlin.math.ceil(spec.oversPerInnings.toDouble() / spec.maxOversPerBowler).toInt()
 
-    fun validateBid(franchise: Franchise, player: Player, nextBid: Double, leaderId: String?, mode: GameMode): Result<Unit> {
+    fun validateBid(franchise: Franchise, player: Player, nextBid: Double, leaderId: String?, spec: EffectiveModeSpec): Result<Unit> {
         if (leaderId == franchise.id) return Result.failure(IllegalStateException("Highest bidder"))
-        if (franchise.squad.size >= mode.maxSquad) return Result.failure(IllegalStateException("Squad full"))
-        if (player.isOverseas && franchise.overseasCount >= mode.maxOverseasSquad) return Result.failure(IllegalStateException("Overseas cap"))
-        if (!franchise.hasWicketkeeper && player.role != PlayerRole.WK && (mode.minSquad - franchise.squad.size) <= 1) {
+        if (franchise.squad.size >= spec.maxSquad) return Result.failure(IllegalStateException("Squad full"))
+        if (player.isOverseas && franchise.overseasCount >= spec.maxOverseasSquad) return Result.failure(IllegalStateException("Overseas cap"))
+        if (!franchise.hasWicketkeeper && player.role != PlayerRole.WK && (spec.minSquad - franchise.squad.size) <= 1) {
             return Result.failure(IllegalStateException("Final mandatory slot reserved for WK"))
         }
         if (player.role == PlayerRole.WK) {
             val nonWkCount = franchise.squad.count { it.player.role != PlayerRole.WK }
-            val remainingAfter = max(0, mode.maxSquad - (franchise.squad.size + 1))
-            if (nonWkCount + remainingAfter < requiredBowlersCount(mode)) {
+            val remainingAfter = max(0, spec.maxSquad - (franchise.squad.size + 1))
+            if (nonWkCount + remainingAfter < requiredBowlersCount(spec)) {
                 return Result.failure(IllegalStateException("Reserve slots for non-WK bowlers"))
             }
         }
-        val reserve = roundCr(max(0, mode.minSquad - (franchise.squad.size + 1)) * 0.20)
+        val reserve = roundCr(max(0, spec.minSquad - (franchise.squad.size + 1)) * 0.20)
         if (roundCr(franchise.purseRemainingCr - nextBid) < reserve) return Result.failure(IllegalStateException("Purse reserve lock"))
         return Result.success(Unit)
     }
@@ -573,14 +700,17 @@ object AuctionEngine {
         return humans.all { it.id in skippedIds }
     }
 
+    fun shouldEnterSetPreview(prev: Player, next: Player?): Boolean =
+        next != null && prev.auctionSet != next.auctionSet
+
     fun resolveViaBotsOrUnsold(
         franchises: List<Franchise>,
         player: Player,
-        mode: GameMode,
+        spec: EffectiveModeSpec,
         botCaps: Map<String, Double>
     ): Pair<String?, Double> {
         val eligible = franchises.filter { f ->
-            f.isBot && validateBid(f, player, player.basePriceCr, null, mode).isSuccess && (botCaps[f.id] ?: 0.0) >= player.basePriceCr
+            f.isBot && validateBid(f, player, player.basePriceCr, null, spec).isSuccess && (botCaps[f.id] ?: 0.0) >= player.basePriceCr
         }.sortedByDescending { botCaps[it.id] ?: 0.0 }
         if (eligible.isEmpty()) return null to 0.0
         val winner = eligible.first()
@@ -589,7 +719,7 @@ object AuctionEngine {
         val winCap = botCaps[winner.id] ?: player.basePriceCr
         while (price < runnerUpCap && price < winCap) {
             val step = getNextBid(price, winner.id)
-            if (step > winCap || validateBid(winner, player, step, null, mode).isFailure) break
+            if (step > winCap || validateBid(winner, player, step, null, spec).isFailure) break
             price = step
         }
         return winner.id to price
@@ -605,7 +735,7 @@ import com.ipl.auctionsim.model.*
 
 object TournamentScheduler {
     /**
-     * Compulsory Top-4 Playoffs across ALL 3 Modes (Blitz 12ov, Standard 16ov, Super Realistic 20ov):
+     * Compulsory Top-4 Playoffs across ALL 4 Modes (Blitz, Standard, Super Realistic, Freestyle):
      * Qualifier 1 (1v2), Eliminator (3v4), Qualifier 2 (Loser Q1 vs Winner Elim), Grand Final.
      */
     fun buildPlayoffs(pointsTable: List<PointsRow>): List<Pair<String, Pair<String, String>>> {
@@ -623,7 +753,7 @@ object InteractiveBowlingAndToss {
             return Result.failure(IllegalStateException("WK - Cannot Bowl"))
         }
         if (bowler.balls >= innings.maxOversPerBowler * 6) {
-            return Result.failure(IllegalStateException("Max 3 Ov"))
+            return Result.failure(IllegalStateException("Max \${innings.maxOversPerBowler} Ov"))
         }
         if (innings.lastBowlerId == bowler.playerId) {
             return Result.failure(IllegalStateException("Consecutive Over"))
@@ -639,7 +769,7 @@ object InteractiveImpactSub {
         replaceId: String,
         captainId: String?,
         activePlayers: List<Player>,
-        mode: GameMode,
+        spec: EffectiveModeSpec,
         isBowlingSide: Boolean
     ): Result<Unit> {
         if (captainId != null && replaceId == captainId) {
@@ -647,10 +777,10 @@ object InteractiveImpactSub {
         }
         val out = activePlayers.find { it.id == replaceId } ?: return Result.failure(IllegalArgumentException("Not in active lineup"))
         val nextOvs = activePlayers.count { it.isOverseas } - (if (out.isOverseas) 1 else 0) + (if (subIn.isOverseas) 1 else 0)
-        if (nextOvs > mode.maxOverseasXI) return Result.failure(IllegalStateException("Exceeds overseas cap"))
+        if (nextOvs > spec.maxOverseasXI) return Result.failure(IllegalStateException("Exceeds overseas cap"))
         if (isBowlingSide) {
             val bowl = innings.bowlingCard.find { it.playerId == replaceId }
-            if (bowl != null && bowl.balls >= mode.maxOversPerBowler * 6) {
+            if (bowl != null && bowl.balls >= spec.maxOversPerBowler * 6) {
                 return Result.failure(IllegalStateException("Bowler already bowled full quota"))
             }
         }

@@ -4,6 +4,7 @@ import {
   ALL_ERAS,
   OFFICIAL_IPL_FRANCHISES,
   RoomConfig,
+  resolveModeSpec,
 } from '../engine/types';
 import { OfficialFranchiseGrid } from './OfficialFranchiseGrid';
 
@@ -63,13 +64,14 @@ export const JoinRoomScreen: React.FC<JoinRoomScreenProps> = ({
     channel.onmessage = (ev) => {
       if (ev.data?.type === 'NSD_ADVERTISE' && ev.data.config) {
         const cfg = ev.data.config as RoomConfig;
+        const spec = resolveModeSpec(cfg);
         setHosts((prev) => {
           const without = prev.filter((h) => h.roomId !== cfg.roomId);
           return [
             {
               roomId: cfg.roomId,
               hostFranchiseName: cfg.hostFranchiseName,
-              modeLabel: cfg.mode,
+              modeLabel: `${spec.label} (${spec.oversPerInnings} Ov · ${spec.minSquadSize}-${spec.maxSquadSize} Players)`,
               totalTeams: cfg.totalTeams,
               expectedPin: cfg.roomPin,
               endpointInfo: 'Local LAN Subnet · _iplaysim._tcp.',

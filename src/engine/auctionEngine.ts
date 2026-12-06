@@ -1,16 +1,19 @@
-import rawPlayers from '../data/players.json';
 import { evaluatePlayerForBot } from './botBidderAI';
+import {
+  buildSetWiseAuctionPool,
+  filterAndDeduplicatePlayers,
+  loadCuratedPlayers,
+} from './playerLoader';
 import {
   AuctionState,
   EraPool,
   Franchise,
-  GAME_MODES,
   GameModeSpec,
   OFFICIAL_IPL_FRANCHISES,
   OfficialFranchise,
   Player,
-  PlayerRole,
   RoomConfig,
+  resolveModeSpec,
 } from './types';
 
 export const FRANCHISE_PRESETS = OFFICIAL_IPL_FRANCHISES.map((f) => ({
@@ -155,129 +158,18 @@ export function validateBid(
 }
 
 export function getBasePlayers(): Player[] {
-  return rawPlayers as Player[];
+  return loadCuratedPlayers();
 }
 
 export function filterAndDeduplicatePool(
   selectedEras: EraPool[],
-  allPlayers: Player[] = getBasePlayers(),
+  allPlayers: Player[] = loadCuratedPlayers(),
 ): Player[] {
-  const seen = new Set<string>();
-  const filtered: Player[] = [];
-  for (const player of allPlayers) {
-    if (seen.has(player.id)) continue;
-    if (player.eras.some((era) => selectedEras.includes(era))) {
-      seen.add(player.id);
-      filtered.push(player);
-    }
-  }
-  return filtered;
-}
-
-const SUPPLEMENTAL_FIRST = [
-  'Aarav', 'Rohan', 'Karthik', 'Vikram', 'Siddharth', 'Pranav', 'Nikhil',
-  'Varun', 'Harsh', 'Dev', 'Kunal', 'Manish', 'Tushar', 'Ankit', 'Shreyas',
-  'Liam', 'Sam', 'Marcus', 'Tom', 'Finn', 'Alex', 'Rilee', 'Marco', 'Noor',
-];
-const SUPPLEMENTAL_LAST = [
-  'Verma', 'Deshmukh', 'Nair', 'Bhatia', 'Kulkarni', 'Chauhan', 'Joshi',
-  'Tiwari', 'Reddy', 'Gill', 'Saini', 'Mavi', 'Porel', 'Bishnoi', 'Rana',
-  'Hales', 'Salt', 'Coetzee', 'Ellis', 'Allen', 'Zampa', 'Phillips', 'Jansen',
-];
-
-function createSupplementalPlayer(
-  index: number,
-  role: PlayerRole,
-  selectedEras: EraPool[],
-  forceDomestic = false,
-): Player {
-  const isOverseas = forceDomestic ? false : index % 5 === 4;
-  const firstIdx = (index % 15) + (isOverseas ? 15 : 0);
-  const first = SUPPLEMENTAL_FIRST[firstIdx % SUPPLEMENTAL_FIRST.length];
-  const last =
-    SUPPLEMENTAL_LAST[
-      (index * 7 + (isOverseas ? 15 : 0)) % SUPPLEMENTAL_LAST.length
-    ];
-  const name = `${first} ${last}`;
-  const skill = 0.55 + ((index * 13) % 25) / 100;
-  const matches = 22 + ((index * 11) % 65);
-  return {
-    id: `supp_${role.toLowerCase()}_${index + 1}`,
-    name,
-    role,
-    nationality: isOverseas ? 'OVS' : 'IND',
-    isOverseas,
-    basePriceCr: 0.2,
-    eras: selectedEras.length > 0 ? [selectedEras[0]] : ['2021-2027'],
-    abilities:
-      role === 'BAT'
-        ? ['Strike Rotation', 'Boundary Accelerator']
-        : role === 'BOWL'
-          ? ['Middle-Over Discipline', 'Change-of-Pace Option']
-          : role === 'WK'
-            ? ['Safe Glovework', 'Lower-Middle Hitter']
-            : ['Two-Way Utility', 'Death-Phase Backup'],
-    publicStats:
-      role === 'BAT'
-        ? { matches, runs: 420 + ((index * 97) % 1400), strikeRate: 124 + ((index * 11) % 24) }
-        : role === 'BOWL'
-          ? {
-              matches,
-              wickets: 18 + ((index * 13) % 52),
-              economy: roundCr(7.6 + ((index * 7) % 18) / 10),
-            }
-          : role === 'WK'
-            ? {
-                matches,
-                runs: 380 + ((index * 83) % 1100),
-                strikeRate: 126 + ((index * 9) % 22),
-                catches: 14 + (index % 30),
-              }
-            : {
-                matches,
-                runs: 310 + ((index * 71) % 900),
-                strikeRate: 128 + ((index * 13) % 25),
-                wickets: 14 + ((index * 11) % 38),
-                economy: roundCr(7.9 + ((index * 5) % 16) / 10),
-              },
-    hiddenEngine: {
-      hittingRate: role === 'BOWL' ? 0.35 : skill,
-      boundaryBias: role === 'BOWL' ? 0.32 : Math.min(0.85, skill + 0.08),
-      wicketAccuracy: role === 'BAT' || role === 'WK' ? 0.14 : skill + 0.08,
-      economyControl: role === 'BAT' || role === 'WK' ? 0.38 : skill + 0.06,
-      fieldingImpact: 0.68 + ((index * 3) % 18) / 100,
-    },
-  };
+  return filterAndDeduplicatePlayers(selectedEras, allPlayers);
 }
 
 export function buildAuctionPool(config: RoomConfig): Player[] {
-  const mode = GAME_MODES[config.mode];
-  const marquee = filterAndDeduplicatePool(config.selectedEras);
-  const pool = [...marquee];
-  for (let i = pool.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [pool[i], pool[j]] = [pool[j], pool[i]];
-  }
-
-  let suppIdx = 0;
-  // Guarantee at least totalTeams + 2 domestic/mixed Wicketkeepers so every team can fill 1 WK
-  const minWksNeeded = config.totalTeams + 2;
-  let wkCountInPool = pool.filter((p) => p.role === 'WK').length;
-  while (wkCountInPool < minWksNeeded) {
-    pool.push(
-      createSupplementalPlayer(suppIdx++, 'WK', config.selectedEras, true),
-    );
-    wkCountInPool++;
-  }
-
-  const requiredSlots = config.totalTeams * mode.minSquadSize + 4;
-  const roles: PlayerRole[] = ['BAT', 'BOWL', 'AR', 'BOWL'];
-  while (pool.length < requiredSlots) {
-    const role = roles[suppIdx % roles.length];
-    pool.push(createSupplementalPlayer(suppIdx++, role, config.selectedEras));
-  }
-
-  return pool;
+  return buildSetWiseAuctionPool(config);
 }
 
 function shuffledOfficialPool(): OfficialFranchise[] {
@@ -293,7 +185,7 @@ export function createInitialFranchises(
   config: RoomConfig,
   humanGuests: Array<{ name: string; shortCode?: string }> = [],
 ): Franchise[] {
-  const mode = GAME_MODES[config.mode];
+  const mode = resolveModeSpec(config);
   const franchises: Franchise[] = [];
   const usedNames = new Set<string>();
 
@@ -473,19 +365,32 @@ export function assignAllBotCaptains(franchises: Franchise[]): Franchise[] {
 }
 
 export function createInitialAuctionState(config: RoomConfig): AuctionState {
-  const mode = GAME_MODES[config.mode];
-  const pool = buildAuctionPool(config);
+  const mode = resolveModeSpec(config);
+  const pool = buildSetWiseAuctionPool(config);
   return {
     pool,
     unsoldPool: [],
     isAcceleratedRound: false,
+    activeSet: pool[0]?.auctionSet ?? 'MARQUEE',
     currentIndex: 0,
     currentBidCr: pool[0]?.basePriceCr ?? 0.2,
     highestBidderId: null,
     skippedByFranchiseIds: [],
     secondsRemaining: mode.bidTimerSeconds,
     soldLog: [],
-    status: pool.length > 0 ? 'BIDDING' : 'COMPLETE',
+    status: pool.length > 0 ? 'SET_PREVIEW' : 'COMPLETE',
+  };
+}
+
+export function beginAuctionSet(auction: AuctionState): AuctionState {
+  if (auction.status !== 'SET_PREVIEW') return auction;
+  const player = auction.pool[auction.currentIndex];
+  if (!player) {
+    return { ...auction, status: 'COMPLETE' };
+  }
+  return {
+    ...auction,
+    status: 'BIDDING',
   };
 }
 
@@ -718,13 +623,14 @@ export function resolveCurrentLot(
           pool: accelPool,
           unsoldPool: [],
           isAcceleratedRound: true,
+          activeSet: 'UNSOLD_RECALL',
           currentIndex: 0,
           currentBidCr: accelPool[0].basePriceCr,
           highestBidderId: null,
           skippedByFranchiseIds: [],
           secondsRemaining: mode.acceleratedTimerSeconds,
           soldLog: nextLog,
-          status: 'BIDDING',
+          status: 'SET_PREVIEW',
         },
         nextFranchises: updatedFranchises,
       };
@@ -752,18 +658,23 @@ export function resolveCurrentLot(
   const timer = auction.isAcceleratedRound
     ? mode.acceleratedTimerSeconds
     : mode.bidTimerSeconds;
+  const enteredNewSet =
+    !auction.isAcceleratedRound && nextPlayer.auctionSet !== player.auctionSet;
 
   return {
     nextAuction: {
       ...auction,
       unsoldPool: updatedUnsoldPool,
+      activeSet: auction.isAcceleratedRound
+        ? 'UNSOLD_RECALL'
+        : nextPlayer.auctionSet,
       currentIndex: nextIndex,
       currentBidCr: nextPlayer.basePriceCr,
       highestBidderId: null,
       skippedByFranchiseIds: [],
       secondsRemaining: timer,
       soldLog: nextLog,
-      status: 'BIDDING',
+      status: enteredNewSet ? 'SET_PREVIEW' : 'BIDDING',
     },
     nextFranchises: updatedFranchises,
   };
@@ -776,9 +687,15 @@ function topUpShortSquads(
   mode: GameModeSpec,
 ): Franchise[] {
   const soldIds = new Set(soldLog.filter((s) => s.sold).map((s) => s.player.id));
-  const available = pool.filter((p) => !soldIds.has(p.id));
+  const combinedCurated: Player[] = [];
+  const seen = new Set<string>();
+  for (const p of [...pool, ...loadCuratedPlayers()]) {
+    if (!seen.has(p.id) && !soldIds.has(p.id)) {
+      seen.add(p.id);
+      combinedCurated.push(p);
+    }
+  }
   const usedIds = new Set<string>();
-  let fallbackCounter = 500;
 
   return franchises.map((f) => {
     let updated = { ...f, squad: [...f.squad] };
@@ -789,24 +706,21 @@ function topUpShortSquads(
       updated = {
         ...updated,
         purseRemainingCr: roundCr(Math.max(0, updated.purseRemainingCr - price)),
-        squad: [...updated.squad, { player: candidate, boughtPriceCr: 0.2 }],
+        squad: [...updated.squad, { player: candidate, boughtPriceCr: price }],
       };
     };
 
     if (getWicketkeeperCount(updated) === 0) {
       const ovsFull = getOverseasCount(updated) >= mode.maxOverseasSquad;
-      const unsoldWk = available.find(
-        (p) =>
-          !usedIds.has(p.id) &&
-          p.role === 'WK' &&
-          (!ovsFull || !p.isOverseas),
-      );
+      const unsoldWk =
+        combinedCurated.find(
+          (p) =>
+            !usedIds.has(p.id) &&
+            p.role === 'WK' &&
+            (!ovsFull || !p.isOverseas),
+        ) ?? combinedCurated.find((p) => !usedIds.has(p.id) && p.role === 'WK');
       if (unsoldWk) {
         addPlayer(unsoldWk);
-      } else {
-        addPlayer(
-          createSupplementalPlayer(fallbackCounter++, 'WK', ['2021-2027'], true),
-        );
       }
     }
 
@@ -814,24 +728,21 @@ function topUpShortSquads(
     while (updated.squad.length < mode.minSquadSize) {
       const ovsFull = getOverseasCount(updated) >= mode.maxOverseasSquad;
       const needNonWk = getNonWkCount(updated) < requiredBowlers;
-      const candidate = available.find(
-        (p) =>
-          !usedIds.has(p.id) &&
-          (!ovsFull || !p.isOverseas) &&
-          (!needNonWk || p.role !== 'WK'),
-      );
+      const candidate =
+        combinedCurated.find(
+          (p) =>
+            !usedIds.has(p.id) &&
+            (!ovsFull || !p.isOverseas) &&
+            (!needNonWk || p.role !== 'WK'),
+        ) ??
+        combinedCurated.find(
+          (p) => !usedIds.has(p.id) && (!ovsFull || !p.isOverseas),
+        ) ??
+        combinedCurated.find((p) => !usedIds.has(p.id));
       if (candidate) {
         addPlayer(candidate);
       } else {
-        const fallbackRole: PlayerRole = needNonWk ? 'BOWL' : 'BAT';
-        addPlayer(
-          createSupplementalPlayer(
-            fallbackCounter++,
-            fallbackRole,
-            ['2021-2027'],
-            true,
-          ),
-        );
+        break;
       }
     }
 

@@ -3,9 +3,9 @@ import { ArrowLeft, Bot, Play, User } from 'lucide-react';
 import { formatCr } from '../engine/auctionEngine';
 import {
   Franchise,
-  GAME_MODES,
   OfficialFranchise,
   RoomConfig,
+  resolveModeSpec,
 } from '../engine/types';
 import { OfficialFranchiseGrid } from './OfficialFranchiseGrid';
 
@@ -26,7 +26,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   onLeaveRoom,
   onStartAuction,
 }) => {
-  const modeSpec = GAME_MODES[config.mode];
+  const modeSpec = resolveModeSpec(config);
   const userFranchise = franchises.find((f) => f.id === userFranchiseId);
 
   useEffect(() => {

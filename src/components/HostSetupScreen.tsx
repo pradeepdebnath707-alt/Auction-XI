@@ -1,13 +1,16 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowLeft, RefreshCw, ShieldAlert } from 'lucide-react';
+import { ArrowLeft, RefreshCw, ShieldAlert, Sliders } from 'lucide-react';
 import { filterAndDeduplicatePool } from '../engine/auctionEngine';
 import {
   ALL_ERAS,
+  DEFAULT_FREESTYLE_RULES,
   EraPool,
+  FreestyleRules,
   GAME_MODES,
   GameModeId,
   OFFICIAL_IPL_FRANCHISES,
   RoomConfig,
+  resolveModeSpec,
 } from '../engine/types';
 import { OfficialFranchiseGrid } from './OfficialFranchiseGrid';
 
@@ -36,12 +39,15 @@ export const HostSetupScreen: React.FC<HostSetupScreenProps> = ({
   const [blitzMatches, setBlitzMatches] = useState<2 | 3>(2);
   const [standardMatches, setStandardMatches] = useState<number>(4);
   const [leagueRounds, setLeagueRounds] = useState<1 | 2>(1);
+  const [freestyle, setFreestyle] = useState<FreestyleRules>(
+    DEFAULT_FREESTYLE_RULES,
+  );
   const [selectedEras, setSelectedEras] = useState<EraPool[]>(ALL_ERAS);
   const [error, setError] = useState<string | null>(null);
 
   const allSelected = selectedEras.length === ALL_ERAS.length;
 
-  const deduplicatedMarqueeCount = useMemo(
+  const deduplicatedPoolCount = useMemo(
     () => filterAndDeduplicatePool(selectedEras).length,
     [selectedEras],
   );
@@ -49,6 +55,48 @@ export const HostSetupScreen: React.FC<HostSetupScreenProps> = ({
   const handleTotalTeamsChange = (count: 4 | 6 | 8 | 10) => {
     setTotalTeams(count);
     setBotAllowance((prev) => Math.min(prev, count - 1));
+  };
+
+  const updateFreestyle = (patch: Partial<FreestyleRules>) => {
+    setError(null);
+    setFreestyle((prev) => {
+      const next: FreestyleRules = { ...prev, ...patch };
+      next.purseCr = Math.max(10, Math.min(250, Math.round(next.purseCr)));
+      next.minSquadSize = Math.max(5, Math.min(30, Math.round(next.minSquadSize)));
+      next.maxSquadSize = Math.max(
+        next.minSquadSize,
+        Math.min(30, Math.round(next.maxSquadSize)),
+      );
+      next.playingCount = Math.max(
+        5,
+        Math.min(11, next.minSquadSize, Math.round(next.playingCount)),
+      );
+      next.maxOverseasSquad = Math.max(
+        0,
+        Math.min(next.maxSquadSize, Math.round(next.maxOverseasSquad)),
+      );
+      next.maxOverseasPlaying = Math.max(
+        0,
+        Math.min(
+          next.playingCount,
+          next.maxOverseasSquad,
+          Math.round(next.maxOverseasPlaying),
+        ),
+      );
+      next.oversPerInnings = Math.max(
+        5,
+        Math.min(20, Math.round(next.oversPerInnings)),
+      );
+      next.maxOversPerBowler = Math.max(
+        1,
+        Math.min(next.oversPerInnings, Math.round(next.maxOversPerBowler)),
+      );
+      next.matchesPerTeam = Math.max(
+        1,
+        Math.min(14, Math.round(next.matchesPerTeam)),
+      );
+      return next;
+    });
   };
 
   const toggleEra = (era: EraPool) => {
@@ -70,7 +118,48 @@ export const HostSetupScreen: React.FC<HostSetupScreenProps> = ({
       ? blitzMatches
       : mode === 'STANDARD'
         ? Math.max(4, standardMatches)
-        : (totalTeams - 1) * leagueRounds;
+        : mode === 'FREESTYLE'
+          ? freestyle.matchesPerTeam
+          : (totalTeams - 1) * leagueRounds;
+
+  const selectedSpec = useMemo(
+    () =>
+      resolveModeSpec({
+        roomId,
+        roomPin,
+        hostFranchiseName: franchiseName,
+        totalTeams,
+        botAllowance,
+        mode,
+        selectedEras,
+        matchesPerTeam: computedMatchesPerTeam,
+        leagueRounds: mode === 'SUPER_REALISTIC' ? leagueRounds : 1,
+        rtmEnabled: false,
+        customRules: mode === 'FREESTYLE' ? freestyle : undefined,
+      }),
+    [
+      roomId,
+      roomPin,
+      franchiseName,
+      totalTeams,
+      botAllowance,
+      mode,
+      selectedEras,
+      computedMatchesPerTeam,
+      leagueRounds,
+      freestyle,
+    ],
+  );
+
+  const requiredBowlers = Math.ceil(
+    selectedSpec.oversPerInnings / selectedSpec.maxOversPerBowler,
+  );
+  const maxAvailableBowlersInLineup = Math.max(0, selectedSpec.playingCount - 1);
+  const bowlerCoverageInvalid =
+    mode === 'FREESTYLE' && maxAvailableBowlersInLineup < requiredBowlers;
+
+  const minPlayersNeededForLeague = totalTeams * selectedSpec.minSquadSize;
+  const poolTooSmallForLeague = deduplicatedPoolCount < minPlayersNeededForLeague;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -90,6 +179,18 @@ export const HostSetupScreen: React.FC<HostSetupScreenProps> = ({
       setError('Standard Mode requires a minimum of 4 league matches per team.');
       return;
     }
+    if (bowlerCoverageInvalid) {
+      setError(
+        `${selectedSpec.oversPerInnings} overs at max ${selectedSpec.maxOversPerBowler} ov/bowler requires ${requiredBowlers} non-WK bowlers, but a ${selectedSpec.playingCount}-player lineup only has ${maxAvailableBowlersInLineup} non-WK slots.`,
+      );
+      return;
+    }
+    if (poolTooSmallForLeague) {
+      setError(
+        `Selected Era pool (${deduplicatedPoolCount} players) is smaller than minimum ${minPlayersNeededForLeague} squad slots needed (${totalTeams} teams x ${selectedSpec.minSquadSize}). Select more Eras or lower Min Squad Size.`,
+      );
+      return;
+    }
     onCreateRoom({
       roomId,
       roomPin,
@@ -101,10 +202,10 @@ export const HostSetupScreen: React.FC<HostSetupScreenProps> = ({
       matchesPerTeam: computedMatchesPerTeam,
       leagueRounds: mode === 'SUPER_REALISTIC' ? leagueRounds : 1,
       rtmEnabled: false,
+      customRules: mode === 'FREESTYLE' ? freestyle : undefined,
     });
   };
 
-  const selectedSpec = GAME_MODES[mode];
   const humanSlots = totalTeams - botAllowance;
 
   return (
@@ -120,7 +221,7 @@ export const HostSetupScreen: React.FC<HostSetupScreenProps> = ({
             <span>Back</span>
           </button>
           <span className="text-xs font-medium text-slate-400">
-            Wi-Fi LAN NSD · No RTM · Ephemeral RAM Session
+            Wi-Fi LAN NSD · No RTM · Set-Wise Auction · Ephemeral RAM Session
           </span>
         </div>
 
@@ -128,7 +229,7 @@ export const HostSetupScreen: React.FC<HostSetupScreenProps> = ({
           Host Strategic Room
         </h1>
         <p className="text-sm text-slate-400 mb-8">
-          Configure local LAN credentials, pick your Official IPL Franchise, set AI Bot allowance, match format, and era pools.
+          Configure local LAN credentials, pick your Official IPL Franchise, set AI Bot allowance, choose from 4 Game Modes (including Freestyle Sandbox), and select curated IPL era pools.
         </p>
 
         <form onSubmit={handleSubmit} className="space-y-6">
@@ -253,134 +354,464 @@ export const HostSetupScreen: React.FC<HostSetupScreenProps> = ({
             </div>
           </div>
 
-          {/* Game Mode & League Matches Config */}
-          <div className="space-y-3">
+          {/* 4 Game Modes & Custom Freestyle Sandbox */}
+          <div className="space-y-4">
             <h2 className="text-base font-bold text-white">
-              Game Mode &amp; Compulsory Playoffs
+              Game Mode &amp; Compulsory Playoffs (4 Modes)
             </h2>
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
               {(Object.keys(GAME_MODES) as GameModeId[]).map((mId) => {
-                const spec = GAME_MODES[mId];
+                const baseSpec = GAME_MODES[mId];
+                const displaySpec =
+                  mId === 'FREESTYLE' && mode === 'FREESTYLE' ? selectedSpec : baseSpec;
                 const active = mode === mId;
                 return (
                   <button
                     key={mId}
                     type="button"
-                    onClick={() => setMode(mId)}
-                    className={`text-left rounded-xl border p-5 transition-colors ${
+                    onClick={() => {
+                      setError(null);
+                      setMode(mId);
+                    }}
+                    className={`text-left rounded-xl border p-5 transition-colors flex flex-col justify-between ${
                       active
                         ? 'border-[#D4AF37] bg-[#16203D]'
                         : 'border-white/10 bg-[#111830] hover:border-white/25'
                     }`}
                   >
-                    <div className="flex items-center justify-between mb-2">
-                      <span className="font-display text-2xl font-bold text-white">
-                        {spec.label}
-                      </span>
-                      <span
-                        className={`text-xs font-mono-num font-bold ${
-                          active ? 'text-[#D4AF37]' : 'text-slate-400'
-                        }`}
-                      >
-                        ₹{spec.startingPurseCr} Cr
-                      </span>
+                    <div>
+                      <div className="flex items-center justify-between gap-2 mb-2">
+                        <span className="font-display text-2xl font-bold text-white">
+                          {baseSpec.label}
+                        </span>
+                        <span
+                          className={`text-xs font-mono-num font-bold shrink-0 ${
+                            active ? 'text-[#D4AF37]' : 'text-slate-400'
+                          }`}
+                        >
+                          ₹{displaySpec.startingPurseCr} Cr
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-300 mb-2">
+                        {displaySpec.minSquadSize === displaySpec.maxSquadSize
+                          ? `${displaySpec.minSquadSize} Players`
+                          : `${displaySpec.minSquadSize}–${displaySpec.maxSquadSize} Players`}{' '}
+                        · Playing {displaySpec.playingCount} + {displaySpec.maxNamedSubs} Subs
+                      </p>
+                      <p className="text-xs text-slate-400 mb-2">
+                        Max {displaySpec.maxOverseasSquad} OVS ({displaySpec.maxOverseasPlaying} in XI) ·{' '}
+                        {displaySpec.bidTimerSeconds}s Bid Timer
+                      </p>
                     </div>
-                    <p className="text-xs text-slate-300 mb-2">
-                      {spec.minSquadSize === spec.maxSquadSize
-                        ? `${spec.minSquadSize} Players`
-                        : `${spec.minSquadSize}–${spec.maxSquadSize} Players`}{' '}
-                      · Playing {spec.playingCount} + {spec.maxNamedSubs} Subs
-                    </p>
-                    <p className="text-xs text-slate-400 mb-2">
-                      Max {spec.maxOverseasSquad} Overseas ({spec.maxOverseasPlaying} in XI) ·{' '}
-                      {spec.bidTimerSeconds}s Bid Timer
-                    </p>
-                    <p className="text-xs text-[#00E5FF]">{spec.formatSummary}</p>
+                    <p className="text-xs text-[#00E5FF]">{displaySpec.formatSummary}</p>
                   </button>
                 );
               })}
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-white/10 bg-[#111830] px-5 py-4">
-              <div>
-                <div className="text-sm font-bold text-white">
-                  League Matches per Team
+            {/* Interactive Freestyle Custom Rules Panel */}
+            {mode === 'FREESTYLE' && (
+              <section
+                aria-label="Freestyle Custom Rules Panel"
+                className="rounded-xl border border-[#D4AF37]/50 bg-[#16203D]/80 p-6 space-y-5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
+                  <div className="flex items-center gap-2.5">
+                    <Sliders className="h-5 w-5 text-[#D4AF37]" />
+                    <div>
+                      <h3 className="text-base font-bold text-white">
+                        Freestyle Custom Rules Panel
+                      </h3>
+                      <p className="text-xs text-slate-300">
+                        Configure custom Purse, Squad Bounds, Dual Overseas Caps, Overs/Bowler Quota, and League Matches feeding Top-4 Playoffs.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setFreestyle(DEFAULT_FREESTYLE_RULES)}
+                    className="rounded-lg border border-white/15 bg-[#0B1021] px-3 py-1.5 text-xs font-semibold text-slate-300 hover:border-[#00E5FF] hover:text-white"
+                  >
+                    Reset Defaults
+                  </button>
                 </div>
-                <div className="text-xs text-slate-400">
-                  {mode === 'BLITZ'
-                    ? 'Blitz requires 2 or 3 league matches per franchise before Top-4 Playoffs.'
-                    : mode === 'STANDARD'
-                      ? 'Standard requires a minimum of 4 compulsory league matches per franchise.'
-                      : 'Configure Single or Double round-robin before Top-4 Playoffs.'}
+
+                <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
+                  {/* 1. Auction Purse */}
+                  <div className="rounded-lg border border-white/10 bg-[#0B1021] p-4 space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <label
+                        htmlFor="fs-purse"
+                        className="text-xs font-bold uppercase tracking-wider text-slate-300"
+                      >
+                        1. Auction Purse
+                      </label>
+                      <span className="font-mono-num text-sm font-bold text-[#D4AF37]">
+                        ₹{freestyle.purseCr} Cr
+                      </span>
+                    </div>
+                    <input
+                      id="fs-purse"
+                      type="range"
+                      min={10}
+                      max={250}
+                      step={5}
+                      value={freestyle.purseCr}
+                      onChange={(e) =>
+                        updateFreestyle({ purseCr: Number(e.target.value) })
+                      }
+                      className="w-full accent-[#D4AF37]"
+                    />
+                    <div className="flex items-center justify-between text-[11px] text-slate-400">
+                      <span>Min ₹10 Cr</span>
+                      <span>Max ₹250 Cr</span>
+                    </div>
+                  </div>
+
+                  {/* 2A. Squad Size Min & Max */}
+                  <div className="rounded-lg border border-white/10 bg-[#0B1021] p-4 space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold uppercase tracking-wider text-slate-300">
+                        2A. Squad Min / Max (5–30)
+                      </span>
+                      <span className="font-mono-num text-sm font-bold text-[#00E5FF]">
+                        {freestyle.minSquadSize}–{freestyle.maxSquadSize}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label
+                          htmlFor="fs-min-squad"
+                          className="block text-[11px] text-slate-400 mb-1"
+                        >
+                          Min Squad
+                        </label>
+                        <input
+                          id="fs-min-squad"
+                          type="number"
+                          min={5}
+                          max={30}
+                          value={freestyle.minSquadSize}
+                          onChange={(e) =>
+                            updateFreestyle({
+                              minSquadSize: Number(e.target.value) || 5,
+                            })
+                          }
+                          className="w-full rounded border border-white/15 bg-[#111830] px-2.5 py-1.5 font-mono-num text-sm font-bold text-white"
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="fs-max-squad"
+                          className="block text-[11px] text-slate-400 mb-1"
+                        >
+                          Max Squad
+                        </label>
+                        <input
+                          id="fs-max-squad"
+                          type="number"
+                          min={freestyle.minSquadSize}
+                          max={30}
+                          value={freestyle.maxSquadSize}
+                          onChange={(e) =>
+                            updateFreestyle({
+                              maxSquadSize: Number(e.target.value) || freestyle.minSquadSize,
+                            })
+                          }
+                          className="w-full rounded border border-white/15 bg-[#111830] px-2.5 py-1.5 font-mono-num text-sm font-bold text-white"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* 2B. Playing Lineup Size */}
+                  <div className="rounded-lg border border-white/10 bg-[#0B1021] p-4 space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <label
+                        htmlFor="fs-playing"
+                        className="text-xs font-bold uppercase tracking-wider text-slate-300"
+                      >
+                        2B. Playing Lineup (5–11)
+                      </label>
+                      <span className="font-mono-num text-sm font-bold text-[#00E5FF]">
+                        {freestyle.playingCount} Players
+                      </span>
+                    </div>
+                    <input
+                      id="fs-playing"
+                      type="range"
+                      min={5}
+                      max={Math.min(11, freestyle.minSquadSize)}
+                      value={freestyle.playingCount}
+                      onChange={(e) =>
+                        updateFreestyle({ playingCount: Number(e.target.value) })
+                      }
+                      className="w-full accent-[#00E5FF]"
+                    />
+                    <div className="flex items-center justify-between text-[11px] text-slate-400">
+                      <span>5 Min</span>
+                      <span>Up to {Math.min(11, freestyle.minSquadSize)} Max</span>
+                    </div>
+                  </div>
+
+                  {/* 3. Dual Overseas Limits */}
+                  <div className="rounded-lg border border-white/10 bg-[#0B1021] p-4 space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold uppercase tracking-wider text-slate-300">
+                        3. Dual Overseas Limits
+                      </span>
+                      <span className="font-mono-num text-xs font-bold text-[#D4AF37]">
+                        {freestyle.maxOverseasSquad} Squad / {freestyle.maxOverseasPlaying} XI
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label
+                          htmlFor="fs-ovs-squad"
+                          className="block text-[11px] text-slate-400 mb-1"
+                        >
+                          Max OVS Squad
+                        </label>
+                        <input
+                          id="fs-ovs-squad"
+                          type="number"
+                          min={0}
+                          max={freestyle.maxSquadSize}
+                          value={freestyle.maxOverseasSquad}
+                          onChange={(e) =>
+                            updateFreestyle({
+                              maxOverseasSquad: Math.max(0, Number(e.target.value) || 0),
+                            })
+                          }
+                          className="w-full rounded border border-white/15 bg-[#111830] px-2.5 py-1.5 font-mono-num text-sm font-bold text-white"
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="fs-ovs-playing"
+                          className="block text-[11px] text-slate-400 mb-1"
+                        >
+                          Max OVS Playing XI
+                        </label>
+                        <input
+                          id="fs-ovs-playing"
+                          type="number"
+                          min={0}
+                          max={Math.min(
+                            freestyle.playingCount,
+                            freestyle.maxOverseasSquad,
+                          )}
+                          value={freestyle.maxOverseasPlaying}
+                          onChange={(e) =>
+                            updateFreestyle({
+                              maxOverseasPlaying: Math.max(
+                                0,
+                                Number(e.target.value) || 0,
+                              ),
+                            })
+                          }
+                          className="w-full rounded border border-white/15 bg-[#111830] px-2.5 py-1.5 font-mono-num text-sm font-bold text-white"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* 4. Match Overs & Bowler Cap */}
+                  <div className="rounded-lg border border-white/10 bg-[#0B1021] p-4 space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold uppercase tracking-wider text-slate-300">
+                        4. Overs &amp; Bowler Cap
+                      </span>
+                      <span className="font-mono-num text-xs font-bold text-[#00E5FF]">
+                        {freestyle.oversPerInnings} Ov · Max {freestyle.maxOversPerBowler}/bwl
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label
+                          htmlFor="fs-overs"
+                          className="block text-[11px] text-slate-400 mb-1"
+                        >
+                          Overs (5–20)
+                        </label>
+                        <input
+                          id="fs-overs"
+                          type="number"
+                          min={5}
+                          max={20}
+                          value={freestyle.oversPerInnings}
+                          onChange={(e) =>
+                            updateFreestyle({
+                              oversPerInnings: Number(e.target.value) || 5,
+                            })
+                          }
+                          className="w-full rounded border border-white/15 bg-[#111830] px-2.5 py-1.5 font-mono-num text-sm font-bold text-white"
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="fs-bowler-cap"
+                          className="block text-[11px] text-slate-400 mb-1"
+                        >
+                          Max Ov / Bowler
+                        </label>
+                        <input
+                          id="fs-bowler-cap"
+                          type="number"
+                          min={1}
+                          max={freestyle.oversPerInnings}
+                          value={freestyle.maxOversPerBowler}
+                          onChange={(e) =>
+                            updateFreestyle({
+                              maxOversPerBowler: Number(e.target.value) || 1,
+                            })
+                          }
+                          className="w-full rounded border border-white/15 bg-[#111830] px-2.5 py-1.5 font-mono-num text-sm font-bold text-white"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* 5. League Matches per Team */}
+                  <div className="rounded-lg border border-white/10 bg-[#0B1021] p-4 space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <label
+                        htmlFor="fs-matches"
+                        className="text-xs font-bold uppercase tracking-wider text-slate-300"
+                      >
+                        5. League Matches / Team
+                      </label>
+                      <span className="font-mono-num text-sm font-bold text-[#D4AF37]">
+                        {freestyle.matchesPerTeam} + Top-4 Playoffs
+                      </span>
+                    </div>
+                    <input
+                      id="fs-matches"
+                      type="range"
+                      min={1}
+                      max={14}
+                      value={freestyle.matchesPerTeam}
+                      onChange={(e) =>
+                        updateFreestyle({ matchesPerTeam: Number(e.target.value) })
+                      }
+                      className="w-full accent-[#D4AF37]"
+                    />
+                    <div className="flex items-center justify-between text-[11px] text-slate-400">
+                      <span>1 Match</span>
+                      <span>14 Matches Max</span>
+                    </div>
+                  </div>
                 </div>
+
+                {bowlerCoverageInvalid && (
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/40 bg-amber-950/40 px-4 py-2.5 text-xs text-amber-200">
+                    <span>
+                      Bowler Quota Warning: {selectedSpec.oversPerInnings} overs at max{' '}
+                      {selectedSpec.maxOversPerBowler} ov/bowler needs {requiredBowlers}{' '}
+                      non-WK bowlers, but a {selectedSpec.playingCount}-player lineup has{' '}
+                      {maxAvailableBowlersInLineup} non-WK slots.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateFreestyle({
+                          maxOversPerBowler: Math.ceil(
+                            selectedSpec.oversPerInnings /
+                              Math.max(1, maxAvailableBowlersInLineup),
+                          ),
+                        })
+                      }
+                      className="rounded border border-amber-400/50 bg-[#0B1021] px-3 py-1 font-bold text-amber-300 hover:text-white"
+                    >
+                      Auto-Adjust Bowler Cap
+                    </button>
+                  </div>
+                )}
+              </section>
+            )}
+
+            {mode !== 'FREESTYLE' && (
+              <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-white/10 bg-[#111830] px-5 py-4">
+                <div>
+                  <div className="text-sm font-bold text-white">
+                    League Matches per Team
+                  </div>
+                  <div className="text-xs text-slate-400">
+                    {mode === 'BLITZ'
+                      ? 'Blitz requires 2 or 3 league matches per franchise before Top-4 Playoffs.'
+                      : mode === 'STANDARD'
+                        ? 'Standard requires a minimum of 4 compulsory league matches per franchise.'
+                        : 'Configure Single or Double round-robin before Top-4 Playoffs.'}
+                  </div>
+                </div>
+
+                {mode === 'BLITZ' && (
+                  <div className="flex items-center gap-2 rounded-lg bg-[#0B1021] p-1 border border-white/10">
+                    {([2, 3] as const).map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => setBlitzMatches(m)}
+                        className={`rounded-md px-4 py-1.5 text-xs font-bold ${
+                          blitzMatches === m
+                            ? 'bg-[#D4AF37] text-[#0B1021]'
+                            : 'text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        {m} Matches / Team
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {mode === 'STANDARD' && (
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setStandardMatches((v) => Math.max(4, v - 1))}
+                      className="h-9 w-9 rounded-lg border border-white/10 bg-[#0B1021] text-sm font-bold text-white"
+                    >
+                      -
+                    </button>
+                    <span className="font-mono-num text-sm font-bold text-[#D4AF37]">
+                      {standardMatches} Matches / Team (min 4)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setStandardMatches((v) =>
+                          Math.min(Math.max(4, (totalTeams - 1) * 2), v + 1),
+                        )
+                      }
+                      className="h-9 w-9 rounded-lg border border-white/10 bg-[#0B1021] text-sm font-bold text-white"
+                    >
+                      +
+                    </button>
+                  </div>
+                )}
+
+                {mode === 'SUPER_REALISTIC' && (
+                  <div className="flex items-center gap-2 rounded-lg bg-[#0B1021] p-1 border border-white/10">
+                    {([1, 2] as const).map((r) => (
+                      <button
+                        key={r}
+                        type="button"
+                        onClick={() => setLeagueRounds(r)}
+                        className={`rounded-md px-3.5 py-1.5 text-xs font-bold ${
+                          leagueRounds === r
+                            ? 'bg-[#D4AF37] text-[#0B1021]'
+                            : 'text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        {r === 1
+                          ? `Single Round (${totalTeams - 1} each)`
+                          : `Double Round (${(totalTeams - 1) * 2} each)`}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
-
-              {mode === 'BLITZ' && (
-                <div className="flex items-center gap-2 rounded-lg bg-[#0B1021] p-1 border border-white/10">
-                  {([2, 3] as const).map((m) => (
-                    <button
-                      key={m}
-                      type="button"
-                      onClick={() => setBlitzMatches(m)}
-                      className={`rounded-md px-4 py-1.5 text-xs font-bold ${
-                        blitzMatches === m
-                          ? 'bg-[#D4AF37] text-[#0B1021]'
-                          : 'text-slate-300 hover:text-white'
-                      }`}
-                    >
-                      {m} Matches / Team
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              {mode === 'STANDARD' && (
-                <div className="flex items-center gap-3">
-                  <button
-                    type="button"
-                    onClick={() => setStandardMatches((v) => Math.max(4, v - 1))}
-                    className="h-9 w-9 rounded-lg border border-white/10 bg-[#0B1021] text-sm font-bold text-white"
-                  >
-                    -
-                  </button>
-                  <span className="font-mono-num text-sm font-bold text-[#D4AF37]">
-                    {standardMatches} Matches / Team (min 4)
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setStandardMatches((v) =>
-                        Math.min(Math.max(4, (totalTeams - 1) * 2), v + 1),
-                      )
-                    }
-                    className="h-9 w-9 rounded-lg border border-white/10 bg-[#0B1021] text-sm font-bold text-white"
-                  >
-                    +
-                  </button>
-                </div>
-              )}
-
-              {mode === 'SUPER_REALISTIC' && (
-                <div className="flex items-center gap-2 rounded-lg bg-[#0B1021] p-1 border border-white/10">
-                  {([1, 2] as const).map((r) => (
-                    <button
-                      key={r}
-                      type="button"
-                      onClick={() => setLeagueRounds(r)}
-                      className={`rounded-md px-3.5 py-1.5 text-xs font-bold ${
-                        leagueRounds === r
-                          ? 'bg-[#D4AF37] text-[#0B1021]'
-                          : 'text-slate-300 hover:text-white'
-                      }`}
-                    >
-                      {r === 1
-                        ? `Single Round (${totalTeams - 1} each)`
-                        : `Double Round (${(totalTeams - 1) * 2} each)`}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
+            )}
           </div>
 
           {/* Era Pool Filter */}
@@ -388,14 +819,18 @@ export const HostSetupScreen: React.FC<HostSetupScreenProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-4 mb-4">
               <div>
                 <h2 className="text-base font-bold text-white">
-                  Era / Year Pool Filter
+                  Era / Year Pool Filter (Curated Master Archive)
                 </h2>
                 <p className="text-xs text-slate-400">
-                  Multi-era legends are deduplicated via master eras array in players.json.
+                  Real IPL players (2008–2027) deduplicated via eras array and auctioned strictly Set-by-Set (Marquee → Batters → All-Rounders → Wicketkeepers → Bowlers).
                 </p>
               </div>
-              <span className="font-mono-num text-sm font-semibold text-[#00E5FF]">
-                {deduplicatedMarqueeCount} Marquee Icons Selected
+              <span
+                className={`font-mono-num text-sm font-semibold ${
+                  poolTooSmallForLeague ? 'text-amber-300' : 'text-[#00E5FF]'
+                }`}
+              >
+                {deduplicatedPoolCount} Curated IPL Players Selected
               </span>
             </div>
 
@@ -453,7 +888,8 @@ export const HostSetupScreen: React.FC<HostSetupScreenProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-4 border-t border-white/10 pt-6">
             <div className="text-xs text-slate-400">
               {selectedSpec.label} · {totalTeams} Teams ({botAllowance} Bots) · ₹
-              {selectedSpec.startingPurseCr} Cr · {selectedSpec.oversPerInnings} Overs · Top-4 Playoffs
+              {selectedSpec.startingPurseCr} Cr · {selectedSpec.oversPerInnings} Overs (Max{' '}
+              {selectedSpec.maxOversPerBowler}/bwl) · {computedMatchesPerTeam} Matches · Top-4 Playoffs
             </div>
             <button
               type="submit"

@@ -84,7 +84,7 @@ export const TossScreen: React.FC<TossScreenProps> = ({
           winner.id === homeFranchise.id ? awayFranchise : homeFranchise;
         setBotDecision(decideBotToss(winner, loser, winnerLineup));
       }
-      soundFx.playSoldGavel();
+      soundFx.playSoldConfirm();
     }, 350);
   };
 

@@ -342,7 +342,7 @@ export function createInitialInnings(
 export interface BowlerEligibility {
   bowler: BowlingLine;
   eligible: boolean;
-  lockReason: 'WK - Cannot Bowl' | 'Consecutive Over' | 'Max 3 Ov' | 'Subbed Out' | null;
+  lockReason: string | null;
 }
 
 export function getBowlerEligibility(
@@ -357,7 +357,11 @@ export function getBowlerEligibility(
       return { bowler: bw, eligible: false, lockReason: 'Subbed Out' };
     }
     if (bw.oversBalls >= maxBalls) {
-      return { bowler: bw, eligible: false, lockReason: 'Max 3 Ov' };
+      return {
+        bowler: bw,
+        eligible: false,
+        lockReason: `Max ${innings.maxOversPerBowler} Ov`,
+      };
     }
     if (innings.lastBowlerId && bw.playerId === innings.lastBowlerId) {
       return { bowler: bw, eligible: false, lockReason: 'Consecutive Over' };

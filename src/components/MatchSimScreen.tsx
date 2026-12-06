@@ -986,7 +986,7 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
                         className={`rounded-md border px-2 py-0.5 text-[11px] font-bold ${
                           lockReason === 'WK - Cannot Bowl'
                             ? 'border-amber-500/40 bg-amber-950/40 text-amber-300'
-                            : lockReason === 'Max 3 Ov'
+                            : lockReason.startsWith('Max ')
                               ? 'border-rose-500/40 bg-rose-950/40 text-rose-300'
                               : 'border-slate-600 bg-slate-800 text-slate-300'
                         }`}

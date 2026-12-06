@@ -13,11 +13,11 @@ import {
 import { autoSelectLineup, validateLineupSelection } from '../engine/matchSimulator';
 import {
   Franchise,
-  GAME_MODES,
   MatchFixture,
   MatchLineup,
   Player,
   RoomConfig,
+  resolveModeSpec,
 } from '../engine/types';
 
 interface LineupScreenProps {
@@ -43,7 +43,7 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
   opponentFranchise,
   onLockLineup,
 }) => {
-  const mode = GAME_MODES[config.mode];
+  const mode = resolveModeSpec(config);
   const initialAuto = useMemo(
     () => autoSelectLineup(userFranchise, mode),
     [userFranchise, mode],

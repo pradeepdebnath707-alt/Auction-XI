@@ -1,5 +1,51 @@
 export type PlayerRole = 'BAT' | 'BOWL' | 'AR' | 'WK';
 
+export type AuctionSetId = 'MARQUEE' | 'BAT' | 'ALL' | 'WK' | 'BOWL';
+
+export const AUCTION_SET_ORDER: AuctionSetId[] = [
+  'MARQUEE',
+  'BAT',
+  'ALL',
+  'WK',
+  'BOWL',
+];
+
+export const AUCTION_SET_META: Record<
+  AuctionSetId | 'UNSOLD_RECALL',
+  { setNumber: number; title: string; subtitle: string }
+> = {
+  MARQUEE: {
+    setNumber: 1,
+    title: 'SET 1: MARQUEE SET',
+    subtitle: 'All-time IPL captains, icon match-winners & top-bracket superstars.',
+  },
+  BAT: {
+    setNumber: 2,
+    title: 'SET 2: SPECIALIST BATTERS',
+    subtitle: 'Top-order anchors, powerplay aggressors & middle-order finishers.',
+  },
+  ALL: {
+    setNumber: 3,
+    title: 'SET 3: ALL-ROUNDERS',
+    subtitle: 'Dual-threat seam and spin all-rounders balancing XI combinations.',
+  },
+  WK: {
+    setNumber: 4,
+    title: 'SET 4: WICKETKEEPERS',
+    subtitle: 'Glovework specialists & explosive keeper-batters (1 WK mandatory per squad).',
+  },
+  BOWL: {
+    setNumber: 5,
+    title: 'SET 5: SPECIALIST BOWLERS',
+    subtitle: 'Express quicks, death-over yorker aces & mystery spinners.',
+  },
+  UNSOLD_RECALL: {
+    setNumber: 6,
+    title: 'ACCELERATED SET: UNSOLD RECALL',
+    subtitle: 'Unsold players return at ₹0.20 Cr base price with a 6s timer to complete squads.',
+  },
+};
+
 export type EraPool = '2008-2010' | '2011-2015' | '2016-2020' | '2021-2027';
 
 export const ALL_ERAS: EraPool[] = [
@@ -162,6 +208,7 @@ export interface Player {
   id: string;
   name: string;
   role: PlayerRole;
+  auctionSet: AuctionSetId;
   nationality: string;
   isOverseas: boolean;
   basePriceCr: number;
@@ -171,7 +218,31 @@ export interface Player {
   hiddenEngine: HiddenEngine;
 }
 
-export type GameModeId = 'BLITZ' | 'STANDARD' | 'SUPER_REALISTIC';
+export type GameModeId = 'BLITZ' | 'STANDARD' | 'SUPER_REALISTIC' | 'FREESTYLE';
+
+export interface FreestyleRules {
+  purseCr: number;
+  minSquadSize: number;
+  maxSquadSize: number;
+  playingCount: number;
+  maxOverseasSquad: number;
+  maxOverseasPlaying: number;
+  oversPerInnings: number;
+  maxOversPerBowler: number;
+  matchesPerTeam: number;
+}
+
+export const DEFAULT_FREESTYLE_RULES: FreestyleRules = {
+  purseCr: 100,
+  minSquadSize: 15,
+  maxSquadSize: 22,
+  playingCount: 11,
+  maxOverseasSquad: 6,
+  maxOverseasPlaying: 4,
+  oversPerInnings: 20,
+  maxOversPerBowler: 3,
+  matchesPerTeam: 7,
+};
 
 export interface GameModeSpec {
   id: GameModeId;
@@ -252,7 +323,72 @@ export const GAME_MODES: Record<GameModeId, GameModeSpec> = {
     hasFullPlayoffs: true,
     formatSummary: '20 Overs/inn (Max 3/bowler) · Full League Rounds + Top-4 Playoffs',
   },
+  FREESTYLE: {
+    id: 'FREESTYLE',
+    label: 'Freestyle Mode',
+    minSquadSize: DEFAULT_FREESTYLE_RULES.minSquadSize,
+    maxSquadSize: DEFAULT_FREESTYLE_RULES.maxSquadSize,
+    playingCount: DEFAULT_FREESTYLE_RULES.playingCount,
+    maxNamedSubs: 4,
+    startingPurseCr: DEFAULT_FREESTYLE_RULES.purseCr,
+    maxOverseasSquad: DEFAULT_FREESTYLE_RULES.maxOverseasSquad,
+    maxOverseasPlaying: DEFAULT_FREESTYLE_RULES.maxOverseasPlaying,
+    oversPerInnings: DEFAULT_FREESTYLE_RULES.oversPerInnings,
+    maxOversPerBowler: DEFAULT_FREESTYLE_RULES.maxOversPerBowler,
+    bidTimerSeconds: 12,
+    acceleratedTimerSeconds: 6,
+    minMatchesPerTeam: 1,
+    maxMatchesPerTeam: 14,
+    hasFullPlayoffs: true,
+    formatSummary:
+      'Custom Sandbox · Configure Purse, Squad, Dual Overseas Caps, Overs & Matches',
+  },
 };
+
+function clampInt(val: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, Math.round(val)));
+}
+
+export function resolveModeSpec(config: RoomConfig): GameModeSpec {
+  if (config.mode !== 'FREESTYLE') {
+    return GAME_MODES[config.mode];
+  }
+  const r = config.customRules ?? DEFAULT_FREESTYLE_RULES;
+  const purseCr = clampInt(r.purseCr, 10, 250);
+  const minSquadSize = clampInt(r.minSquadSize, 5, 30);
+  const maxSquadSize = clampInt(r.maxSquadSize, minSquadSize, 30);
+  const playingCount = clampInt(r.playingCount, 5, Math.min(11, minSquadSize));
+  const maxOverseasSquad = clampInt(r.maxOverseasSquad, 0, maxSquadSize);
+  const maxOverseasPlaying = clampInt(
+    r.maxOverseasPlaying,
+    0,
+    Math.min(playingCount, maxOverseasSquad),
+  );
+  const oversPerInnings = clampInt(r.oversPerInnings, 5, 20);
+  const maxOversPerBowler = clampInt(r.maxOversPerBowler, 1, oversPerInnings);
+  const matchesPerTeam = clampInt(r.matchesPerTeam ?? config.matchesPerTeam, 1, 14);
+  const maxNamedSubs = Math.min(4, Math.max(0, maxSquadSize - playingCount));
+
+  return {
+    id: 'FREESTYLE',
+    label: 'Freestyle Mode',
+    minSquadSize,
+    maxSquadSize,
+    playingCount,
+    maxNamedSubs,
+    startingPurseCr: purseCr,
+    maxOverseasSquad,
+    maxOverseasPlaying,
+    oversPerInnings,
+    maxOversPerBowler,
+    bidTimerSeconds: 12,
+    acceleratedTimerSeconds: 6,
+    minMatchesPerTeam: 1,
+    maxMatchesPerTeam: 14,
+    hasFullPlayoffs: true,
+    formatSummary: `${minSquadSize}–${maxSquadSize} Squad (${playingCount} Lineup) · ${oversPerInnings} Ov (Max ${maxOversPerBowler}/bowler) · ${maxOverseasSquad}/${maxOverseasPlaying} OVS · ${matchesPerTeam} Matches`,
+  };
+}
 
 export interface RoomConfig {
   roomId: string;
@@ -265,6 +401,7 @@ export interface RoomConfig {
   matchesPerTeam: number;
   leagueRounds: 1 | 2;
   rtmEnabled: false;
+  customRules?: FreestyleRules;
 }
 
 export interface AcquiredPlayer {
@@ -289,6 +426,7 @@ export interface AuctionState {
   pool: Player[];
   unsoldPool: Player[];
   isAcceleratedRound: boolean;
+  activeSet: AuctionSetId | 'UNSOLD_RECALL';
   currentIndex: number;
   currentBidCr: number;
   highestBidderId: string | null;
@@ -302,7 +440,7 @@ export interface AuctionState {
     sold: boolean;
     viaBotResolution?: boolean;
   }>;
-  status: 'BIDDING' | 'COMPLETE';
+  status: 'SET_PREVIEW' | 'BIDDING' | 'COMPLETE';
 }
 
 export interface MatchLineup {

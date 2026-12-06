@@ -34,12 +34,12 @@ import {
   ALL_ERAS,
   AuctionState,
   Franchise,
-  GAME_MODES,
   MatchFixture,
   MatchLineup,
   OfficialFranchise,
   RoomConfig,
   ScreenRoute,
+  resolveModeSpec,
 } from './engine/types';
 import { soundFx } from './utils/soundFx';
 
@@ -230,7 +230,7 @@ export default function App() {
 
   const handlePlayMatch = (fixture: MatchFixture) => {
     if (!session.config) return;
-    const mode = GAME_MODES[session.config.mode];
+    const mode = resolveModeSpec(session.config);
     const home = session.franchises.find((f) => f.id === fixture.homeFranchiseId);
     const away = session.franchises.find((f) => f.id === fixture.awayFranchiseId);
     if (!home || !away) return;
@@ -257,7 +257,7 @@ export default function App() {
 
   const handleLockLineup = (userLineup: MatchLineup) => {
     if (!session.config || !session.activeFixtureId) return;
-    const mode = GAME_MODES[session.config.mode];
+    const mode = resolveModeSpec(session.config);
     const fixture = session.fixtures.find((f) => f.id === session.activeFixtureId);
     if (!fixture) return;
 
@@ -303,7 +303,7 @@ export default function App() {
 
   const applyCompletedFixture = (completed: MatchFixture) => {
     if (!session.config) return;
-    const mode = GAME_MODES[session.config.mode];
+    const mode = resolveModeSpec(session.config);
     setSession((prev) => {
       const updated = prev.fixtures.map((f) =>
         f.id === completed.id ? completed : f,
@@ -323,7 +323,7 @@ export default function App() {
 
   const handleSimSingleFixture = (fixtureId: string) => {
     if (!session.config) return;
-    const mode = GAME_MODES[session.config.mode];
+    const mode = resolveModeSpec(session.config);
     setSession((prev) => {
       const updated = prev.fixtures.map((fx) =>
         fx.id === fixtureId && !fx.completed
@@ -341,7 +341,7 @@ export default function App() {
 
   const handleSimAllRemaining = () => {
     if (!session.config) return;
-    const mode = GAME_MODES[session.config.mode];
+    const mode = resolveModeSpec(session.config);
     setSession((prev) => {
       let current = [...prev.fixtures];
       let guard = 0;
@@ -492,7 +492,7 @@ export default function App() {
           if (!home || !away) return null;
           return (
             <TossScreen
-              mode={GAME_MODES[session.config.mode]}
+              mode={resolveModeSpec(session.config)}
               fixture={activeFixture}
               homeFranchise={home}
               awayFranchise={away}
@@ -519,7 +519,7 @@ export default function App() {
           if (!home || !away) return null;
           return (
             <MatchSimScreen
-              mode={GAME_MODES[session.config.mode]}
+              mode={resolveModeSpec(session.config)}
               fixture={activeFixture}
               homeFranchise={home}
               awayFranchise={away}
