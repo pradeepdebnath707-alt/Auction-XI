@@ -1,11 +1,22 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Play, ShieldAlert, Star } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowUp,
+  Check,
+  Crown,
+  Lock,
+  Play,
+  ShieldAlert,
+  Star,
+  Users,
+} from 'lucide-react';
 import { autoSelectLineup, validateLineupSelection } from '../engine/matchSimulator';
 import {
   Franchise,
   GAME_MODES,
   MatchFixture,
   MatchLineup,
+  Player,
   RoomConfig,
 } from '../engine/types';
 
@@ -15,6 +26,14 @@ interface LineupScreenProps {
   userFranchise: Franchise;
   opponentFranchise: Franchise;
   onLockLineup: (userLineup: MatchLineup) => void;
+}
+
+type LineupTab = 'BATTING_ORDER' | 'SUBSTITUTES';
+
+function formatCountdown(totalSec: number): string {
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${mins}:${String(secs).padStart(2, '0')}`;
 }
 
 export const LineupScreen: React.FC<LineupScreenProps> = ({
@@ -30,6 +49,7 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
     [userFranchise, mode],
   );
 
+  const [activeTab, setActiveTab] = useState<LineupTab>('BATTING_ORDER');
   const [selectedIds, setSelectedIds] = useState<string[]>(initialAuto.playingIds);
   const [designatedWkId, setDesignatedWkId] = useState<string | null>(
     initialAuto.designatedWkId,
@@ -38,22 +58,35 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
   const [primaryImpactId, setPrimaryImpactId] = useState<string | null>(
     initialAuto.primaryImpactId,
   );
-  const [secondsLeft, setSecondsLeft] = useState<number>(30);
+  const [secondsLeft, setSecondsLeft] = useState<number>(120);
   const [error, setError] = useState<string | null>(null);
 
   const squadPlayers = userFranchise.squad.map((s) => s.player);
-  const playingPlayers = squadPlayers.filter((p) => selectedIds.includes(p.id));
+  const playingPlayers: Player[] = selectedIds
+    .map((id) => squadPlayers.find((p) => p.id === id))
+    .filter((p): p is Player => Boolean(p));
+
   const selectedOverseasCount = playingPlayers.filter((p) => p.isOverseas).length;
   const benchPlayers = squadPlayers.filter((p) => !selectedIds.includes(p.id));
 
   const validation = useMemo(
-    () => validateLineupSelection(playingPlayers, mode, designatedWkId),
-    [playingPlayers, mode, designatedWkId],
+    () =>
+      validateLineupSelection(
+        playingPlayers,
+        mode,
+        designatedWkId,
+        userFranchise.captainId,
+      ),
+    [playingPlayers, mode, designatedWkId, userFranchise.captainId],
   );
 
   const togglePlayer = (playerId: string, isOverseas: boolean) => {
     setError(null);
     if (selectedIds.includes(playerId)) {
+      if (userFranchise.captainId && playerId === userFranchise.captainId) {
+        setError('Permanent Season Captain [C] is locked into every Starting Lineup.');
+        return;
+      }
       const nextIds = selectedIds.filter((id) => id !== playerId);
       setSelectedIds(nextIds);
       if (designatedWkId === playerId) {
@@ -88,6 +121,17 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
     }
   };
 
+  const moveBattingOrder = (index: number, direction: -1 | 1) => {
+    const targetIdx = index + direction;
+    if (targetIdx < 0 || targetIdx >= selectedIds.length) return;
+    const reordered = [...selectedIds];
+    [reordered[index], reordered[targetIdx]] = [
+      reordered[targetIdx],
+      reordered[index],
+    ];
+    setSelectedIds(reordered);
+  };
+
   const toggleNamedSub = (playerId: string) => {
     setError(null);
     if (namedSubIds.includes(playerId)) {
@@ -99,7 +143,7 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
       return;
     }
     if (namedSubIds.length >= mode.maxNamedSubs) {
-      setError(`You can designate up to ${mode.maxNamedSubs} Named Substitutes.`);
+      setError(`You can designate up to ${mode.maxNamedSubs} Designated Substitutes.`);
       return;
     }
     const next = [...namedSubIds, playerId];
@@ -109,7 +153,6 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
     }
   };
 
-  // Sync bench subs when starting lineup changes
   useEffect(() => {
     const validSubs = namedSubIds.filter((id) => !selectedIds.includes(id));
     if (validSubs.length === 0 && benchPlayers.length > 0) {
@@ -183,25 +226,28 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
   };
 
   const designatedWkPlayer = playingPlayers.find((p) => p.id === designatedWkId);
+  const captainPlayer = squadPlayers.find((p) => p.id === userFranchise.captainId);
 
   return (
     <main className="min-h-screen bg-[#0B1021] text-slate-100 px-6 py-8 sm:px-10">
-      <div className="mx-auto max-w-[1120px] space-y-6">
+      <div className="mx-auto max-w-[1140px] space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-5">
           <div>
             <p className="text-xs font-semibold uppercase tracking-wider text-[#00E5FF] mb-1">
               {fixture.label} · vs {opponentFranchise.name} · {mode.oversPerInnings} Overs (Max {mode.maxOversPerBowler} Ov/Bowler)
             </p>
             <h1 className="font-display text-4xl font-bold text-white">
-              Starting {mode.playingCount}, Match WK &amp; Substitutes
+              Pre-Match Strategy Window
             </h1>
           </div>
 
           <div className="flex items-center gap-4">
             <div className="text-right">
-              <div className="text-xs uppercase text-slate-400">Lineup Timer</div>
+              <div className="text-xs uppercase text-slate-400">
+                Strategy Timer (2:00)
+              </div>
               <div className="font-mono-num text-2xl font-bold text-[#D4AF37]">
-                {secondsLeft}s
+                {formatCountdown(secondsLeft)} ({secondsLeft}s)
               </div>
             </div>
             <button
@@ -210,11 +256,12 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
               className="inline-flex min-h-[48px] items-center gap-2 rounded-lg bg-[#D4AF37] px-6 py-3 text-sm font-bold text-[#0B1021] hover:bg-[#E5C454]"
             >
               <Play className="h-4 w-4 fill-current" />
-              <span>Lock Lineup &amp; Start</span>
+              <span>Lock In &amp; Ready</span>
             </button>
           </div>
         </div>
 
+        {/* Summary Status Strip */}
         <div className="flex flex-wrap items-center gap-5 text-sm text-slate-300">
           <span>
             Starting:{' '}
@@ -222,6 +269,14 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
               {selectedIds.length}/{mode.playingCount}
             </strong>
           </span>
+          {captainPlayer && (
+            <span className="inline-flex items-center gap-1 text-[#D4AF37]">
+              <Crown className="h-3.5 w-3.5" />
+              <span>
+                Captain [C]: <strong>{captainPlayer.name}</strong>
+              </span>
+            </span>
+          )}
           <span>
             Overseas in XI:{' '}
             <strong className="font-mono-num text-[#00E5FF]">
@@ -249,7 +304,7 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
             </strong>
           </span>
           <span>
-            Named Subs:{' '}
+            Subs / Impact:{' '}
             <strong className="font-mono-num text-[#D4AF37]">
               {namedSubIds.length}/{mode.maxNamedSubs}
             </strong>
@@ -273,94 +328,235 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
           </div>
         )}
 
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-          {/* Squad Selection */}
-          <section className="lg:col-span-7 space-y-2.5">
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-              1. Pick Starting {mode.playingCount} &amp; Assign 1 Match WK ({squadPlayers.length} in Squad)
-            </h2>
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-              {squadPlayers.map((p) => {
-                const inXI = selectedIds.includes(p.id);
-                const isDesignatedWk = inXI && designatedWkId === p.id;
-                return (
-                  <div
-                    key={p.id}
-                    className={`flex items-center justify-between gap-2 rounded-xl border px-4 py-3 transition-colors ${
-                      isDesignatedWk
-                        ? 'border-[#D4AF37] bg-[#16203D]'
-                        : inXI
-                          ? 'border-[#00E5FF] bg-[#16203D]'
-                          : 'border-white/10 bg-[#111830] hover:border-white/25'
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => togglePlayer(p.id, p.isOverseas)}
-                      className="flex-1 text-left"
-                    >
-                      <div className="text-sm font-bold text-white">{p.name}</div>
-                      <div className="text-xs text-slate-400">
-                        {p.role} · {p.nationality}
-                        {p.isOverseas ? ' · Overseas' : ''}
-                        {isDesignatedWk ? ' · WK (Cannot Bowl)' : ''}
-                      </div>
-                    </button>
+        {/* Two Dedicated Tabs */}
+        <div
+          role="tablist"
+          aria-label="Pre-Match Lineup Tabs"
+          className="flex flex-wrap items-center gap-2 rounded-xl border border-white/10 bg-[#111830] p-1.5"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'BATTING_ORDER'}
+            onClick={() => setActiveTab('BATTING_ORDER')}
+            className={`inline-flex items-center gap-2 rounded-lg px-5 py-2.5 text-xs font-bold transition-colors ${
+              activeTab === 'BATTING_ORDER'
+                ? 'bg-[#00E5FF] text-[#0B1021]'
+                : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            <span>1. Batting Order &amp; Playing Lineup ({selectedIds.length}/{mode.playingCount})</span>
+          </button>
 
-                    <div className="flex items-center gap-2">
-                      {inXI && p.role === 'WK' && (
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'SUBSTITUTES'}
+            onClick={() => setActiveTab('SUBSTITUTES')}
+            className={`inline-flex items-center gap-2 rounded-lg px-5 py-2.5 text-xs font-bold transition-colors ${
+              activeTab === 'SUBSTITUTES'
+                ? 'bg-[#D4AF37] text-[#0B1021]'
+                : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            <Users className="h-3.5 w-3.5" />
+            <span>2. Substitution &amp; Impact Bench ({benchPlayers.length} Bench)</span>
+          </button>
+        </div>
+
+        {/* TAB 1: Batting Order & Playing Lineup */}
+        {activeTab === 'BATTING_ORDER' && (
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+            {/* Left: Ordered Batting Positions 1..N */}
+            <section className="lg:col-span-6 rounded-xl border border-[#00E5FF]/35 bg-[#111830] p-5 space-y-3">
+              <div>
+                <h2 className="text-sm font-bold text-white">
+                  Batting Order (#1 to #{mode.playingCount})
+                </h2>
+                <p className="text-xs text-slate-400">
+                  Use Up / Down buttons to set your exact batting positions. Captain [C] is permanently locked.
+                </p>
+              </div>
+
+              <div className="space-y-2">
+                {playingPlayers.map((p, idx) => {
+                  const isCaptain = p.id === userFranchise.captainId;
+                  const isWk = p.id === designatedWkId;
+                  return (
+                    <div
+                      key={p.id}
+                      className={`flex items-center justify-between gap-2 rounded-lg border px-3.5 py-2.5 ${
+                        isCaptain
+                          ? 'border-[#D4AF37]/70 bg-[#16203D]'
+                          : 'border-white/10 bg-[#0B1021]'
+                      }`}
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span className="font-mono-num text-xs font-extrabold text-[#00E5FF] w-6 shrink-0">
+                          #{idx + 1}
+                        </span>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 text-sm font-bold text-white truncate">
+                            <span>{p.name}</span>
+                            {isCaptain && (
+                              <span className="rounded bg-[#D4AF37] px-1.5 py-0.5 text-[10px] font-extrabold text-[#0B1021]">
+                                [C]
+                              </span>
+                            )}
+                            {isWk && (
+                              <span className="rounded bg-emerald-500/20 border border-emerald-500/40 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">
+                                [WK]
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[11px] text-slate-400">
+                            {p.role} · {p.nationality}
+                            {p.isOverseas ? ' · Overseas' : ''}
+                            {isWk ? ' · Cannot Bowl' : ''}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
                         <button
                           type="button"
-                          onClick={() => setDesignatedWkId(p.id)}
-                          className={`rounded-md px-2 py-1 text-[11px] font-bold ${
-                            isDesignatedWk
-                              ? 'bg-[#D4AF37] text-[#0B1021]'
-                              : 'border border-white/15 text-slate-300 hover:text-white'
-                          }`}
+                          aria-label={`Move ${p.name} up`}
+                          disabled={idx === 0}
+                          onClick={() => moveBattingOrder(idx, -1)}
+                          className="inline-flex h-8 w-8 items-center justify-center rounded border border-white/15 bg-[#111830] text-slate-200 hover:border-[#00E5FF] disabled:opacity-30"
                         >
-                          {isDesignatedWk ? 'Match WK' : 'Set WK'}
+                          <ArrowUp className="h-3.5 w-3.5" />
                         </button>
-                      )}
+                        <button
+                          type="button"
+                          aria-label={`Move ${p.name} down`}
+                          disabled={idx === playingPlayers.length - 1}
+                          onClick={() => moveBattingOrder(idx, 1)}
+                          className="inline-flex h-8 w-8 items-center justify-center rounded border border-white/15 bg-[#111830] text-slate-200 hover:border-[#00E5FF] disabled:opacity-30"
+                        >
+                          <ArrowDown className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+
+            {/* Right: Squad Roster Selection & WK Assignment */}
+            <section className="lg:col-span-6 space-y-3">
+              <div>
+                <h2 className="text-sm font-bold text-white">
+                  Squad Roster ({squadPlayers.length} Signed) — Pick {mode.playingCount} &amp; 1 Match WK
+                </h2>
+                <p className="text-xs text-slate-400">
+                  Toggle players between Starting Lineup and Bench. Switch to Tab 2 to configure Subs &amp; Impact Player.
+                </p>
+              </div>
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                {squadPlayers.map((p) => {
+                  const inXI = selectedIds.includes(p.id);
+                  const isCaptain = p.id === userFranchise.captainId;
+                  const isDesignatedWk = inXI && designatedWkId === p.id;
+                  return (
+                    <div
+                      key={p.id}
+                      className={`flex items-center justify-between gap-2 rounded-xl border px-4 py-3 transition-colors ${
+                        isCaptain
+                          ? 'border-[#D4AF37] bg-[#16203D]'
+                          : isDesignatedWk
+                            ? 'border-emerald-500/60 bg-[#16203D]'
+                            : inXI
+                              ? 'border-[#00E5FF] bg-[#16203D]'
+                              : 'border-white/10 bg-[#111830] hover:border-white/25'
+                      }`}
+                    >
                       <button
                         type="button"
-                        aria-label={`Toggle ${p.name}`}
                         onClick={() => togglePlayer(p.id, p.isOverseas)}
-                        className={`inline-flex h-6 w-6 items-center justify-center rounded-md border ${
-                          inXI
-                            ? 'border-[#00E5FF] bg-[#00E5FF] text-[#0B1021]'
-                            : 'border-white/20 text-transparent'
-                        }`}
+                        className="flex-1 text-left min-w-0"
                       >
-                        <Check className="h-4 w-4" />
+                        <div className="text-sm font-bold text-white truncate">
+                          {p.name} {isCaptain ? '[C]' : ''}
+                        </div>
+                        <div className="text-xs text-slate-400">
+                          {p.role} · {p.nationality}
+                          {p.isOverseas ? ' · Overseas' : ''}
+                          {isCaptain ? ' · Locked' : ''}
+                        </div>
                       </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </section>
 
-          {/* Named Substitutes & Primary Impact Designation */}
-          <aside className="lg:col-span-5 rounded-xl border border-white/10 bg-[#111830] p-5">
-            <h2 className="text-sm font-bold text-white mb-1">
-              2. Named Substitutes (Up to {mode.maxNamedSubs})
-            </h2>
-            <p className="text-xs text-slate-400 mb-4">
-              Select up to {mode.maxNamedSubs} bench substitutes and mark 1 primary Impact Player. During the match you can choose who enters and who exits.
-            </p>
+                      <div className="flex items-center gap-2 shrink-0">
+                        {inXI && p.role === 'WK' && (
+                          <button
+                            type="button"
+                            onClick={() => setDesignatedWkId(p.id)}
+                            className={`rounded-md px-2 py-1 text-[11px] font-bold ${
+                              isDesignatedWk
+                                ? 'bg-emerald-500 text-[#0B1021]'
+                                : 'border border-white/15 text-slate-300 hover:text-white'
+                            }`}
+                          >
+                            {isDesignatedWk ? 'Match WK' : 'Set WK'}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          aria-label={`Toggle ${p.name}`}
+                          onClick={() => togglePlayer(p.id, p.isOverseas)}
+                          className={`inline-flex h-6 w-6 items-center justify-center rounded-md border ${
+                            isCaptain
+                              ? 'border-[#D4AF37] bg-[#D4AF37] text-[#0B1021]'
+                              : inXI
+                                ? 'border-[#00E5FF] bg-[#00E5FF] text-[#0B1021]'
+                                : 'border-white/20 text-transparent'
+                          }`}
+                        >
+                          {isCaptain ? (
+                            <Lock className="h-3.5 w-3.5" />
+                          ) : (
+                            <Check className="h-4 w-4" />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          </div>
+        )}
+
+        {/* TAB 2: Substitution & Impact Bench */}
+        {activeTab === 'SUBSTITUTES' && (
+          <section className="rounded-xl border border-[#D4AF37]/35 bg-[#111830] p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-4">
+              <div>
+                <h2 className="text-base font-bold text-white">
+                  Substitution &amp; Impact Bench ({benchPlayers.length} Available)
+                </h2>
+                <p className="text-xs text-slate-400">
+                  Select up to {mode.maxNamedSubs} Designated Substitutes and nominate 1 Primary Impact Player. Remember: Season Captain [C] cannot be substituted out.
+                </p>
+              </div>
+              <div className="text-xs font-mono-num text-[#D4AF37]">
+                Designated: {namedSubIds.length} / {mode.maxNamedSubs}
+              </div>
+            </div>
+
             {benchPlayers.length === 0 ? (
-              <p className="text-xs text-slate-500">
-                Leave bench slots free to designate Named Substitutes.
+              <p className="text-sm text-slate-400">
+                No players on the bench. Deselect a non-captain player in Tab 1 to free bench options.
               </p>
             ) : (
-              <div className="space-y-2">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 {benchPlayers.map((p) => {
                   const isNamed = namedSubIds.includes(p.id);
                   const isPrimary = primaryImpactId === p.id;
                   return (
                     <div
                       key={p.id}
-                      className={`flex items-center justify-between gap-2 rounded-lg border px-3.5 py-2.5 ${
+                      className={`flex items-center justify-between gap-3 rounded-xl border px-4 py-3.5 ${
                         isPrimary
                           ? 'border-[#D4AF37] bg-[#16203D]'
                           : isNamed
@@ -373,13 +569,11 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
                         onClick={() => toggleNamedSub(p.id)}
                         className="flex-1 text-left"
                       >
-                        <div className="text-sm font-bold text-white">
-                          {p.name}
-                        </div>
+                        <div className="text-sm font-bold text-white">{p.name}</div>
                         <div className="text-xs text-slate-400">
                           {p.role} · {p.nationality}
                           {p.isOverseas ? ' · Overseas' : ''}
-                          {isNamed ? ' · Named Sub' : ''}
+                          {isNamed ? ' · Designated Sub' : ' · Click to Designate'}
                         </div>
                       </button>
 
@@ -387,14 +581,14 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
                         <button
                           type="button"
                           onClick={() => setPrimaryImpactId(p.id)}
-                          className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-bold ${
+                          className={`inline-flex items-center gap-1 rounded-md px-3 py-1.5 text-xs font-bold ${
                             isPrimary
                               ? 'bg-[#D4AF37] text-[#0B1021]'
                               : 'border border-white/15 text-slate-300 hover:text-white'
                           }`}
                         >
-                          <Star className="h-3 w-3" />
-                          <span>{isPrimary ? 'Primary' : 'Set Impact'}</span>
+                          <Star className="h-3.5 w-3.5" />
+                          <span>{isPrimary ? 'Impact Player' : 'Nominate Impact'}</span>
                         </button>
                       )}
                     </div>
@@ -402,8 +596,8 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
                 })}
               </div>
             )}
-          </aside>
-        </div>
+          </section>
+        )}
       </div>
     </main>
   );

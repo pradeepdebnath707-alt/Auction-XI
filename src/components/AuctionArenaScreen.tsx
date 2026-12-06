@@ -40,31 +40,36 @@ interface AuctionArenaScreenProps {
   muted: boolean;
   onToggleMute: () => void;
   onUpdateState: (nextAuction: AuctionState, nextFranchises: Franchise[]) => void;
-  onProceedToTournament: (finalFranchises: Franchise[]) => void;
+  onProceedToCaptainSelect: (finalFranchises: Franchise[]) => void;
 }
 
 function renderPublicStatLines(player: Player): Array<{ label: string; value: string }> {
   const s = player.publicStats;
+  const matchesLine = { label: 'IPL Matches', value: String(s.matches ?? 0) };
   if (player.role === 'BAT') {
     return [
+      matchesLine,
       { label: 'Career Runs', value: String(s.runs ?? 0) },
       { label: 'Strike Rate', value: (s.strikeRate ?? 0).toFixed(2) },
     ];
   }
   if (player.role === 'BOWL') {
     return [
+      matchesLine,
       { label: 'Wickets', value: String(s.wickets ?? 0) },
       { label: 'Economy', value: (s.economy ?? 0).toFixed(2) },
     ];
   }
   if (player.role === 'WK') {
     return [
+      matchesLine,
       { label: 'Career Runs', value: String(s.runs ?? 0) },
       { label: 'Strike Rate', value: (s.strikeRate ?? 0).toFixed(2) },
       { label: 'Catches', value: String(s.catches ?? 0) },
     ];
   }
   return [
+    matchesLine,
     { label: 'Career Runs', value: String(s.runs ?? 0) },
     { label: 'Strike Rate', value: (s.strikeRate ?? 0).toFixed(2) },
     { label: 'Wickets', value: String(s.wickets ?? 0) },
@@ -80,7 +85,7 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
   muted,
   onToggleMute,
   onUpdateState,
-  onProceedToTournament,
+  onProceedToCaptainSelect,
 }) => {
   const mode = GAME_MODES[config.mode];
   const currentPlayer = auction.pool[auction.currentIndex] ?? null;
@@ -261,7 +266,6 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
     onUpdateState(currAuction, currFranchises);
   };
 
-  // Live 1s Countdown Timer
   useEffect(() => {
     if (auction.status !== 'BIDDING') return;
     const id = window.setInterval(() => {
@@ -277,7 +281,6 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
     return () => window.clearInterval(id);
   });
 
-  // Bot Bidder AI reaction loop
   useEffect(() => {
     if (auction.status !== 'BIDDING' || !currentPlayer) return;
     const delayMs = 650 + Math.floor(Math.random() * 550);
@@ -371,15 +374,15 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
                 Auction Concluded
               </h1>
               <p className="text-sm text-slate-400">
-                All {franchises.length} squads are finalized. Proceed to the Tournament Schedule &amp; Match Center.
+                All {franchises.length} squads are finalized. Proceed to appoint your Permanent Season Captain before starting the tournament.
               </p>
             </div>
             <button
               type="button"
-              onClick={() => onProceedToTournament(franchises)}
+              onClick={() => onProceedToCaptainSelect(franchises)}
               className="min-h-[48px] rounded-lg bg-[#D4AF37] px-7 py-3 text-sm font-bold text-[#0B1021] hover:bg-[#E5C454]"
             >
-              Proceed to Tournament Hub
+              Appoint Season Captain
             </button>
           </div>
 
@@ -435,7 +438,6 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
   return (
     <main className="min-h-screen bg-[#0B1021] text-slate-100 px-5 py-6 sm:px-8">
       <div className="mx-auto max-w-[1260px] space-y-6">
-        {/* Top Arena Bar */}
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-4">
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
             <h1 className="font-display text-3xl font-bold tracking-wide text-white whitespace-nowrap">
@@ -508,7 +510,6 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
           </div>
         )}
 
-        {/* Main 2-Column Podium Grid */}
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           {/* Left: Current Player Scouting Card + Bidding Controls */}
           <section className="lg:col-span-7 space-y-5">
@@ -538,11 +539,11 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
               {/* Public Scouting Stats Only */}
               <div
                 className={`grid gap-4 border-y border-white/10 py-5 ${
-                  statLines.length === 2
-                    ? 'grid-cols-2'
-                    : statLines.length === 3
-                      ? 'grid-cols-3'
-                      : 'grid-cols-2 sm:grid-cols-4'
+                  statLines.length === 3
+                    ? 'grid-cols-3'
+                    : statLines.length === 4
+                      ? 'grid-cols-2 sm:grid-cols-4'
+                      : 'grid-cols-2 sm:grid-cols-5'
                 }`}
               >
                 {statLines.map((stat) => (
@@ -554,6 +555,23 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
                   </div>
                 ))}
               </div>
+
+              {/* Authentic IPL Role Abilities */}
+              {currentPlayer.abilities && currentPlayer.abilities.length > 0 && (
+                <div className="mt-4 flex flex-wrap items-center gap-2">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mr-1">
+                    Role Abilities:
+                  </span>
+                  {currentPlayer.abilities.map((ab) => (
+                    <span
+                      key={ab}
+                      className="rounded border border-[#00E5FF]/30 bg-[#0B1021] px-2.5 py-1 text-xs font-medium text-[#00E5FF]"
+                    >
+                      {ab}
+                    </span>
+                  ))}
+                </div>
+              )}
 
               {/* Live Bid & Timer */}
               <div className="mt-5 flex flex-wrap items-center justify-between gap-4">
@@ -599,7 +617,6 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
                 />
               </div>
 
-              {/* Action Controls: Bid + Consensus Skip + Hammer */}
               <div className="mt-6 flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
                 <button
                   type="button"
@@ -651,7 +668,7 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
             </div>
           </section>
 
-          {/* Right: Franchise Purses & Caps (Fog-of-War: no rival rosters exposed) */}
+          {/* Right: Franchise Purses & Slot Caps */}
           <aside className="lg:col-span-5">
             <div className="rounded-xl border border-white/10 bg-[#111830] p-5">
               <div className="flex items-center justify-between mb-4">
@@ -713,7 +730,7 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
           </aside>
         </div>
 
-        {/* Bottom Panel: Private My Franchise Squad (Fog-of-War Compliant) */}
+        {/* Bottom Panel: Private My Franchise Squad */}
         <section
           aria-label="My Franchise Squad"
           className="rounded-xl border border-[#00E5FF]/35 bg-[#111830] p-5"

@@ -93,6 +93,7 @@ enum class PlayerRole { BAT, BOWL, AR, WK }
 
 @Serializable
 data class PublicStats(
+    val matches: Int? = null,
     val runs: Int? = null,
     val strikeRate: Double? = null,
     val wickets: Int? = null,
@@ -118,6 +119,7 @@ data class Player(
     val isOverseas: Boolean,
     val basePriceCr: Double,
     val eras: List<String>,
+    val abilities: List<String> = emptyList(),
     val publicStats: PublicStats,
     val hiddenEngine: HiddenEngine
 )`,
@@ -128,6 +130,31 @@ data class Player(
     content: `package com.ipl.auctionsim.model
 
 import kotlinx.serialization.Serializable
+
+@Serializable
+enum class OfficialIplFranchise(
+    val displayName: String,
+    val shortCode: String,
+    val primaryHex: Long,
+    val secondaryHex: Long,
+    val isActive: Boolean
+) {
+    CSK("Chennai Super Kings", "CSK", 0xFFFDB913, 0xFF0081E9, true),
+    DC("Delhi Capitals", "DC", 0xFF17449B, 0xFFD71920, true),
+    GT("Gujarat Titans", "GT", 0xFF1B2133, 0xFFB89D59, true),
+    KKR("Kolkata Knight Riders", "KKR", 0xFF3A225D, 0xFFD4AF37, true),
+    LSG("Lucknow Super Giants", "LSG", 0xFF0057E2, 0xFFD6336C, true),
+    MI("Mumbai Indians", "MI", 0xFF004BA0, 0xFFD1AB3E, true),
+    PBKS("Punjab Kings", "PBKS", 0xFFDD1F2D, 0xFFD4AF37, true),
+    RR("Rajasthan Royals", "RR", 0xFFEA1A85, 0xFF254AA5, true),
+    RCB("Royal Challengers Bengaluru", "RCB", 0xFFEC1C24, 0xFFD4AF37, true),
+    SRH("Sunrisers Hyderabad", "SRH", 0xFFFF822A, 0xFF1A1A1A, true),
+    DCG("Deccan Chargers", "DCG", 0xFF3B4D7B, 0xFFB4C2D8, false),
+    PWI("Pune Warriors India", "PWI", 0xFF008B8B, 0xFFD4AF37, false),
+    RPS("Rising Pune Supergiant", "RPS", 0xFF6B2D5C, 0xFFE5397E, false),
+    GL("Gujarat Lions", "GL", 0xFFF36F21, 0xFF1D428A, false),
+    KTK("Kochi Tuskers Kerala", "KTK", 0xFFEA6A20, 0xFF5F259F, false)
+}
 
 @Serializable
 enum class GameMode(
@@ -143,12 +170,13 @@ enum class GameMode(
     val maxOversPerBowler: Int,
     val bidTimerSec: Int,
     val acceleratedTimerSec: Int = 6,
+    val lineupStrategyTimerSec: Int = 120,
     val minMatchesPerTeam: Int,
     val hasFullPlayoffs: Boolean = true
 ) {
-    BLITZ("Blitz Mode", 6, 6, 5, 1, 20.0, 2, 2, 12, 3, 8, 6, 2),
-    STANDARD("Standard Mode", 15, 15, 11, 4, 60.0, 5, 3, 16, 3, 12, 6, 4),
-    SUPER_REALISTIC("Super Realistic", 18, 25, 11, 4, 130.0, 8, 4, 20, 3, 15, 6, 3)
+    BLITZ("Blitz Mode", 7, 7, 5, 2, 20.0, 2, 2, 12, 3, 8, 6, 120, 2),
+    STANDARD("Standard Mode", 15, 15, 11, 4, 60.0, 5, 3, 16, 3, 12, 6, 120, 4),
+    SUPER_REALISTIC("Super Realistic", 18, 25, 11, 4, 130.0, 8, 4, 20, 3, 15, 6, 120, 3)
 }
 
 @Serializable
@@ -162,7 +190,7 @@ data class RoomConfig(
     val selectedEras: Set<String>,
     val matchesPerTeam: Int,
     val rtmEnabled: Boolean = false
-)`,
+)`
   },
   {
     path: 'app/src/main/java/com/ipl/auctionsim/model/Franchise.kt',
@@ -178,10 +206,12 @@ data class AcquiredPlayer(val player: Player, val boughtPriceCr: Double)
 data class Franchise(
     val id: String,
     val name: String,
+    val shortCode: String,
     val sessionId: String? = null,
     val isBot: Boolean,
     val isHost: Boolean,
     val purseRemainingCr: Double,
+    val captainId: String? = null,
     val squad: List<AcquiredPlayer> = emptyList()
 ) {
     val overseasCount: Int get() = squad.count { it.player.isOverseas }
@@ -248,6 +278,7 @@ data class InningsState(
     val impactSubInName: String? = null,
     val battingCard: List<BattingLine> = emptyList(),
     val bowlingCard: List<BowlingLine> = emptyList(),
+    val currentOverBalls: List<String> = emptyList(),
     val latestOverSummary: List<String> = emptyList()
 )`,
   },
@@ -606,10 +637,14 @@ object InteractiveImpactSub {
         innings: InningsState,
         subIn: Player,
         replaceId: String,
+        captainId: String?,
         activePlayers: List<Player>,
         mode: GameMode,
         isBowlingSide: Boolean
     ): Result<Unit> {
+        if (captainId != null && replaceId == captainId) {
+            return Result.failure(IllegalStateException("Season Captain cannot be substituted out"))
+        }
         val out = activePlayers.find { it.id == replaceId } ?: return Result.failure(IllegalArgumentException("Not in active lineup"))
         val nextOvs = activePlayers.count { it.isOverseas } - (if (out.isOverseas) 1 else 0) + (if (subIn.isOverseas) 1 else 0)
         if (nextOvs > mode.maxOverseasXI) return Result.failure(IllegalStateException("Exceeds overseas cap"))

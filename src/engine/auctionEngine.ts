@@ -6,27 +6,31 @@ import {
   Franchise,
   GAME_MODES,
   GameModeSpec,
+  OFFICIAL_IPL_FRANCHISES,
+  OfficialFranchise,
   Player,
   PlayerRole,
   RoomConfig,
 } from './types';
 
-export const FRANCHISE_PRESETS: Array<{
-  name: string;
-  shortCode: string;
-  accentHex: string;
-}> = [
-  { name: 'Mumbai Mavericks', shortCode: 'MM', accentHex: '#00E5FF' },
-  { name: 'Chennai Royals', shortCode: 'CR', accentHex: '#D4AF37' },
-  { name: 'Bengaluru Strikers', shortCode: 'BS', accentHex: '#EF4444' },
-  { name: 'Kolkata Knights', shortCode: 'KK', accentHex: '#A855F7' },
-  { name: 'Hyderabad Sunrisers', shortCode: 'HS', accentHex: '#F97316' },
-  { name: 'Rajasthan Titans', shortCode: 'RT', accentHex: '#EC4899' },
-  { name: 'Delhi Capitals XI', shortCode: 'DC', accentHex: '#3B82F6' },
-  { name: 'Punjab Kingsmen', shortCode: 'PK', accentHex: '#F43F5E' },
-  { name: 'Gujarat Giants', shortCode: 'GG', accentHex: '#10B981' },
-  { name: 'Lucknow Chargers', shortCode: 'LC', accentHex: '#14B8A6' },
-];
+export const FRANCHISE_PRESETS = OFFICIAL_IPL_FRANCHISES.map((f) => ({
+  name: f.name,
+  shortCode: f.shortCode,
+  accentHex: f.primaryHex,
+  secondaryHex: f.secondaryHex,
+}));
+
+export function findOfficialFranchise(
+  nameOrCode: string,
+): OfficialFranchise | undefined {
+  const norm = nameOrCode.trim().toLowerCase();
+  return OFFICIAL_IPL_FRANCHISES.find(
+    (f) =>
+      f.name.toLowerCase() === norm ||
+      f.shortCode.toLowerCase() === norm ||
+      f.id.toLowerCase() === norm,
+  );
+}
 
 export function roundCr(val: number): number {
   return Math.round(val * 100) / 100;
@@ -196,6 +200,7 @@ function createSupplementalPlayer(
     ];
   const name = `${first} ${last}`;
   const skill = 0.55 + ((index * 13) % 25) / 100;
+  const matches = 22 + ((index * 11) % 65);
   return {
     id: `supp_${role.toLowerCase()}_${index + 1}`,
     name,
@@ -204,21 +209,32 @@ function createSupplementalPlayer(
     isOverseas,
     basePriceCr: 0.2,
     eras: selectedEras.length > 0 ? [selectedEras[0]] : ['2021-2027'],
+    abilities:
+      role === 'BAT'
+        ? ['Strike Rotation', 'Boundary Accelerator']
+        : role === 'BOWL'
+          ? ['Middle-Over Discipline', 'Change-of-Pace Option']
+          : role === 'WK'
+            ? ['Safe Glovework', 'Lower-Middle Hitter']
+            : ['Two-Way Utility', 'Death-Phase Backup'],
     publicStats:
       role === 'BAT'
-        ? { runs: 420 + ((index * 97) % 1400), strikeRate: 124 + ((index * 11) % 24) }
+        ? { matches, runs: 420 + ((index * 97) % 1400), strikeRate: 124 + ((index * 11) % 24) }
         : role === 'BOWL'
           ? {
+              matches,
               wickets: 18 + ((index * 13) % 52),
               economy: roundCr(7.6 + ((index * 7) % 18) / 10),
             }
           : role === 'WK'
             ? {
+                matches,
                 runs: 380 + ((index * 83) % 1100),
                 strikeRate: 126 + ((index * 9) % 22),
                 catches: 14 + (index % 30),
               }
             : {
+                matches,
                 runs: 310 + ((index * 71) % 900),
                 strikeRate: 128 + ((index * 13) % 25),
                 wickets: 14 + ((index * 11) % 38),
@@ -264,32 +280,47 @@ export function buildAuctionPool(config: RoomConfig): Player[] {
   return pool;
 }
 
+function shuffledOfficialPool(): OfficialFranchise[] {
+  const arr = [...OFFICIAL_IPL_FRANCHISES];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
 export function createInitialFranchises(
   config: RoomConfig,
-  humanGuests: Array<{ name: string; shortCode: string }> = [],
+  humanGuests: Array<{ name: string; shortCode?: string }> = [],
 ): Franchise[] {
   const mode = GAME_MODES[config.mode];
   const franchises: Franchise[] = [];
   const usedNames = new Set<string>();
 
-  const hostName = config.hostFranchiseName.trim() || 'Mumbai Mavericks';
-  usedNames.add(hostName.toLowerCase());
+  const rawHostInput = config.hostFranchiseName.trim() || 'Mumbai Indians';
+  const matchedHost = findOfficialFranchise(rawHostInput);
+  const hostName = matchedHost?.name ?? rawHostInput;
   const hostCode =
-    hostName
+    matchedHost?.shortCode ??
+    (hostName
       .split(/\s+/)
       .map((w) => w[0])
       .join('')
       .toUpperCase()
-      .slice(0, 3) || 'HST';
+      .slice(0, 4) ||
+      'HST');
+  usedNames.add(hostName.toLowerCase());
 
   franchises.push({
     id: 'team_host',
     name: hostName,
     shortCode: hostCode,
-    accentHex: '#00E5FF',
+    accentHex: matchedHost?.primaryHex ?? '#004BA0',
+    secondaryHex: matchedHost?.secondaryHex ?? '#D1AB3E',
     isBot: false,
     isHost: true,
     purseRemainingCr: mode.startingPurseCr,
+    captainId: null,
     squad: [],
   });
 
@@ -301,57 +332,144 @@ export function createInitialFranchises(
     g++
   ) {
     const guest = humanGuests[g];
-    usedNames.add(guest.name.toLowerCase());
+    const matchedGuest = findOfficialFranchise(guest.name);
+    const guestName = matchedGuest?.name ?? guest.name;
+    if (usedNames.has(guestName.toLowerCase())) continue;
+    usedNames.add(guestName.toLowerCase());
     franchises.push({
       id: `team_guest_${g + 1}`,
-      name: guest.name,
-      shortCode: guest.shortCode,
-      accentHex: FRANCHISE_PRESETS[(g + 1) % FRANCHISE_PRESETS.length].accentHex,
+      name: guestName,
+      shortCode:
+        matchedGuest?.shortCode ??
+        guest.shortCode ??
+        guestName.slice(0, 3).toUpperCase(),
+      accentHex: matchedGuest?.primaryHex ?? '#FDB913',
+      secondaryHex: matchedGuest?.secondaryHex ?? '#0081E9',
       isBot: false,
       isHost: false,
       purseRemainingCr: mode.startingPurseCr,
+      captainId: null,
       squad: [],
     });
   }
 
-  let presetIdx = 0;
-  // Remaining slots up to maxHumanSlots become local human seats (or if botAllowance fills rest)
-  while (franchises.length < maxHumanSlots) {
-    const preset = FRANCHISE_PRESETS[presetIdx % FRANCHISE_PRESETS.length];
-    presetIdx++;
-    if (usedNames.has(preset.name.toLowerCase())) continue;
-    usedNames.add(preset.name.toLowerCase());
+  const remainingOfficial = shuffledOfficialPool().filter(
+    (f) => !usedNames.has(f.name.toLowerCase()),
+  );
+  let poolCursor = 0;
+
+  while (franchises.length < maxHumanSlots && poolCursor < remainingOfficial.length) {
+    const official = remainingOfficial[poolCursor++];
+    usedNames.add(official.name.toLowerCase());
     franchises.push({
       id: `team_human_${franchises.length}`,
-      name: preset.name,
-      shortCode: preset.shortCode,
-      accentHex: preset.accentHex,
+      name: official.name,
+      shortCode: official.shortCode,
+      accentHex: official.primaryHex,
+      secondaryHex: official.secondaryHex,
       isBot: false,
       isHost: false,
       purseRemainingCr: mode.startingPurseCr,
+      captainId: null,
       squad: [],
     });
   }
 
-  // Explicitly create `botAllowance` AI franchises
-  while (franchises.length < config.totalTeams) {
-    const preset = FRANCHISE_PRESETS[presetIdx % FRANCHISE_PRESETS.length];
-    presetIdx++;
-    if (usedNames.has(preset.name.toLowerCase())) continue;
-    usedNames.add(preset.name.toLowerCase());
+  let botCounter = 1;
+  while (franchises.length < config.totalTeams && poolCursor < remainingOfficial.length) {
+    const official = remainingOfficial[poolCursor++];
+    usedNames.add(official.name.toLowerCase());
     franchises.push({
-      id: `team_bot_${franchises.length}`,
-      name: preset.name,
-      shortCode: preset.shortCode,
-      accentHex: preset.accentHex,
+      id: `team_bot_${botCounter++}`,
+      name: official.name,
+      shortCode: official.shortCode,
+      accentHex: official.primaryHex,
+      secondaryHex: official.secondaryHex,
       isBot: true,
       isHost: false,
       purseRemainingCr: mode.startingPurseCr,
+      captainId: null,
       squad: [],
     });
   }
 
   return franchises;
+}
+
+export function switchFranchiseSelection(
+  franchises: Franchise[],
+  targetFranchiseId: string,
+  official: OfficialFranchise,
+): Franchise[] {
+  const alreadyTakenByOther = franchises.some(
+    (f) =>
+      f.id !== targetFranchiseId &&
+      !f.isBot &&
+      f.name.toLowerCase() === official.name.toLowerCase(),
+  );
+  if (alreadyTakenByOther) return franchises;
+
+  const swapWithBot = franchises.find(
+    (f) => f.isBot && f.name.toLowerCase() === official.name.toLowerCase(),
+  );
+  const currentUser = franchises.find((f) => f.id === targetFranchiseId);
+  if (!currentUser) return franchises;
+
+  return franchises.map((f) => {
+    if (f.id === targetFranchiseId) {
+      return {
+        ...f,
+        name: official.name,
+        shortCode: official.shortCode,
+        accentHex: official.primaryHex,
+        secondaryHex: official.secondaryHex,
+      };
+    }
+    if (swapWithBot && f.id === swapWithBot.id) {
+      return {
+        ...f,
+        name: currentUser.name,
+        shortCode: currentUser.shortCode,
+        accentHex: currentUser.accentHex,
+        secondaryHex: currentUser.secondaryHex,
+      };
+    }
+    return f;
+  });
+}
+
+export function autoSelectCaptain(franchise: Franchise): string | null {
+  if (franchise.squad.length === 0) return null;
+  const ranked = [...franchise.squad].sort((a, b) => {
+    const score = (entry: (typeof franchise.squad)[number]) => {
+      const hasLeadershipAbility = entry.player.abilities?.some((ab) =>
+        /captain|leader/i.test(ab),
+      )
+        ? 4
+        : 0;
+      const matchesBoost = (entry.player.publicStats.matches ?? 0) / 50;
+      const priceBoost = entry.boughtPriceCr * 0.4 + entry.player.basePriceCr * 1.5;
+      const skillAvg =
+        Math.max(entry.player.hiddenEngine.hittingRate, entry.player.hiddenEngine.wicketAccuracy) *
+        5;
+      return hasLeadershipAbility + matchesBoost + priceBoost + skillAvg;
+    };
+    return score(b) - score(a);
+  });
+  return ranked[0]?.player.id ?? null;
+}
+
+export function assignAllBotCaptains(franchises: Franchise[]): Franchise[] {
+  return franchises.map((f) => {
+    if (!f.isBot) return f;
+    if (f.captainId && f.squad.some((s) => s.player.id === f.captainId)) {
+      return f;
+    }
+    return {
+      ...f,
+      captainId: autoSelectCaptain(f),
+    };
+  });
 }
 
 export function createInitialAuctionState(config: RoomConfig): AuctionState {
@@ -398,11 +516,6 @@ export function hasFullHumanSkipConsensus(
   return humans.every((h) => skippedByFranchiseIds.includes(h.id));
 }
 
-/**
- * Resolves the active player immediately via AI Bots when 100% of human franchises tap Skip.
- * If Bots want the player within purse & role caps, awards to the highest-valuing Bot;
- * otherwise marks the player UNSOLD and moves them to `unsoldPool`.
- */
 export function resolveViaBotConsensusSkip(
   auction: AuctionState,
   franchises: Franchise[],
@@ -426,7 +539,9 @@ export function resolveViaBotConsensusSkip(
       const canBase = validateBid(
         bot,
         player,
-        auction.highestBidderId ? getNextBidAmount(auction.currentBidCr, auction.highestBidderId) : player.basePriceCr,
+        auction.highestBidderId
+          ? getNextBidAmount(auction.currentBidCr, auction.highestBidderId)
+          : player.basePriceCr,
         auction.highestBidderId,
         mode,
       );
@@ -437,7 +552,6 @@ export function resolveViaBotConsensusSkip(
   let updatedAuction = { ...auction };
 
   if (botValuations.length > 0) {
-    // Simulate instant bidding war among interested bots
     const sorted = [...botValuations].sort((a, b) => b.cap - a.cap);
     const winner = sorted[0];
     const runnerUpCap = sorted[1]?.cap ?? player.basePriceCr;
@@ -446,7 +560,6 @@ export function resolveViaBotConsensusSkip(
       ? getNextBidAmount(auction.currentBidCr, auction.highestBidderId)
       : player.basePriceCr;
 
-    // Price rises up to runner-up's cap (capped at winner's cap and legal purse guard)
     while (finalPrice < runnerUpCap && finalPrice < winner.cap) {
       const nextStep = getNextBidAmount(finalPrice, winner.bot.id);
       if (nextStep > winner.cap) break;
@@ -589,7 +702,6 @@ export function resolveCurrentLot(
     };
   }
 
-  // Primary pool ended: enter End-of-Auction Unsold Accelerated Round (6s timer) if unsold players exist & teams have open slots
   if (nextIndex >= auction.pool.length) {
     if (
       !auction.isAcceleratedRound &&
@@ -681,7 +793,6 @@ function topUpShortSquads(
       };
     };
 
-    // 1. Guarantee Mandatory 1 WK if franchise has 0 WKs
     if (getWicketkeeperCount(updated) === 0) {
       const ovsFull = getOverseasCount(updated) >= mode.maxOverseasSquad;
       const unsoldWk = available.find(
@@ -699,7 +810,6 @@ function topUpShortSquads(
       }
     }
 
-    // 2. Fill remaining mandatory slots up to minSquadSize, prioritizing non-WK bowlers
     const requiredBowlers = getRequiredBowlersCount(mode);
     while (updated.squad.length < mode.minSquadSize) {
       const ovsFull = getOverseasCount(updated) >= mode.maxOverseasSquad;

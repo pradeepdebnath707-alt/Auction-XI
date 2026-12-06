@@ -7,8 +7,9 @@
     "isOverseas": false,
     "basePriceCr": 2.0,
     "eras": ["2008-2010", "2011-2015", "2016-2020", "2021-2027"],
-    "publicStats": { "runs": 8004, "strikeRate": 131.97 },
-    "hiddenEngine": { "hittingRate": 0.89, "boundaryBias": 0.72, "wicketAccuracy": 0.14, "economyControl": 0.45, "fieldingImpact": 0.88 }
+    "abilities": ["Chase Master", "Anchor & Accelerator", "Elite Boundary Timing"],
+    "publicStats": { "matches": 274, "runs": 8912, "strikeRate": 133.42, "catches": 124 },
+    "hiddenEngine": { "hittingRate": 0.90, "boundaryBias": 0.75, "wicketAccuracy": 0.14, "economyControl": 0.45, "fieldingImpact": 0.90 }
   },
   {
     "id": "p02",
@@ -18,8 +19,9 @@
     "isOverseas": false,
     "basePriceCr": 2.0,
     "eras": ["2008-2010", "2011-2015", "2016-2020", "2021-2027"],
-    "publicStats": { "runs": 5243, "strikeRate": 137.53, "catches": 152 },
-    "hiddenEngine": { "hittingRate": 0.84, "boundaryBias": 0.82, "wicketAccuracy": 0.08, "economyControl": 0.30, "fieldingImpact": 0.96 }
+    "abilities": ["Clutch Finisher", "Lightning Stumper", "Tactical Captain"],
+    "publicStats": { "matches": 284, "runs": 5482, "strikeRate": 138.94, "catches": 162 },
+    "hiddenEngine": { "hittingRate": 0.85, "boundaryBias": 0.84, "wicketAccuracy": 0.08, "economyControl": 0.30, "fieldingImpact": 0.97 }
   },
   {
     "id": "p03",
@@ -29,8 +31,9 @@
     "isOverseas": false,
     "basePriceCr": 2.0,
     "eras": ["2008-2010", "2011-2015", "2016-2020", "2021-2027"],
-    "publicStats": { "runs": 6628, "strikeRate": 131.14 },
-    "hiddenEngine": { "hittingRate": 0.85, "boundaryBias": 0.78, "wicketAccuracy": 0.18, "economyControl": 0.50, "fieldingImpact": 0.80 }
+    "abilities": ["Powerplay Aggressor", "Pull-Shot Specialist", "5-Time Title Captain"],
+    "publicStats": { "matches": 279, "runs": 7214, "strikeRate": 132.85, "catches": 109 },
+    "hiddenEngine": { "hittingRate": 0.86, "boundaryBias": 0.80, "wicketAccuracy": 0.18, "economyControl": 0.50, "fieldingImpact": 0.82 }
   },
   {
     "id": "p04",
@@ -40,8 +43,9 @@
     "isOverseas": false,
     "basePriceCr": 2.0,
     "eras": ["2011-2015", "2016-2020", "2021-2027"],
-    "publicStats": { "wickets": 165, "economy": 7.30 },
-    "hiddenEngine": { "hittingRate": 0.22, "boundaryBias": 0.25, "wicketAccuracy": 0.94, "economyControl": 0.95, "fieldingImpact": 0.76 }
+    "abilities": ["Death Yorker Specialist", "Powerplay Strike Threat", "All-Phase Economy Lock"],
+    "publicStats": { "matches": 152, "wickets": 191, "economy": 7.22, "catches": 26 },
+    "hiddenEngine": { "hittingRate": 0.22, "boundaryBias": 0.25, "wicketAccuracy": 0.95, "economyControl": 0.96, "fieldingImpact": 0.78 }
   },
   {
     "id": "p05",
@@ -51,7 +55,8 @@
     "isOverseas": true,
     "basePriceCr": 2.0,
     "eras": ["2008-2010", "2011-2015", "2016-2020"],
-    "publicStats": { "runs": 5162, "strikeRate": 151.68, "catches": 118 },
+    "abilities": ["360° Boundary Hitter", "Clutch Finisher", "Athletic Keeper"],
+    "publicStats": { "matches": 184, "runs": 5162, "strikeRate": 151.68, "catches": 118 },
     "hiddenEngine": { "hittingRate": 0.92, "boundaryBias": 0.88, "wicketAccuracy": 0.10, "economyControl": 0.35, "fieldingImpact": 0.94 }
   },
   {
@@ -62,7 +67,8 @@
     "isOverseas": true,
     "basePriceCr": 2.0,
     "eras": ["2008-2010", "2011-2015", "2016-2020"],
-    "publicStats": { "runs": 4965, "strikeRate": 148.96 },
+    "abilities": ["Powerplay Six Machine", "Universe Boss Impact"],
+    "publicStats": { "matches": 142, "runs": 4965, "strikeRate": 148.96, "catches": 42 },
     "hiddenEngine": { "hittingRate": 0.86, "boundaryBias": 0.95, "wicketAccuracy": 0.24, "economyControl": 0.55, "fieldingImpact": 0.65 }
   },
   {
@@ -73,8 +79,9 @@
     "isOverseas": true,
     "basePriceCr": 2.0,
     "eras": ["2016-2020", "2021-2027"],
-    "publicStats": { "wickets": 149, "economy": 6.82 },
-    "hiddenEngine": { "hittingRate": 0.62, "boundaryBias": 0.76, "wicketAccuracy": 0.90, "economyControl": 0.94, "fieldingImpact": 0.88 }
+    "abilities": ["Middle-Over Spin Control", "Mystery Googly Weapon", "Lower-Order Cameos"],
+    "publicStats": { "matches": 145, "wickets": 171, "economy": 6.91, "catches": 52 },
+    "hiddenEngine": { "hittingRate": 0.63, "boundaryBias": 0.77, "wicketAccuracy": 0.91, "economyControl": 0.94, "fieldingImpact": 0.89 }
   },
   {
     "id": "p08",
@@ -84,8 +91,9 @@
     "isOverseas": false,
     "basePriceCr": 2.0,
     "eras": ["2008-2010", "2011-2015", "2016-2020", "2021-2027"],
-    "publicStats": { "runs": 2959, "strikeRate": 129.72, "wickets": 160, "economy": 7.62 },
-    "hiddenEngine": { "hittingRate": 0.76, "boundaryBias": 0.74, "wicketAccuracy": 0.78, "economyControl": 0.85, "fieldingImpact": 0.98 }
+    "abilities": ["Middle-Over Spin Control", "Clutch Finisher", "Gun Outfield Arm"],
+    "publicStats": { "matches": 262, "runs": 3328, "strikeRate": 130.65, "wickets": 176, "economy": 7.64, "catches": 112 },
+    "hiddenEngine": { "hittingRate": 0.77, "boundaryBias": 0.75, "wicketAccuracy": 0.79, "economyControl": 0.86, "fieldingImpact": 0.98 }
   },
   {
     "id": "p09",
@@ -95,8 +103,9 @@
     "isOverseas": true,
     "basePriceCr": 2.0,
     "eras": ["2011-2015", "2016-2020", "2021-2027"],
-    "publicStats": { "runs": 1534, "strikeRate": 165.83, "wickets": 180, "economy": 6.73 },
-    "hiddenEngine": { "hittingRate": 0.78, "boundaryBias": 0.92, "wicketAccuracy": 0.88, "economyControl": 0.93, "fieldingImpact": 0.72 }
+    "abilities": ["Powerplay Aggressor", "Middle-Over Spin Control", "Death Spin Specialist"],
+    "publicStats": { "matches": 196, "runs": 1825, "strikeRate": 167.42, "wickets": 204, "economy": 6.79, "catches": 36 },
+    "hiddenEngine": { "hittingRate": 0.80, "boundaryBias": 0.93, "wicketAccuracy": 0.89, "economyControl": 0.93, "fieldingImpact": 0.74 }
   },
   {
     "id": "p10",
@@ -106,7 +115,8 @@
     "isOverseas": false,
     "basePriceCr": 1.5,
     "eras": ["2008-2010", "2011-2015", "2016-2020"],
-    "publicStats": { "runs": 5528, "strikeRate": 136.73 },
+    "abilities": ["No.3 Tempo Setter", "Spin Enforcer", "Elite Slip & Ring Fielder"],
+    "publicStats": { "matches": 205, "runs": 5528, "strikeRate": 136.73, "catches": 109 },
     "hiddenEngine": { "hittingRate": 0.84, "boundaryBias": 0.77, "wicketAccuracy": 0.28, "economyControl": 0.62, "fieldingImpact": 0.95 }
   },
   {
@@ -117,7 +127,8 @@
     "isOverseas": true,
     "basePriceCr": 2.0,
     "eras": ["2008-2010", "2011-2015", "2016-2020"],
-    "publicStats": { "wickets": 170, "economy": 7.14 },
+    "abilities": ["Death Yorker Specialist", "Slower-Ball Master"],
+    "publicStats": { "matches": 122, "wickets": 170, "economy": 7.14, "catches": 19 },
     "hiddenEngine": { "hittingRate": 0.25, "boundaryBias": 0.30, "wicketAccuracy": 0.93, "economyControl": 0.90, "fieldingImpact": 0.70 }
   },
   {
@@ -128,7 +139,8 @@
     "isOverseas": true,
     "basePriceCr": 2.0,
     "eras": ["2008-2010", "2011-2015", "2016-2020", "2021-2027"],
-    "publicStats": { "runs": 6565, "strikeRate": 139.77 },
+    "abilities": ["Powerplay Aggressor", "3x Orange Cap Winner", "Boundary Magnet"],
+    "publicStats": { "matches": 184, "runs": 6565, "strikeRate": 139.77, "catches": 86 },
     "hiddenEngine": { "hittingRate": 0.88, "boundaryBias": 0.81, "wicketAccuracy": 0.08, "economyControl": 0.30, "fieldingImpact": 0.87 }
   },
   {
@@ -139,8 +151,9 @@
     "isOverseas": true,
     "basePriceCr": 2.0,
     "eras": ["2011-2015", "2016-2020", "2021-2027"],
-    "publicStats": { "runs": 2484, "strikeRate": 174.92, "wickets": 115, "economy": 9.30 },
-    "hiddenEngine": { "hittingRate": 0.88, "boundaryBias": 0.97, "wicketAccuracy": 0.74, "economyControl": 0.61, "fieldingImpact": 0.84 }
+    "abilities": ["Death Overs Power Hitter", "Clutch Finisher", "Middle-Over Enforcer"],
+    "publicStats": { "matches": 148, "runs": 2742, "strikeRate": 175.48, "wickets": 132, "economy": 9.22, "catches": 49 },
+    "hiddenEngine": { "hittingRate": 0.89, "boundaryBias": 0.97, "wicketAccuracy": 0.76, "economyControl": 0.62, "fieldingImpact": 0.85 }
   },
   {
     "id": "p14",
@@ -150,8 +163,9 @@
     "isOverseas": false,
     "basePriceCr": 2.0,
     "eras": ["2011-2015", "2016-2020", "2021-2027"],
-    "publicStats": { "runs": 2525, "strikeRate": 145.61, "wickets": 64, "economy": 9.06 },
-    "hiddenEngine": { "hittingRate": 0.83, "boundaryBias": 0.87, "wicketAccuracy": 0.69, "economyControl": 0.66, "fieldingImpact": 0.86 }
+    "abilities": ["Clutch Finisher", "Hard-Length Pace Option", "Tactical Captain"],
+    "publicStats": { "matches": 161, "runs": 2864, "strikeRate": 146.92, "wickets": 84, "economy": 9.04, "catches": 78 },
+    "hiddenEngine": { "hittingRate": 0.84, "boundaryBias": 0.88, "wicketAccuracy": 0.72, "economyControl": 0.67, "fieldingImpact": 0.87 }
   },
   {
     "id": "p15",
@@ -161,8 +175,9 @@
     "isOverseas": false,
     "basePriceCr": 2.0,
     "eras": ["2011-2015", "2016-2020", "2021-2027"],
-    "publicStats": { "runs": 3594, "strikeRate": 145.32 },
-    "hiddenEngine": { "hittingRate": 0.90, "boundaryBias": 0.89, "wicketAccuracy": 0.10, "economyControl": 0.30, "fieldingImpact": 0.85 }
+    "abilities": ["360° Pace Sweeper", "Middle-Over Accelerator", "High Strike-Rate Driver"],
+    "publicStats": { "matches": 176, "runs": 4418, "strikeRate": 148.62, "catches": 83 },
+    "hiddenEngine": { "hittingRate": 0.91, "boundaryBias": 0.90, "wicketAccuracy": 0.10, "economyControl": 0.30, "fieldingImpact": 0.86 }
   },
   {
     "id": "p16",
@@ -172,8 +187,9 @@
     "isOverseas": false,
     "basePriceCr": 1.5,
     "eras": ["2011-2015", "2016-2020", "2021-2027"],
-    "publicStats": { "wickets": 205, "economy": 7.84 },
-    "hiddenEngine": { "hittingRate": 0.18, "boundaryBias": 0.18, "wicketAccuracy": 0.91, "economyControl": 0.83, "fieldingImpact": 0.71 }
+    "abilities": ["All-Time Wicket Leader", "Middle-Over Wicket Taker"],
+    "publicStats": { "matches": 182, "wickets": 228, "economy": 7.91, "catches": 31 },
+    "hiddenEngine": { "hittingRate": 0.18, "boundaryBias": 0.18, "wicketAccuracy": 0.92, "economyControl": 0.82, "fieldingImpact": 0.72 }
   },
   {
     "id": "p17",
@@ -183,8 +199,9 @@
     "isOverseas": false,
     "basePriceCr": 2.0,
     "eras": ["2011-2015", "2016-2020", "2021-2027"],
-    "publicStats": { "runs": 4683, "strikeRate": 134.60, "catches": 74 },
-    "hiddenEngine": { "hittingRate": 0.85, "boundaryBias": 0.74, "wicketAccuracy": 0.08, "economyControl": 0.30, "fieldingImpact": 0.86 }
+    "abilities": ["Opening Anchor", "Safe Glovework", "Dual Pace/Spin Striker"],
+    "publicStats": { "matches": 154, "runs": 5246, "strikeRate": 136.88, "catches": 86 },
+    "hiddenEngine": { "hittingRate": 0.86, "boundaryBias": 0.76, "wicketAccuracy": 0.08, "economyControl": 0.30, "fieldingImpact": 0.87 }
   },
   {
     "id": "p18",
@@ -194,8 +211,9 @@
     "isOverseas": false,
     "basePriceCr": 2.0,
     "eras": ["2016-2020", "2021-2027"],
-    "publicStats": { "runs": 3284, "strikeRate": 148.93, "catches": 78 },
-    "hiddenEngine": { "hittingRate": 0.86, "boundaryBias": 0.86, "wicketAccuracy": 0.08, "economyControl": 0.30, "fieldingImpact": 0.88 }
+    "abilities": ["Counter-Attacking Keeper", "Spin Crusher", "Aggressive Captain"],
+    "publicStats": { "matches": 134, "runs": 3718, "strikeRate": 148.12, "catches": 91 },
+    "hiddenEngine": { "hittingRate": 0.86, "boundaryBias": 0.86, "wicketAccuracy": 0.08, "economyControl": 0.30, "fieldingImpact": 0.89 }
   },
   {
     "id": "p19",
@@ -205,8 +223,9 @@
     "isOverseas": true,
     "basePriceCr": 2.0,
     "eras": ["2016-2020", "2021-2027"],
-    "publicStats": { "runs": 3582, "strikeRate": 147.52, "catches": 69 },
-    "hiddenEngine": { "hittingRate": 0.88, "boundaryBias": 0.87, "wicketAccuracy": 0.08, "economyControl": 0.30, "fieldingImpact": 0.87 }
+    "abilities": ["Powerplay Aggressor", "Century Threat", "Agile Wicketkeeper"],
+    "publicStats": { "matches": 131, "runs": 4195, "strikeRate": 149.35, "catches": 79 },
+    "hiddenEngine": { "hittingRate": 0.89, "boundaryBias": 0.88, "wicketAccuracy": 0.08, "economyControl": 0.30, "fieldingImpact": 0.88 }
   },
   {
     "id": "p20",
@@ -216,8 +235,9 @@
     "isOverseas": false,
     "basePriceCr": 1.5,
     "eras": ["2011-2015", "2016-2020", "2021-2027"],
-    "publicStats": { "wickets": 181, "economy": 7.56 },
-    "hiddenEngine": { "hittingRate": 0.30, "boundaryBias": 0.28, "wicketAccuracy": 0.85, "economyControl": 0.87, "fieldingImpact": 0.78 }
+    "abilities": ["New-Ball Swing Master", "2x Purple Cap Winner", "Death Wide-Yorker Specialist"],
+    "publicStats": { "matches": 196, "wickets": 202, "economy": 7.68, "catches": 38 },
+    "hiddenEngine": { "hittingRate": 0.30, "boundaryBias": 0.28, "wicketAccuracy": 0.86, "economyControl": 0.87, "fieldingImpact": 0.79 }
   },
   {
     "id": "p21",
@@ -227,7 +247,8 @@
     "isOverseas": true,
     "basePriceCr": 1.5,
     "eras": ["2008-2010", "2011-2015", "2016-2020"],
-    "publicStats": { "runs": 3874, "strikeRate": 137.91, "wickets": 92, "economy": 7.93 },
+    "abilities": ["Big-Match Century Maker", "Powerplay Pace & Bounce"],
+    "publicStats": { "matches": 145, "runs": 3874, "strikeRate": 137.91, "wickets": 92, "economy": 7.93, "catches": 40 },
     "hiddenEngine": { "hittingRate": 0.83, "boundaryBias": 0.82, "wicketAccuracy": 0.75, "economyControl": 0.80, "fieldingImpact": 0.82 }
   },
   {
@@ -238,7 +259,8 @@
     "isOverseas": false,
     "basePriceCr": 2.0,
     "eras": ["2008-2010", "2011-2015"],
-    "publicStats": { "runs": 2334, "strikeRate": 119.81 },
+    "abilities": ["Classical Opening Anchor", "Orange Cap Legend", "Calm Leader"],
+    "publicStats": { "matches": 78, "runs": 2334, "strikeRate": 119.81, "catches": 23 },
     "hiddenEngine": { "hittingRate": 0.86, "boundaryBias": 0.68, "wicketAccuracy": 0.22, "economyControl": 0.58, "fieldingImpact": 0.82 }
   },
   {
@@ -249,7 +271,8 @@
     "isOverseas": true,
     "basePriceCr": 1.5,
     "eras": ["2008-2010", "2011-2015"],
-    "publicStats": { "runs": 2069, "strikeRate": 138.39, "catches": 51 },
+    "abilities": ["Powerplay Aggressor", "Championship Captain-WK"],
+    "publicStats": { "matches": 80, "runs": 2069, "strikeRate": 138.39, "catches": 51 },
     "hiddenEngine": { "hittingRate": 0.82, "boundaryBias": 0.83, "wicketAccuracy": 0.08, "economyControl": 0.30, "fieldingImpact": 0.90 }
   },
   {
@@ -260,7 +283,8 @@
     "isOverseas": true,
     "basePriceCr": 1.5,
     "eras": ["2008-2010", "2011-2015", "2016-2020", "2021-2027"],
-    "publicStats": { "runs": 3412, "strikeRate": 147.32, "wickets": 69, "economy": 8.78 },
+    "abilities": ["Clutch Finisher", "Slower-Ball Cutter Specialist", "Boundary Catch Specialist"],
+    "publicStats": { "matches": 189, "runs": 3412, "strikeRate": 147.32, "wickets": 69, "economy": 8.78, "catches": 103 },
     "hiddenEngine": { "hittingRate": 0.82, "boundaryBias": 0.90, "wicketAccuracy": 0.65, "economyControl": 0.72, "fieldingImpact": 0.93 }
   },
   {
@@ -271,8 +295,9 @@
     "isOverseas": false,
     "basePriceCr": 1.5,
     "eras": ["2008-2010", "2011-2015", "2016-2020", "2021-2027"],
-    "publicStats": { "wickets": 180, "economy": 7.12 },
-    "hiddenEngine": { "hittingRate": 0.52, "boundaryBias": 0.54, "wicketAccuracy": 0.84, "economyControl": 0.90, "fieldingImpact": 0.79 }
+    "abilities": ["Powerplay & Middle-Over Spin Control", "Carrom Ball Tactician"],
+    "publicStats": { "matches": 225, "wickets": 192, "economy": 7.18, "catches": 51 },
+    "hiddenEngine": { "hittingRate": 0.54, "boundaryBias": 0.55, "wicketAccuracy": 0.85, "economyControl": 0.90, "fieldingImpact": 0.80 }
   },
   {
     "id": "p26",
@@ -282,8 +307,9 @@
     "isOverseas": false,
     "basePriceCr": 1.5,
     "eras": ["2016-2020", "2021-2027"],
-    "publicStats": { "runs": 3216, "strikeRate": 135.69 },
-    "hiddenEngine": { "hittingRate": 0.87, "boundaryBias": 0.75, "wicketAccuracy": 0.10, "economyControl": 0.35, "fieldingImpact": 0.85 }
+    "abilities": ["Top-Order Run Machine", "Orange Cap Winner", "Young Franchise Captain"],
+    "publicStats": { "matches": 127, "runs": 4118, "strikeRate": 140.82, "catches": 54 },
+    "hiddenEngine": { "hittingRate": 0.88, "boundaryBias": 0.79, "wicketAccuracy": 0.10, "economyControl": 0.35, "fieldingImpact": 0.86 }
   },
   {
     "id": "p27",
@@ -293,8 +319,9 @@
     "isOverseas": false,
     "basePriceCr": 1.0,
     "eras": ["2016-2020", "2021-2027"],
-    "publicStats": { "runs": 1607, "strikeRate": 150.60 },
-    "hiddenEngine": { "hittingRate": 0.85, "boundaryBias": 0.88, "wicketAccuracy": 0.12, "economyControl": 0.35, "fieldingImpact": 0.83 }
+    "abilities": ["Powerplay Aggressor", "Fastest IPL Fifty", "Fearless Left-Hand Opener"],
+    "publicStats": { "matches": 75, "runs": 2386, "strikeRate": 152.94, "catches": 31 },
+    "hiddenEngine": { "hittingRate": 0.87, "boundaryBias": 0.89, "wicketAccuracy": 0.12, "economyControl": 0.35, "fieldingImpact": 0.84 }
   },
   {
     "id": "p28",
@@ -304,8 +331,9 @@
     "isOverseas": true,
     "basePriceCr": 1.5,
     "eras": ["2011-2015", "2016-2020", "2021-2027"],
-    "publicStats": { "wickets": 121, "economy": 8.29 },
-    "hiddenEngine": { "hittingRate": 0.24, "boundaryBias": 0.25, "wicketAccuracy": 0.87, "economyControl": 0.81, "fieldingImpact": 0.84 }
+    "abilities": ["1st-Over Wicket Threat", "Left-Arm Swing", "Death Cutter Option"],
+    "publicStats": { "matches": 126, "wickets": 148, "economy": 8.21, "catches": 49 },
+    "hiddenEngine": { "hittingRate": 0.24, "boundaryBias": 0.25, "wicketAccuracy": 0.88, "economyControl": 0.82, "fieldingImpact": 0.85 }
   },
   {
     "id": "p29",
@@ -315,8 +343,9 @@
     "isOverseas": false,
     "basePriceCr": 1.5,
     "eras": ["2011-2015", "2016-2020", "2021-2027"],
-    "publicStats": { "wickets": 127, "economy": 8.44 },
-    "hiddenEngine": { "hittingRate": 0.22, "boundaryBias": 0.24, "wicketAccuracy": 0.88, "economyControl": 0.80, "fieldingImpact": 0.75 }
+    "abilities": ["Seam-Up Powerplay Strike", "Purple Cap Pace Leader"],
+    "publicStats": { "matches": 127, "wickets": 143, "economy": 8.51, "catches": 22 },
+    "hiddenEngine": { "hittingRate": 0.22, "boundaryBias": 0.24, "wicketAccuracy": 0.88, "economyControl": 0.80, "fieldingImpact": 0.76 }
   },
   {
     "id": "p30",
@@ -326,7 +355,8 @@
     "isOverseas": true,
     "basePriceCr": 2.0,
     "eras": ["2011-2015", "2016-2020", "2021-2027"],
-    "publicStats": { "wickets": 63, "economy": 8.75 },
-    "hiddenEngine": { "hittingRate": 0.64, "boundaryBias": 0.79, "wicketAccuracy": 0.83, "economyControl": 0.78, "fieldingImpact": 0.86 }
+    "abilities": ["Tactical Pace Captain", "Hard-Length Enforcer", "Lower-Order Six Hitter"],
+    "publicStats": { "matches": 79, "wickets": 84, "economy": 8.71, "catches": 28 },
+    "hiddenEngine": { "hittingRate": 0.65, "boundaryBias": 0.80, "wicketAccuracy": 0.84, "economyControl": 0.79, "fieldingImpact": 0.87 }
   }
 ]

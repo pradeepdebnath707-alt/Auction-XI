@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  assignAllBotCaptains,
+  autoSelectCaptain,
   buildAuctionPool,
   createInitialFranchises,
   filterAndDeduplicatePool,
@@ -8,11 +10,10 @@ import {
   getBidIncrement,
   getNextBidAmount,
   getRequiredBowlersCount,
-  resolveCurrentLot,
+  switchFranchiseSelection,
   toggleHumanSkip,
   validateBid,
 } from './auctionEngine';
-import { evaluatePlayerForBot } from './botBidderAI';
 import {
   applyInteractiveBattingImpactSub,
   autoSelectLineup,
@@ -31,10 +32,19 @@ import {
   generateLeagueSchedule,
   simulateFixtureInstant,
 } from './tournamentScheduler';
-import { ALL_ERAS, GAME_MODES, RoomConfig } from './types';
+import {
+  ALL_ERAS,
+  GAME_MODES,
+  OFFICIAL_IPL_FRANCHISES,
+  RoomConfig,
+} from './types';
 
-test('mode budgets, match overs, and universal 3-over bowler cap strictly match specification', () => {
+test('mode budgets, Blitz 7-player squad, match overs, and universal 3-over bowler cap strictly match specification', () => {
   assert.equal(GAME_MODES.BLITZ.startingPurseCr, 20);
+  assert.equal(GAME_MODES.BLITZ.minSquadSize, 7);
+  assert.equal(GAME_MODES.BLITZ.maxSquadSize, 7);
+  assert.equal(GAME_MODES.BLITZ.playingCount, 5);
+  assert.equal(GAME_MODES.BLITZ.maxNamedSubs, 2);
   assert.equal(GAME_MODES.BLITZ.oversPerInnings, 12);
   assert.equal(GAME_MODES.BLITZ.maxOversPerBowler, 3);
   assert.equal(getRequiredBowlersCount(GAME_MODES.BLITZ), 4);
@@ -52,17 +62,67 @@ test('mode budgets, match overs, and universal 3-over bowler cap strictly match 
   assert.equal(getRequiredBowlersCount(GAME_MODES.SUPER_REALISTIC), 7);
 });
 
-test('players.json contains 30 unique iconic players and deduplicates across eras', () => {
+test('players.json contains 30 unique iconic players with career matches and abilities', () => {
   const players = getBasePlayers();
   assert.equal(players.length, 30);
   assert.equal(filterAndDeduplicatePool(ALL_ERAS).length, 30);
+  for (const p of players) {
+    assert.ok((p.publicStats.matches ?? 0) > 0, `${p.name} missing IPL matches`);
+    assert.ok(p.abilities.length > 0, `${p.name} missing abilities`);
+  }
+});
+
+test('15 Official IPL Franchises (10 Active + 5 Historic) assign uniquely with Taken locks', () => {
+  assert.equal(OFFICIAL_IPL_FRANCHISES.length, 15);
+  assert.equal(
+    OFFICIAL_IPL_FRANCHISES.filter((f) => f.status === 'ACTIVE').length,
+    10,
+  );
+  assert.equal(
+    OFFICIAL_IPL_FRANCHISES.filter((f) => f.status === 'HISTORIC').length,
+    5,
+  );
+
+  const config: RoomConfig = {
+    roomId: '1234',
+    roomPin: '0000',
+    hostFranchiseName: 'Chennai Super Kings',
+    totalTeams: 10,
+    botAllowance: 8,
+    mode: 'BLITZ',
+    selectedEras: ALL_ERAS,
+    matchesPerTeam: 2,
+    leagueRounds: 1,
+    rtmEnabled: false,
+  };
+  const franchises = createInitialFranchises(config, [
+    { name: 'Deccan Chargers' },
+  ]);
+  assert.equal(franchises.length, 10);
+  assert.equal(franchises.filter((f) => f.isBot).length, 8);
+  assert.equal(franchises.filter((f) => !f.isBot).length, 2);
+  assert.equal(franchises[0].shortCode, 'CSK');
+  assert.equal(franchises[1].shortCode, 'DCG');
+
+  const names = new Set(franchises.map((f) => f.name));
+  assert.equal(names.size, 10, 'Duplicate franchises assigned');
+
+  // Host switches to Kochi Tuskers Kerala; cannot switch to human-taken Deccan Chargers
+  const ktk = OFFICIAL_IPL_FRANCHISES.find((f) => f.shortCode === 'KTK')!;
+  const dcg = OFFICIAL_IPL_FRANCHISES.find((f) => f.shortCode === 'DCG')!;
+  const switched = switchFranchiseSelection(franchises, 'team_host', ktk);
+  assert.equal(switched[0].name, 'Kochi Tuskers Kerala');
+  assert.equal(new Set(switched.map((f) => f.name)).size, 10);
+
+  const blockedSwitch = switchFranchiseSelection(switched, 'team_host', dcg);
+  assert.equal(blockedSwitch[0].name, 'Kochi Tuskers Kerala');
 });
 
 test('botAllowance explicitly controls number of AI franchises', () => {
   const config: RoomConfig = {
     roomId: '1234',
     roomPin: '0000',
-    hostFranchiseName: 'Host XI',
+    hostFranchiseName: 'Mumbai Indians',
     totalTeams: 6,
     botAllowance: 4,
     mode: 'BLITZ',
@@ -91,7 +151,7 @@ test('bid increments and hard purse/overseas locks enforce constraints', () => {
   const [host] = createInitialFranchises({
     roomId: '1111',
     roomPin: '1234',
-    hostFranchiseName: 'Host',
+    hostFranchiseName: 'Mumbai Indians',
     totalTeams: 4,
     botAllowance: 3,
     mode: 'BLITZ',
@@ -120,7 +180,7 @@ test('human consensus skip triggers immediate bot resolution or unsold recall ro
   const config: RoomConfig = {
     roomId: '2222',
     roomPin: '1234',
-    hostFranchiseName: 'Host',
+    hostFranchiseName: 'Mumbai Indians',
     totalTeams: 4,
     botAllowance: 3,
     mode: 'BLITZ',
@@ -143,7 +203,6 @@ test('human consensus skip triggers immediate bot resolution or unsold recall ro
     status: 'BIDDING' as const,
   };
 
-  // No bot willing -> moves to unsold, then triggers 6s accelerated round since squads have open slots
   const resUnsold = toggleHumanSkip(
     auction,
     franchises,
@@ -155,7 +214,6 @@ test('human consensus skip triggers immediate bot resolution or unsold recall ro
   assert.equal(resUnsold.nextAuction.isAcceleratedRound, true);
   assert.equal(resUnsold.nextAuction.secondsRemaining, 6);
 
-  // Bot willing -> awards to highest-valuing Bot immediately
   const resSold = toggleHumanSkip(
     auction,
     franchises,
@@ -169,13 +227,93 @@ test('human consensus skip triggers immediate bot resolution or unsold recall ro
   assert.equal(resSold.nextAuction.soldLog[0].viaBotResolution, true);
 });
 
+test('Permanent Season Captain is locked into Starting Lineup, cannot be subbed out, and preserves Tab 1 batting order', () => {
+  const mode = GAME_MODES.BLITZ;
+  const players = getBasePlayers();
+  const wk = players.find((p) => p.role === 'WK')!;
+  const nonWks = players.filter((p) => p.role !== 'WK').slice(0, 6);
+
+  const [hostRaw, awayRaw] = createInitialFranchises({
+    roomId: '7777',
+    roomPin: '1234',
+    hostFranchiseName: 'Mumbai Indians',
+    totalTeams: 4,
+    botAllowance: 3,
+    mode: 'BLITZ',
+    selectedEras: ALL_ERAS,
+    matchesPerTeam: 2,
+    leagueRounds: 1,
+    rtmEnabled: false,
+  });
+
+  const captPlayer = nonWks[5]; // Last non-WK in list -> must still be forced into Playing 5!
+  const host = {
+    ...hostRaw,
+    captainId: captPlayer.id,
+    squad: [wk, ...nonWks].map((p) => ({ player: p, boughtPriceCr: 1.5 })),
+  };
+  const away = {
+    ...awayRaw,
+    squad: players.slice(10, 17).map((p) => ({ player: p, boughtPriceCr: 1.5 })),
+  };
+  const [captainedBot] = assignAllBotCaptains([away]);
+  assert.ok(captainedBot.captainId, 'Bot captain should be auto-appointed');
+  assert.equal(autoSelectCaptain(host) !== null, true);
+
+  const autoLineup = autoSelectLineup(host, mode);
+  assert.equal(autoLineup.playingIds.length, 5);
+  assert.equal(autoLineup.namedSubIds.length, 2); // 7 players -> 5 XI + 2 Subs
+  assert.ok(
+    autoLineup.playingIds.includes(captPlayer.id),
+    'Captain must be locked into Playing 5',
+  );
+
+  // Validation rejects omitting Season Captain
+  const withoutCapt = [wk, nonWks[0], nonWks[1], nonWks[2], nonWks[3]];
+  const invalidCheck = validateLineupSelection(
+    withoutCapt,
+    mode,
+    wk.id,
+    captPlayer.id,
+  );
+  assert.equal(invalidCheck.valid, false);
+  assert.match(invalidCheck.error ?? '', /Captain/i);
+
+  // Custom batting order in playingIds is preserved verbatim in createInitialInnings
+  const customOrder = [captPlayer.id, nonWks[0].id, wk.id, nonWks[1].id, nonWks[2].id];
+  const customLineup = {
+    ...autoLineup,
+    playingIds: customOrder,
+  };
+  const awayLineup = autoSelectLineup(captainedBot, mode);
+  const inn = createInitialInnings(host, captainedBot, customLineup, awayLineup, mode);
+  assert.deepEqual(
+    inn.battingCard.map((b) => b.playerId),
+    customOrder,
+  );
+
+  // Impact Sub rejects replacing the Season Captain
+  const benchPlayer = host.squad.find((s) => s.player.id === autoLineup.namedSubIds[0])!.player;
+  const subCheck = validateImpactSubSwap(
+    inn,
+    'BATTING',
+    benchPlayer,
+    captPlayer.id,
+    customLineup,
+    host,
+    mode,
+  );
+  assert.equal(subCheck.allowed, false);
+  assert.match(subCheck.reason ?? '', /Captain/i);
+});
+
 test('interactive impact sub validates overseas cap and full-quota bowler lock', () => {
   const mode = GAME_MODES.STANDARD;
   const players = getBasePlayers();
   const config: RoomConfig = {
     roomId: '3333',
     roomPin: '1234',
-    hostFranchiseName: 'Host XI',
+    hostFranchiseName: 'Mumbai Indians',
     totalTeams: 4,
     botAllowance: 3,
     mode: 'STANDARD',
@@ -202,7 +340,6 @@ test('interactive impact sub validates overseas cap and full-quota bowler lock',
   assert.equal(inn.maxOvers, 16);
   assert.equal(inn.maxOversPerBowler, 3);
 
-  // Find a non-crease domestic batter to replace
   const benchPlayer = home.squad.find((s) => s.player.id === homeLineup.namedSubIds[0])!.player;
   const replaceable = inn.battingCard.find(
     (b, idx) => idx !== inn.strikerIndex && idx !== inn.nonStrikerIndex && !b.out,
@@ -228,13 +365,13 @@ test('interactive impact sub validates overseas cap and full-quota bowler lock',
   }
 });
 
-test('compulsory Top-4 playoffs run in Blitz Mode and populate Orange/Purple/Squad leaderboards', () => {
+test('compulsory Top-4 playoffs run in Blitz Mode (7 players) and populate leaderboards', () => {
   const mode = GAME_MODES.BLITZ;
   const players = getBasePlayers();
   const config: RoomConfig = {
     roomId: '4444',
     roomPin: '1234',
-    hostFranchiseName: 'Host Blitz',
+    hostFranchiseName: 'Mumbai Indians',
     totalTeams: 4,
     botAllowance: 3,
     mode: 'BLITZ',
@@ -245,11 +382,11 @@ test('compulsory Top-4 playoffs run in Blitz Mode and populate Orange/Purple/Squ
   };
   const franchises = createInitialFranchises(config).map((f, idx) => ({
     ...f,
-    squad: players.slice(idx * 6, idx * 6 + 6).map((p) => ({ player: p, boughtPriceCr: 2 })),
+    squad: players.slice(idx * 7, idx * 7 + 7).map((p) => ({ player: p, boughtPriceCr: 2 })),
   }));
 
   let fixtures = generateLeagueSchedule(franchises, 2);
-  assert.equal(fixtures.length, 4); // 4 teams * 2 matches each / 2 = 4 matches
+  assert.equal(fixtures.length, 4);
 
   fixtures = fixtures.map((fx, i) =>
     simulateFixtureInstant(fx, franchises, mode, () => ((i * 19 + 11) % 97) / 100),
@@ -257,7 +394,6 @@ test('compulsory Top-4 playoffs run in Blitz Mode and populate Orange/Purple/Squ
   const table = calculatePointsTable(franchises, fixtures);
   fixtures = advancePlayoffBracket(fixtures, table, mode);
 
-  // Blitz Mode MUST enter Top-4 Playoffs (Qualifier 1 + Eliminator)
   assert.ok(fixtures.some((f) => f.stage === 'QUALIFIER_1'));
   assert.ok(fixtures.some((f) => f.stage === 'ELIMINATOR'));
 
@@ -276,11 +412,11 @@ test('compulsory Top-4 playoffs run in Blitz Mode and populate Orange/Purple/Squ
   const boards = computeTournamentLeaderboards(fixtures, franchises);
   assert.ok(boards.orangeCapList.length > 0);
   assert.ok(boards.purpleCapList.length > 0);
-  assert.equal(boards.squadStats.length, 24);
+  assert.equal(boards.squadStats.length, 28);
 });
 
 test('mandatory 1 WK slot lock prevents non-WK bid on final mandatory slot and guarantees WK in pool', () => {
-  const mode = GAME_MODES.BLITZ; // minSquadSize = 6
+  const mode = GAME_MODES.BLITZ; // minSquadSize = 7
   const players = getBasePlayers();
   const nonWks = players.filter((p) => p.role !== 'WK' && !p.isOverseas);
   const wk = players.find((p) => p.role === 'WK' && !p.isOverseas)!;
@@ -288,7 +424,7 @@ test('mandatory 1 WK slot lock prevents non-WK bid on final mandatory slot and g
   const [host] = createInitialFranchises({
     roomId: '5555',
     roomPin: '1234',
-    hostFranchiseName: 'Host',
+    hostFranchiseName: 'Mumbai Indians',
     totalTeams: 10,
     botAllowance: 9,
     mode: 'BLITZ',
@@ -298,25 +434,24 @@ test('mandatory 1 WK slot lock prevents non-WK bid on final mandatory slot and g
     rtmEnabled: false,
   });
 
-  // 5 non-WK players acquired -> 1 mandatory slot left and 0 WKs
+  // 6 non-WK players acquired -> 1 mandatory slot left (7th) and 0 WKs
   const almostFullNoWk = {
     ...host,
     purseRemainingCr: 10,
-    squad: nonWks.slice(0, 5).map((p) => ({ player: p, boughtPriceCr: 1 })),
+    squad: nonWks.slice(0, 6).map((p) => ({ player: p, boughtPriceCr: 1 })),
   };
 
-  const nonWkBid = validateBid(almostFullNoWk, nonWks[5], 0.5, null, mode);
+  const nonWkBid = validateBid(almostFullNoWk, nonWks[6], 0.5, null, mode);
   assert.equal(nonWkBid.allowed, false);
   assert.match(nonWkBid.reason ?? '', /Wicketkeeper/i);
 
   const wkBid = validateBid(almostFullNoWk, wk, 0.5, null, mode);
   assert.equal(wkBid.allowed, true);
 
-  // Even for 10 teams in a single era, pool guarantees >= 12 WKs
   const pool = buildAuctionPool({
     roomId: '5555',
     roomPin: '1234',
-    hostFranchiseName: 'Host',
+    hostFranchiseName: 'Mumbai Indians',
     totalTeams: 10,
     botAllowance: 9,
     mode: 'BLITZ',
@@ -328,14 +463,13 @@ test('mandatory 1 WK slot lock prevents non-WK bid on final mandatory slot and g
   assert.ok(pool.filter((p) => p.role === 'WK').length >= 12);
 });
 
-test('bowler eligibility enforces WK prohibition, consecutive over lock, 3-over cap, and lineup bowler quota', () => {
-  const mode = GAME_MODES.BLITZ; // 12 overs, max 3/bowler -> 4 non-WK bowlers needed
+test('bowler eligibility enforces WK prohibition, consecutive over lock, 3-over cap, and live WD extra handling', () => {
+  const mode = GAME_MODES.BLITZ;
   const players = getBasePlayers();
   const wk = players.find((p) => p.role === 'WK')!;
   const wk2 = players.filter((p) => p.role === 'WK')[1];
-  const nonWks = players.filter((p) => p.role !== 'WK').slice(0, 5);
+  const nonWks = players.filter((p) => p.role !== 'WK').slice(0, 6);
 
-  // 2 WKs + 3 non-WKs in Blitz 5-player XI leaves only 3 non-WKs (< 4 required) -> invalid
   const invalidBlitz = validateLineupSelection(
     [wk, wk2, nonWks[0], nonWks[1], nonWks[2]],
     mode,
@@ -353,7 +487,7 @@ test('bowler eligibility enforces WK prohibition, consecutive over lock, 3-over 
   const [home, away] = createInitialFranchises({
     roomId: '6666',
     roomPin: '1234',
-    hostFranchiseName: 'Home',
+    hostFranchiseName: 'Mumbai Indians',
     totalTeams: 4,
     botAllowance: 3,
     mode: 'BLITZ',
@@ -369,7 +503,7 @@ test('bowler eligibility enforces WK prohibition, consecutive over lock, 3-over 
   };
   const awayFull = {
     ...away,
-    squad: players.slice(10, 16).map((p) => ({ player: p, boughtPriceCr: 1 })),
+    squad: players.slice(10, 17).map((p) => ({ player: p, boughtPriceCr: 1 })),
   };
 
   const homeLineup = autoSelectLineup(homeFull, mode);
@@ -383,13 +517,30 @@ test('bowler eligibility enforces WK prohibition, consecutive over lock, 3-over 
   assert.equal(wkEligibility?.eligible, false);
   assert.equal(wkEligibility?.lockReason, 'WK - Cannot Bowl');
 
-  // Bowl 1 full over -> lastBowlerId should lock that bowler for next over
+  // Wide delivery (rng = 0.001) concedes 1 extra run, adds WD to currentOverBalls, and keeps ballsBowled at 0
+  const afterWide = simulateNextBall(
+    inn,
+    1,
+    awayFull,
+    homeFull,
+    awayLineup,
+    null,
+    () => 0.001,
+    false,
+  );
+  assert.equal(afterWide.runs, 1);
+  assert.equal(afterWide.ballsBowled, 0);
+  assert.deepEqual(afterWide.currentOverBalls, ['WD']);
+
+  // Bowl 6 legal deliveries -> lastBowlerId locks bowler for next over
   const over1BowlerId = inn.bowlingCard[inn.currentBowlerIndex].playerId;
   for (let b = 0; b < 6; b++) {
     inn = simulateNextBall(inn, 1, awayFull, homeFull, awayLineup, null, () => 0.5, false);
   }
   assert.equal(inn.lastBowlerId, over1BowlerId);
   assert.equal(inn.overSummaries.length, 1);
+  assert.deepEqual(inn.currentOverBalls, []);
+  assert.equal(inn.overSummaries[0].balls.length, 6);
 
   const consecCheck = getBowlerEligibility(inn).find(
     (e) => e.bowler.playerId === over1BowlerId,
@@ -397,7 +548,6 @@ test('bowler eligibility enforces WK prohibition, consecutive over lock, 3-over 
   assert.equal(consecCheck?.eligible, false);
   assert.equal(consecCheck?.lockReason, 'Consecutive Over');
 
-  // Full innings respects max 3 overs (18 balls) per bowler and 0 balls for WK
   const finished = simulateFullInnings(inn, 1, awayFull, homeFull, awayLineup, null, () => 0.5);
   for (const bw of finished.bowlingCard) {
     assert.ok(bw.oversBalls <= 18, `${bw.name} exceeded 3 overs`);
@@ -406,7 +556,6 @@ test('bowler eligibility enforces WK prohibition, consecutive over lock, 3-over 
     }
   }
 
-  // Toss helper returns BAT or BOWL and simulateFixtureInstant populates toss fields
   const tossChoice = decideBotToss(homeFull, awayFull, homeLineup);
   assert.ok(tossChoice === 'BAT' || tossChoice === 'BOWL');
   const simFx = simulateFixtureInstant(

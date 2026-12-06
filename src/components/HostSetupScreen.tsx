@@ -6,8 +6,10 @@ import {
   EraPool,
   GAME_MODES,
   GameModeId,
+  OFFICIAL_IPL_FRANCHISES,
   RoomConfig,
 } from '../engine/types';
+import { OfficialFranchiseGrid } from './OfficialFranchiseGrid';
 
 interface HostSetupScreenProps {
   onBack: () => void;
@@ -24,7 +26,10 @@ export const HostSetupScreen: React.FC<HostSetupScreenProps> = ({
 }) => {
   const [roomId, setRoomId] = useState<string>(() => generateRoomId());
   const [roomPin, setRoomPin] = useState<string>('1234');
-  const [franchiseName, setFranchiseName] = useState<string>('Mumbai Mavericks');
+  const [franchiseName, setFranchiseName] = useState<string>(
+    OFFICIAL_IPL_FRANCHISES.find((f) => f.shortCode === 'MI')?.name ??
+      'Mumbai Indians',
+  );
   const [totalTeams, setTotalTeams] = useState<4 | 6 | 8 | 10>(4);
   const [botAllowance, setBotAllowance] = useState<number>(3);
   const [mode, setMode] = useState<GameModeId>('BLITZ');
@@ -70,7 +75,7 @@ export const HostSetupScreen: React.FC<HostSetupScreenProps> = ({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!franchiseName.trim()) {
-      setError('Enter a franchise name for your Host team.');
+      setError('Select an official IPL franchise for your Host team.');
       return;
     }
     if (!/^\d{4}$/.test(roomPin)) {
@@ -104,7 +109,7 @@ export const HostSetupScreen: React.FC<HostSetupScreenProps> = ({
 
   return (
     <main className="min-h-screen bg-[#0B1021] text-slate-100 px-6 py-8 sm:px-10">
-      <div className="mx-auto max-w-[1060px]">
+      <div className="mx-auto max-w-[1140px]">
         <div className="mb-6 flex items-center justify-between">
           <button
             type="button"
@@ -123,12 +128,12 @@ export const HostSetupScreen: React.FC<HostSetupScreenProps> = ({
           Host Strategic Room
         </h1>
         <p className="text-sm text-slate-400 mb-8">
-          Configure local LAN room credentials, team count, explicit AI Bot allowance, match format, and deduplicated era pools.
+          Configure local LAN credentials, pick your Official IPL Franchise, set AI Bot allowance, match format, and era pools.
         </p>
 
         <form onSubmit={handleSubmit} className="space-y-6">
-          {/* Room Identity */}
-          <div className="grid grid-cols-1 gap-6 rounded-xl border border-white/10 bg-[#111830] p-6 md:grid-cols-3">
+          {/* Room Credentials */}
+          <div className="grid grid-cols-1 gap-6 rounded-xl border border-white/10 bg-[#111830] p-6 md:grid-cols-2">
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">
                 Room ID
@@ -169,27 +174,31 @@ export const HostSetupScreen: React.FC<HostSetupScreenProps> = ({
                 placeholder="1234"
               />
             </div>
+          </div>
 
-            <div>
-              <label
-                htmlFor="host-franchise-input"
-                className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2"
-              >
-                Your Franchise Name
-              </label>
-              <input
-                id="host-franchise-input"
-                type="text"
-                maxLength={28}
-                value={franchiseName}
-                onChange={(e) => {
-                  setError(null);
-                  setFranchiseName(e.target.value);
-                }}
-                className="w-full rounded-lg border border-white/10 bg-[#0B1021] px-4 py-2.5 text-base font-semibold text-white focus:border-[#00E5FF] focus:outline-none"
-                placeholder="Mumbai Mavericks"
-              />
+          {/* Official All-Time IPL Franchise Selector */}
+          <div className="rounded-xl border border-white/10 bg-[#111830] p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-base font-bold text-white">
+                  Official All-Time IPL Franchise Selector
+                </h2>
+                <p className="text-xs text-slate-400">
+                  Pick from all 15 current and historic IPL teams. Remaining teams are randomly assigned to AI Bots.
+                </p>
+              </div>
+              <span className="font-semibold text-sm text-[#00E5FF]">
+                Selected: {franchiseName}
+              </span>
             </div>
+
+            <OfficialFranchiseGrid
+              selectedName={franchiseName}
+              onSelect={(team) => {
+                setError(null);
+                setFranchiseName(team.name);
+              }}
+            />
           </div>
 
           {/* Total Teams & Explicit Bot Allowance */}
@@ -280,7 +289,7 @@ export const HostSetupScreen: React.FC<HostSetupScreenProps> = ({
                       {spec.minSquadSize === spec.maxSquadSize
                         ? `${spec.minSquadSize} Players`
                         : `${spec.minSquadSize}–${spec.maxSquadSize} Players`}{' '}
-                      · Playing {spec.playingCount} + Subs
+                      · Playing {spec.playingCount} + {spec.maxNamedSubs} Subs
                     </p>
                     <p className="text-xs text-slate-400 mb-2">
                       Max {spec.maxOverseasSquad} Overseas ({spec.maxOverseasPlaying} in XI) ·{' '}
@@ -292,7 +301,6 @@ export const HostSetupScreen: React.FC<HostSetupScreenProps> = ({
               })}
             </div>
 
-            {/* Mode-Specific League Matches Selector */}
             <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-white/10 bg-[#111830] px-5 py-4">
               <div>
                 <div className="text-sm font-bold text-white">

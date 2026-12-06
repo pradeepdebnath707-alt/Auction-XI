@@ -9,7 +9,140 @@ export const ALL_ERAS: EraPool[] = [
   '2021-2027',
 ];
 
+export interface OfficialFranchise {
+  id: string;
+  name: string;
+  shortCode: string;
+  primaryHex: string;
+  secondaryHex: string;
+  status: 'ACTIVE' | 'HISTORIC';
+}
+
+export const OFFICIAL_IPL_FRANCHISES: OfficialFranchise[] = [
+  {
+    id: 'csk',
+    name: 'Chennai Super Kings',
+    shortCode: 'CSK',
+    primaryHex: '#FDB913',
+    secondaryHex: '#0081E9',
+    status: 'ACTIVE',
+  },
+  {
+    id: 'dc',
+    name: 'Delhi Capitals',
+    shortCode: 'DC',
+    primaryHex: '#17449B',
+    secondaryHex: '#D71920',
+    status: 'ACTIVE',
+  },
+  {
+    id: 'gt',
+    name: 'Gujarat Titans',
+    shortCode: 'GT',
+    primaryHex: '#1B2133',
+    secondaryHex: '#B89D59',
+    status: 'ACTIVE',
+  },
+  {
+    id: 'kkr',
+    name: 'Kolkata Knight Riders',
+    shortCode: 'KKR',
+    primaryHex: '#3A225D',
+    secondaryHex: '#D4AF37',
+    status: 'ACTIVE',
+  },
+  {
+    id: 'lsg',
+    name: 'Lucknow Super Giants',
+    shortCode: 'LSG',
+    primaryHex: '#0057E2',
+    secondaryHex: '#D6336C',
+    status: 'ACTIVE',
+  },
+  {
+    id: 'mi',
+    name: 'Mumbai Indians',
+    shortCode: 'MI',
+    primaryHex: '#004BA0',
+    secondaryHex: '#D1AB3E',
+    status: 'ACTIVE',
+  },
+  {
+    id: 'pbks',
+    name: 'Punjab Kings',
+    shortCode: 'PBKS',
+    primaryHex: '#DD1F2D',
+    secondaryHex: '#D4AF37',
+    status: 'ACTIVE',
+  },
+  {
+    id: 'rr',
+    name: 'Rajasthan Royals',
+    shortCode: 'RR',
+    primaryHex: '#EA1A85',
+    secondaryHex: '#254AA5',
+    status: 'ACTIVE',
+  },
+  {
+    id: 'rcb',
+    name: 'Royal Challengers Bengaluru',
+    shortCode: 'RCB',
+    primaryHex: '#EC1C24',
+    secondaryHex: '#D4AF37',
+    status: 'ACTIVE',
+  },
+  {
+    id: 'srh',
+    name: 'Sunrisers Hyderabad',
+    shortCode: 'SRH',
+    primaryHex: '#FF822A',
+    secondaryHex: '#1A1A1A',
+    status: 'ACTIVE',
+  },
+  {
+    id: 'dcg',
+    name: 'Deccan Chargers',
+    shortCode: 'DCG',
+    primaryHex: '#3B4D7B',
+    secondaryHex: '#B4C2D8',
+    status: 'HISTORIC',
+  },
+  {
+    id: 'pwi',
+    name: 'Pune Warriors India',
+    shortCode: 'PWI',
+    primaryHex: '#008B8B',
+    secondaryHex: '#D4AF37',
+    status: 'HISTORIC',
+  },
+  {
+    id: 'rps',
+    name: 'Rising Pune Supergiant',
+    shortCode: 'RPS',
+    primaryHex: '#6B2D5C',
+    secondaryHex: '#E5397E',
+    status: 'HISTORIC',
+  },
+  {
+    id: 'gl',
+    name: 'Gujarat Lions',
+    shortCode: 'GL',
+    primaryHex: '#F36F21',
+    secondaryHex: '#1D428A',
+    status: 'HISTORIC',
+  },
+  {
+    id: 'ktk',
+    name: 'Kochi Tuskers Kerala',
+    shortCode: 'KTK',
+    primaryHex: '#EA6A20',
+    secondaryHex: '#5F259F',
+    status: 'HISTORIC',
+  },
+];
+
 export interface PublicStats {
+  matches?: number;
   runs?: number;
   strikeRate?: number;
   wickets?: number;
@@ -33,6 +166,7 @@ export interface Player {
   isOverseas: boolean;
   basePriceCr: number;
   eras: EraPool[];
+  abilities: string[];
   publicStats: PublicStats;
   hiddenEngine: HiddenEngine;
 }
@@ -63,10 +197,10 @@ export const GAME_MODES: Record<GameModeId, GameModeSpec> = {
   BLITZ: {
     id: 'BLITZ',
     label: 'Blitz Mode',
-    minSquadSize: 6,
-    maxSquadSize: 6,
+    minSquadSize: 7,
+    maxSquadSize: 7,
     playingCount: 5,
-    maxNamedSubs: 1,
+    maxNamedSubs: 2,
     startingPurseCr: 20,
     maxOverseasSquad: 2,
     maxOverseasPlaying: 2,
@@ -77,7 +211,8 @@ export const GAME_MODES: Record<GameModeId, GameModeSpec> = {
     minMatchesPerTeam: 2,
     maxMatchesPerTeam: 3,
     hasFullPlayoffs: true,
-    formatSummary: '12 Overs/inn (Max 3/bowler) · 2–3 League Matches + Top-4 Playoffs',
+    formatSummary:
+      '7 Players (5 XI + 2 Subs) · 12 Overs/inn (Max 3/bowler) · Top-4 Playoffs',
   },
   STANDARD: {
     id: 'STANDARD',
@@ -142,9 +277,11 @@ export interface Franchise {
   name: string;
   shortCode: string;
   accentHex: string;
+  secondaryHex?: string;
   isBot: boolean;
   isHost: boolean;
   purseRemainingCr: number;
+  captainId: string | null;
   squad: AcquiredPlayer[];
 }
 
@@ -351,6 +488,7 @@ export type ScreenRoute =
   | 'JOIN_ROOM'
   | 'LOBBY'
   | 'AUCTION'
+  | 'CAPTAIN_SELECT'
   | 'TOURNAMENT_HUB'
   | 'LINEUP'
   | 'TOSS'

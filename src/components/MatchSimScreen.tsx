@@ -48,6 +48,25 @@ interface MatchSimScreenProps {
 
 type SimSpeed = '1X' | '5X' | 'PAUSED';
 
+function ballBadgeStyle(symbol: string): string {
+  if (symbol === 'W') {
+    return 'border-rose-500 bg-rose-600/25 text-rose-300';
+  }
+  if (symbol === '6') {
+    return 'border-[#D4AF37] bg-[#D4AF37]/20 text-[#D4AF37]';
+  }
+  if (symbol === '4') {
+    return 'border-[#00E5FF] bg-[#00E5FF]/20 text-[#00E5FF]';
+  }
+  if (symbol === 'WD') {
+    return 'border-amber-500/60 bg-amber-500/20 text-amber-300';
+  }
+  if (symbol === '0') {
+    return 'border-white/15 bg-[#0B1021] text-slate-400';
+  }
+  return 'border-white/25 bg-[#16203D] text-white';
+}
+
 export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
   mode,
   fixture,
@@ -60,7 +79,6 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
   onToggleMute,
   onMatchComplete,
 }) => {
-  // Respect Toss order if recorded on fixture
   const firstBattingTeam =
     fixture.firstInningsTeamId === awayFranchise.id
       ? awayFranchise
@@ -91,7 +109,6 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
     resultSummary: string;
   } | null>(null);
 
-  // Interactive Tactical Impact Sub Modal State
   const [showSubModal, setShowSubModal] = useState<boolean>(false);
   const [subInId, setSubInId] = useState<string>('');
   const [subOutId, setSubOutId] = useState<string>('');
@@ -160,7 +177,8 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
         (b, idx) =>
           idx !== activeInnings.strikerIndex &&
           idx !== activeInnings.nonStrikerIndex &&
-          !b.out,
+          !b.out &&
+          b.playerId !== userTeam.captainId,
       );
       setSubOutId(candidateOut?.playerId ?? '');
     } else {
@@ -168,7 +186,8 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
         (b) =>
           !b.isDesignatedWk &&
           !b.subbedOut &&
-          b.oversBalls < mode.maxOversPerBowler * 6,
+          b.oversBalls < mode.maxOversPerBowler * 6 &&
+          b.playerId !== userTeam.captainId,
       );
       setSubOutId(
         candidateOut?.playerId ?? activeInnings.bowlingCard[0]?.playerId ?? '',
@@ -351,6 +370,55 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
       ? ((activeInnings.runs / activeInnings.ballsBowled) * 6).toFixed(2)
       : '0.00';
 
+  const runsNeeded =
+    target !== null ? Math.max(0, target - activeInnings.runs) : 0;
+  const ballsLeft = Math.max(
+    0,
+    activeInnings.maxOvers * 6 - activeInnings.ballsBowled,
+  );
+  const rrr =
+    target !== null && ballsLeft > 0
+      ? ((runsNeeded / ballsLeft) * 6).toFixed(2)
+      : '0.00';
+
+  const equationBannerText = matchResult
+    ? matchResult.resultSummary.toUpperCase()
+    : inningsNum === 2 && target !== null
+      ? `TARGET: ${target} • NEED ${runsNeeded} RUNS IN ${ballsLeft} BALLS (RRR: ${rrr})`
+      : `1ST INNINGS • ${activeInnings.runs}/${activeInnings.wickets} (${formatOvers(activeInnings.ballsBowled)} OV) • CRR: ${crr}`;
+
+  // Current Over Strip: show balls of the active over (or final completed over if match ended on exact .0)
+  const endedOnExactOverBoundary =
+    Boolean(matchResult) &&
+    activeInnings.currentOverBalls.length === 0 &&
+    activeInnings.overSummaries.length > 0;
+  const activeOverBalls = endedOnExactOverBoundary
+    ? activeInnings.overSummaries[0].balls
+    : activeInnings.currentOverBalls;
+  const stripBowler = endedOnExactOverBoundary
+    ? activeInnings.bowlingCard.find(
+        (bw) => bw.playerId === activeInnings.overSummaries[0].bowlerId,
+      ) ?? currentBowler
+    : currentBowler;
+  const stripOverRuns = endedOnExactOverBoundary
+    ? activeInnings.overSummaries[0].runs
+    : activeInnings.currentOverRuns;
+  const legalCountInCurrentOver = activeOverBalls.filter((b) => b !== 'WD').length;
+  const remainingDots = Math.max(0, 6 - legalCountInCurrentOver);
+  const displayStripSlots: Array<{ label: string; filled: boolean }> = [
+    ...activeOverBalls.map((b) => ({ label: b, filled: true })),
+    ...Array.from({ length: remainingDots }, () => ({ label: '', filled: false })),
+  ];
+
+  // Notable Over Highlights: 15+ runs or 2+ wickets in an over (fallback to latest over)
+  const notableOvers = activeInnings.overSummaries.filter(
+    (o) => o.runs >= 15 || o.wickets >= 2,
+  );
+  const highlightOvers =
+    notableOvers.length > 0
+      ? notableOvers.slice(0, 3)
+      : activeInnings.overSummaries.slice(0, 1);
+
   const finalizeAndExit = () => {
     if (!matchResult || !innings2) return;
     onMatchComplete({
@@ -369,72 +437,6 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
     userSubs.length > 0 &&
     !(userSide === 'BATTING' && activeInnings.impactSubUsed);
 
-  // Build concise 3-4 line narrative summary of most recent over (or active over)
-  const buildOverSummaryLines = (): { heading: string; lines: string[] } => {
-    const latestOver = activeInnings.overSummaries[0] ?? null;
-    const equationLine = matchResult
-      ? `Result: ${matchResult.resultSummary}.`
-      : inningsNum === 2 && target !== null
-        ? `Equation: ${battingTeam.shortCode} need ${Math.max(0, target - activeInnings.runs)} runs off ${Math.max(0, activeInnings.maxOvers * 6 - activeInnings.ballsBowled)} balls.`
-        : `Projected Score: ${
-            activeInnings.ballsBowled > 0
-              ? Math.round(
-                  (activeInnings.runs / activeInnings.ballsBowled) *
-                    activeInnings.maxOvers *
-                    6,
-                )
-              : 0
-          } at ${crr} RPO.`;
-
-    if (
-      latestOver &&
-      (activeInnings.ballsBowled % 6 === 0 || matchResult !== null)
-    ) {
-      const wicketText =
-        latestOver.wicketDescriptions.length > 0
-          ? `Wicket(s): ${latestOver.wicketDescriptions.join(', ')}.`
-          : `No wickets lost in the over; ${striker?.name ?? 'batters'} (${striker?.runs ?? 0}*) & ${nonStriker?.name ?? ''} (${nonStriker?.runs ?? 0}) hold the crease.`;
-      return {
-        heading: `Over ${latestOver.overNumber} Summary · Bowled by ${latestOver.bowlerName}`,
-        lines: [
-          `${latestOver.runs} run${latestOver.runs === 1 ? '' : 's'} & ${latestOver.wickets} wicket${latestOver.wickets === 1 ? '' : 's'} in Over ${latestOver.overNumber} (${battingTeam.shortCode} ${activeInnings.runs}/${activeInnings.wickets}).`,
-          `Boundaries struck: ${latestOver.sixes} six${latestOver.sixes === 1 ? '' : 'es'} and ${latestOver.fours} four${latestOver.fours === 1 ? '' : 's'}.`,
-          wicketText,
-          equationLine,
-        ],
-      };
-    }
-
-    if (activeInnings.ballsBowled > 0) {
-      const currOverNum = Math.floor(activeInnings.ballsBowled / 6) + 1;
-      const wicketLine =
-        activeInnings.currentOverWicketTexts.length > 0
-          ? `Wicket in over: ${activeInnings.currentOverWicketTexts.join(', ')}.`
-          : `At the crease: ${striker?.name ?? ''} ${striker?.runs ?? 0}* (${striker?.balls ?? 0}) & ${nonStriker?.name ?? ''} ${nonStriker?.runs ?? 0} (${nonStriker?.balls ?? 0}).`;
-      return {
-        heading: `Over ${currOverNum} In Progress · ${currentBowler?.name ?? 'Bowler'}`,
-        lines: [
-          `${activeInnings.currentOverRuns} runs & ${activeInnings.currentOverWickets} wickets so far in Over ${currOverNum} (${formatOvers(activeInnings.ballsBowled)}/${activeInnings.maxOvers} ov).`,
-          `Boundaries in over: ${activeInnings.currentOverSixes} sixes, ${activeInnings.currentOverFours} fours.`,
-          wicketLine,
-          equationLine,
-        ],
-      };
-    }
-
-    return {
-      heading: `Innings ${inningsNum} Ready · ${battingTeam.name} Batting`,
-      lines: [
-        `${battingTeam.name} open against ${bowlingTeam.name} in a ${mode.oversPerInnings}-over contest (max ${mode.maxOversPerBowler} overs per bowler).`,
-        `Opening pair: ${striker?.name ?? 'Opener 1'} & ${nonStriker?.name ?? 'Opener 2'}.`,
-        userSide === 'BOWLING'
-          ? `Select your opening bowler to begin Over 1.`
-          : `${currentBowler?.name ?? 'Opening bowler'} has the new ball for Over 1.`,
-      ],
-    };
-  };
-
-  const overSummaryBox = buildOverSummaryLines();
   const displayInnings =
     scorecardTab === 2 && innings2 ? innings2 : innings1;
   const displayBattingTeam =
@@ -472,7 +474,7 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
 
   return (
     <main className="min-h-screen bg-[#0B1021] text-slate-100 px-5 py-6 sm:px-8">
-      <div className="mx-auto max-w-[1160px] space-y-6">
+      <div className="mx-auto max-w-[1160px] space-y-5">
         {/* Broadcast Scoreboard Header */}
         <header className="rounded-xl border border-white/10 bg-[#111830] p-6">
           <div className="flex flex-wrap items-center justify-between gap-4 mb-4">
@@ -565,39 +567,33 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-6 text-sm">
-              <div>
-                <div className="text-xs text-slate-400">Run Rate</div>
-                <div className="font-mono-num text-lg font-bold text-white">
-                  {crr}
+            {activeInnings.impactSubUsed && (
+              <div className="text-right">
+                <div className="inline-flex items-center gap-1 text-xs font-semibold text-[#D4AF37]">
+                  <Zap className="h-3.5 w-3.5" />
+                  <span>Impact Sub Active</span>
+                </div>
+                <div className="text-xs text-slate-300">
+                  {activeInnings.impactSubInName} in
                 </div>
               </div>
-              {target !== null && (
-                <div>
-                  <div className="text-xs text-slate-400">
-                    {matchResult ? '1st Innings' : 'Target'}
-                  </div>
-                  <div className="font-mono-num text-lg font-bold text-[#00E5FF]">
-                    {matchResult
-                      ? `${innings1.runs}/${innings1.wickets} (${formatOvers(innings1.ballsBowled)})`
-                      : `${target} (Need ${Math.max(0, target - activeInnings.runs)})`}
-                  </div>
-                </div>
-              )}
-              {activeInnings.impactSubUsed && (
-                <div>
-                  <div className="inline-flex items-center gap-1 text-xs font-semibold text-[#D4AF37]">
-                    <Zap className="h-3.5 w-3.5" />
-                    <span>Impact Sub Active</span>
-                  </div>
-                  <div className="text-xs text-slate-300">
-                    {activeInnings.impactSubInName} in
-                  </div>
-                </div>
-              )}
-            </div>
+            )}
           </div>
         </header>
+
+        {/* Live Chase / Equation Banner */}
+        <section
+          aria-label="Live Chase Equation"
+          className={`rounded-xl border px-6 py-4 ${
+            inningsNum === 2 && !matchResult
+              ? 'border-[#D4AF37]/60 bg-[#16203D]'
+              : 'border-[#00E5FF]/40 bg-[#111830]'
+          }`}
+        >
+          <div className="font-display text-2xl sm:text-3xl font-extrabold tracking-wide text-white font-mono-num">
+            {equationBannerText}
+          </div>
+        </section>
 
         {matchResult && (
           <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[#D4AF37] bg-[#16203D] p-5">
@@ -620,26 +616,148 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
           </div>
         )}
 
-        {/* Top Highlight Box: 3-4 Line Narrative Over Summary (No Ball-by-Ball Logs) */}
+        {/* Current Over Ball-by-Ball Strip & Bowler/Batter Matchup */}
         <section
-          aria-label="Latest Over Summary"
-          className="rounded-xl border border-[#00E5FF]/35 bg-[#111830] p-5"
+          aria-label="Current Over Ball-by-Ball Strip"
+          className="rounded-xl border border-white/10 bg-[#111830] p-5"
         >
-          <h2 className="text-xs font-bold uppercase tracking-wider text-[#00E5FF] mb-2.5">
-            {overSummaryBox.heading}
-          </h2>
-          <div className="space-y-1 text-sm text-slate-200 leading-relaxed">
-            {overSummaryBox.lines.slice(0, 4).map((line, i) => (
-              <p key={i}>{line}</p>
-            ))}
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 items-center">
+            {/* Active Bowler + 6 Ball Badges */}
+            <div className="lg:col-span-7 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                    Current Over Bowler
+                  </span>
+                  <div className="text-base font-bold text-white">
+                    {stripBowler?.name ?? 'Bowler'}
+                    {stripBowler?.playerId === bowlingTeam.captainId ? ' [C]' : ''}
+                    <span className="ml-3 font-mono-num text-sm text-[#00E5FF]">
+                      {stripBowler
+                        ? `${formatOvers(stripBowler.oversBalls)}-${stripBowler.runsConceded}-${stripBowler.wickets}`
+                        : '0.0-0-0'}
+                    </span>
+                  </div>
+                </div>
+
+                <span className="font-mono-num text-xs font-semibold text-slate-400">
+                  Over Runs: {stripOverRuns}
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {displayStripSlots.map((slot, idx) => (
+                  <span
+                    key={idx}
+                    className={`inline-flex h-10 min-w-[2.5rem] items-center justify-center rounded-lg border px-2 font-mono-num text-sm font-extrabold ${
+                      slot.filled
+                        ? ballBadgeStyle(slot.label)
+                        : 'border-dashed border-white/15 bg-[#0B1021]/60 text-slate-600'
+                    }`}
+                  >
+                    {slot.filled ? slot.label : '·'}
+                  </span>
+                ))}
+              </div>
+            </div>
+
+            {/* Active Batters at the Crease */}
+            <div className="lg:col-span-5 grid grid-cols-1 gap-2 sm:grid-cols-2 border-t lg:border-t-0 lg:border-l border-white/10 pt-4 lg:pt-0 lg:pl-5">
+              {[striker, nonStriker].map((bat, i) => {
+                if (!bat) return null;
+                const isOnStrike = i === 0;
+                const isCapt = bat.playerId === battingTeam.captainId;
+                return (
+                  <div
+                    key={bat.playerId}
+                    className={`rounded-lg border px-3.5 py-2.5 ${
+                      isOnStrike
+                        ? 'border-[#D4AF37]/60 bg-[#16203D]'
+                        : 'border-white/10 bg-[#0B1021]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="truncate font-bold text-white">
+                        {bat.name}
+                        {isCapt ? ' [C]' : ''}
+                        {isOnStrike ? '*' : ''}
+                      </span>
+                      <span className="text-[10px] uppercase text-[#00E5FF]">
+                        {isOnStrike ? 'Striker' : 'Non-Striker'}
+                      </span>
+                    </div>
+                    <div className="mt-1 font-mono-num text-base font-bold text-[#D4AF37]">
+                      {bat.runs}{' '}
+                      <span className="text-xs font-normal text-slate-400">
+                        ({bat.balls})
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </div>
         </section>
 
-        {/* Bottom Live Scorecard (Full-Width Directly Beneath Summary) */}
+        {/* Notable Over Highlights */}
         <section
-          aria-label="Live Scorecard"
-          className="space-y-5"
+          aria-label="Notable Over Highlights"
+          className="rounded-xl border border-[#00E5FF]/35 bg-[#111830] p-5"
         >
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <h2 className="text-xs font-bold uppercase tracking-wider text-[#00E5FF]">
+              {notableOvers.length > 0
+                ? 'Notable Over Highlights (15+ Runs or 2+ Wickets)'
+                : 'Latest Completed Over Highlight'}
+            </h2>
+            <span className="text-xs text-slate-400">
+              {activeInnings.overSummaries.length} completed over
+              {activeInnings.overSummaries.length === 1 ? '' : 's'}
+            </span>
+          </div>
+
+          {highlightOvers.length === 0 ? (
+            <p className="text-sm text-slate-300">
+              Over 1 underway — notable overs (15+ runs or 2+ wickets) will highlight here as the innings progresses.
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+              {highlightOvers.map((ov) => (
+                <div
+                  key={ov.overNumber}
+                  className="rounded-lg border border-white/10 bg-[#0B1021] p-3.5"
+                >
+                  <div className="flex items-center justify-between mb-1.5">
+                    <span className="text-xs font-bold text-white">
+                      Over {ov.overNumber} · {ov.bowlerName}
+                    </span>
+                    <span className="font-mono-num text-xs font-extrabold text-[#D4AF37]">
+                      {ov.runs} R · {ov.wickets} W
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-1">
+                    {ov.balls.map((b, idx) => (
+                      <span
+                        key={idx}
+                        className={`inline-flex h-6 min-w-[1.5rem] items-center justify-center rounded border px-1 font-mono-num text-[11px] font-bold ${ballBadgeStyle(b)}`}
+                      >
+                        {b}
+                      </span>
+                    ))}
+                  </div>
+                  {ov.wicketDescriptions.length > 0 && (
+                    <p className="mt-1.5 text-[11px] text-rose-300">
+                      Wickets: {ov.wicketDescriptions.join(', ')}
+                    </p>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
+        {/* Full Live Scorecard Directly Beneath */}
+        <section aria-label="Live Scorecard" className="space-y-5">
           {innings2 && (
             <div className="flex items-center gap-2">
               <button
@@ -697,6 +815,7 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
                     (isStriker ||
                       displayInnings.battingCard[displayInnings.nonStrikerIndex]
                         ?.playerId === b.playerId);
+                  const isCaptain = b.playerId === displayBattingTeam.captainId;
                   const sr =
                     b.balls > 0 ? ((b.runs / b.balls) * 100).toFixed(1) : '0.0';
                   return (
@@ -708,6 +827,7 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
                     >
                       <td className="py-2.5 pr-3">
                         {b.name}
+                        {isCaptain ? ' [C]' : ''}
                         {isStriker ? '*' : ''}
                         {b.isImpactSubIn ? ' (Impact)' : ''}
                       </td>
@@ -728,7 +848,14 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
             </table>
             {yetToBat.length > 0 && (
               <p className="mt-3 text-xs text-slate-400">
-                Yet to bat: {yetToBat.map((b) => b.name).join(', ')}
+                Yet to bat:{' '}
+                {yetToBat
+                  .map((b) =>
+                    b.playerId === displayBattingTeam.captainId
+                      ? `${b.name} [C]`
+                      : b.name,
+                  )
+                  .join(', ')}
               </p>
             )}
           </div>
@@ -761,6 +888,7 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
                     const isCurrent =
                       scorecardTab === inningsNum &&
                       bw.playerId === currentBowler?.playerId;
+                    const isCaptain = bw.playerId === displayBowlingTeam.captainId;
                     return (
                       <tr
                         key={bw.playerId}
@@ -768,7 +896,10 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
                           isCurrent ? 'text-[#00E5FF] font-semibold' : 'text-slate-300'
                         }`}
                       >
-                        <td className="py-2.5 pr-3">{bw.name}</td>
+                        <td className="py-2.5 pr-3">
+                          {bw.name}
+                          {isCaptain ? ' [C]' : ''}
+                        </td>
                         <td className="py-2.5 text-right font-mono-num">
                           {formatOvers(bw.oversBalls)}
                         </td>
@@ -792,7 +923,7 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
         </section>
       </div>
 
-      {/* Interactive Select Next Bowler Sheet (When Human Team is Bowling) */}
+      {/* Interactive Select Next Bowler Sheet */}
       {awaitingBowlerPick && (
         <div
           role="dialog"
@@ -835,7 +966,10 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
                   }`}
                 >
                   <div>
-                    <div className="text-sm font-bold">{bowler.name}</div>
+                    <div className="text-sm font-bold">
+                      {bowler.name}
+                      {bowler.playerId === bowlingTeam.captainId ? ' [C]' : ''}
+                    </div>
                     <div className="text-[11px] text-slate-400">
                       {bowler.role}
                       {bowler.isOverseas ? ' · Overseas' : ''}
@@ -882,7 +1016,7 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
                 Tactical Impact Substitution ({userSide})
               </h2>
               <p className="text-xs text-slate-400">
-                Choose which Named Substitute enters and which Starting Player exits. Active overseas cap ({mode.maxOverseasPlaying}) and bowler quota ({mode.maxOversPerBowler} ov) are enforced.
+                Choose which Designated Substitute enters and which Starting Player exits. Season Captain [C], active overseas cap ({mode.maxOverseasPlaying}), and bowler quota ({mode.maxOversPerBowler} ov) are enforced.
               </p>
             </div>
 
@@ -921,26 +1055,31 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
                   {(userSide === 'BATTING'
                     ? activeInnings.battingCard.map((b) => ({
                         id: b.playerId,
-                        label: `${b.name} (${b.role}${b.isOverseas ? ', OVS' : ''}) — ${b.out ? 'Out' : `${b.runs} runs`}`,
+                        isCapt: b.playerId === userTeam.captainId,
+                        label: `${b.name}${b.playerId === userTeam.captainId ? ' [C - Locked]' : ''} (${b.role}${b.isOverseas ? ', OVS' : ''}) — ${b.out ? 'Out' : `${b.runs} runs`}`,
                       }))
                     : activeInnings.bowlingCard
                         .filter((bw) => !bw.isDesignatedWk && !bw.subbedOut)
                         .map((bw) => ({
                           id: bw.playerId,
-                          label: `${bw.name} (${bw.isOverseas ? 'OVS, ' : ''}${formatOvers(bw.oversBalls)} ov, ${bw.wickets} wkts)`,
+                          isCapt: bw.playerId === userTeam.captainId,
+                          label: `${bw.name}${bw.playerId === userTeam.captainId ? ' [C - Locked]' : ''} (${bw.isOverseas ? 'OVS, ' : ''}${formatOvers(bw.oversBalls)} ov, ${bw.wickets} wkts)`,
                         }))
                   ).map((item) => (
                     <button
                       key={item.id}
                       type="button"
+                      disabled={item.isCapt}
                       onClick={() => {
                         setSubOutId(item.id);
                         setSubError(null);
                       }}
                       className={`rounded-lg border px-3.5 py-2 text-left text-xs ${
-                        subOutId === item.id
-                          ? 'border-[#D4AF37] bg-[#16203D] text-white font-bold'
-                          : 'border-white/10 bg-[#0B1021] text-slate-300'
+                        item.isCapt
+                          ? 'border-white/5 bg-[#0B1021]/40 text-slate-500 cursor-not-allowed'
+                          : subOutId === item.id
+                            ? 'border-[#D4AF37] bg-[#16203D] text-white font-bold'
+                            : 'border-white/10 bg-[#0B1021] text-slate-300'
                       }`}
                     >
                       {item.label}

@@ -1,6 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { ArrowLeft, Lock, Radio, ShieldAlert } from 'lucide-react';
-import { ALL_ERAS, RoomConfig } from '../engine/types';
+import {
+  ALL_ERAS,
+  OFFICIAL_IPL_FRANCHISES,
+  RoomConfig,
+} from '../engine/types';
+import { OfficialFranchiseGrid } from './OfficialFranchiseGrid';
 
 interface DiscoveredHost {
   roomId: string;
@@ -19,15 +24,15 @@ interface JoinRoomScreenProps {
 
 const DEMO_LAN_HOST: DiscoveredHost = {
   roomId: '4829',
-  hostFranchiseName: 'Chennai Royals',
-  modeLabel: 'Blitz Mode (12 Ov)',
+  hostFranchiseName: 'Chennai Super Kings',
+  modeLabel: 'Blitz Mode (12 Ov · 7 Players)',
   totalTeams: 4,
   expectedPin: '1234',
   endpointInfo: '192.168.43.1:8742 · _iplaysim._tcp.',
   config: {
     roomId: '4829',
     roomPin: '1234',
-    hostFranchiseName: 'Chennai Royals',
+    hostFranchiseName: 'Chennai Super Kings',
     totalTeams: 4,
     botAllowance: 2,
     mode: 'BLITZ',
@@ -45,7 +50,10 @@ export const JoinRoomScreen: React.FC<JoinRoomScreenProps> = ({
   const [hosts, setHosts] = useState<DiscoveredHost[]>([DEMO_LAN_HOST]);
   const [selectedRoomId, setSelectedRoomId] = useState<string>('4829');
   const [pinInput, setPinInput] = useState<string>('');
-  const [guestName, setGuestName] = useState<string>('Bengaluru Strikers');
+  const [guestName, setGuestName] = useState<string>(
+    OFFICIAL_IPL_FRANCHISES.find((f) => f.shortCode === 'RCB')?.name ??
+      'Royal Challengers Bengaluru',
+  );
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -75,6 +83,21 @@ export const JoinRoomScreen: React.FC<JoinRoomScreenProps> = ({
     return () => channel.close();
   }, []);
 
+  const selectedHost = hosts.find((h) => h.roomId === selectedRoomId);
+  const takenNames = selectedHost ? [selectedHost.hostFranchiseName] : [];
+
+  useEffect(() => {
+    if (
+      selectedHost &&
+      selectedHost.hostFranchiseName.toLowerCase() === guestName.toLowerCase()
+    ) {
+      const nextAvailable = OFFICIAL_IPL_FRANCHISES.find(
+        (f) => f.name.toLowerCase() !== selectedHost.hostFranchiseName.toLowerCase(),
+      );
+      if (nextAvailable) setGuestName(nextAvailable.name);
+    }
+  }, [selectedHost, guestName]);
+
   const handleJoin = (e: React.FormEvent) => {
     e.preventDefault();
     const target = hosts.find((h) => h.roomId === selectedRoomId);
@@ -83,7 +106,11 @@ export const JoinRoomScreen: React.FC<JoinRoomScreenProps> = ({
       return;
     }
     if (!guestName.trim()) {
-      setError('Enter your Franchise Name.');
+      setError('Select an Official IPL Franchise.');
+      return;
+    }
+    if (guestName.trim().toLowerCase() === target.hostFranchiseName.toLowerCase()) {
+      setError('That franchise is already taken by the Host. Pick an available team.');
       return;
     }
     if (pinInput.trim() !== target.expectedPin) {
@@ -95,7 +122,7 @@ export const JoinRoomScreen: React.FC<JoinRoomScreenProps> = ({
 
   return (
     <main className="min-h-screen bg-[#0B1021] text-slate-100 px-6 py-8 sm:px-10">
-      <div className="mx-auto max-w-[760px]">
+      <div className="mx-auto max-w-[1040px]">
         <button
           type="button"
           onClick={onBack}
@@ -109,7 +136,7 @@ export const JoinRoomScreen: React.FC<JoinRoomScreenProps> = ({
           Join Wi-Fi LAN Room
         </h1>
         <p className="text-sm text-slate-400 mb-8">
-          Discovers local NSD services (_iplaysim._tcp.) across your Wi-Fi / Hotspot subnet and connects via WebSocket handshake.
+          Discovers local NSD services (_iplaysim._tcp.) across your Wi-Fi / Hotspot subnet and locks already-taken franchises.
         </p>
 
         <div className="mb-6 space-y-3">
@@ -157,52 +184,50 @@ export const JoinRoomScreen: React.FC<JoinRoomScreenProps> = ({
 
         <form
           onSubmit={handleJoin}
-          className="space-y-5 rounded-xl border border-white/10 bg-[#111830] p-6"
+          className="space-y-6 rounded-xl border border-white/10 bg-[#111830] p-6"
         >
-          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
-            <div>
-              <label
-                htmlFor="join-franchise-name"
-                className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2"
-              >
-                Your Franchise Name
-              </label>
-              <input
-                id="join-franchise-name"
-                type="text"
-                maxLength={28}
-                value={guestName}
-                onChange={(e) => {
-                  setError(null);
-                  setGuestName(e.target.value);
-                }}
-                className="w-full rounded-lg border border-white/10 bg-[#0B1021] px-4 py-2.5 text-base font-semibold text-white focus:border-[#00E5FF] focus:outline-none"
-              />
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-sm font-bold text-white">
+                Select Your Official IPL Franchise
+              </h2>
+              <span className="text-xs font-semibold text-[#00E5FF]">
+                Selected: {guestName}
+              </span>
             </div>
 
-            <div>
-              <label
-                htmlFor="join-pin-input"
-                className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2"
-              >
-                Room PIN
-              </label>
-              <div className="relative">
-                <Lock className="pointer-events-none absolute left-3.5 top-3 h-4 w-4 text-slate-400" />
-                <input
-                  id="join-pin-input"
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={4}
-                  value={pinInput}
-                  onChange={(e) => {
-                    setError(null);
-                    setPinInput(e.target.value.replace(/\D/g, '').slice(0, 4));
-                  }}
-                  placeholder="1234"
-                  className="w-full rounded-lg border border-white/10 bg-[#0B1021] pl-10 pr-4 py-2.5 font-mono-num text-lg font-bold tracking-widest text-[#D4AF37] focus:border-[#00E5FF] focus:outline-none"
-                />
-              </div>
+            <OfficialFranchiseGrid
+              selectedName={guestName}
+              takenNames={takenNames}
+              onSelect={(team) => {
+                setError(null);
+                setGuestName(team.name);
+              }}
+            />
+          </div>
+
+          <div className="max-w-xs">
+            <label
+              htmlFor="join-pin-input"
+              className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2"
+            >
+              Room PIN
+            </label>
+            <div className="relative">
+              <Lock className="pointer-events-none absolute left-3.5 top-3 h-4 w-4 text-slate-400" />
+              <input
+                id="join-pin-input"
+                type="text"
+                inputMode="numeric"
+                maxLength={4}
+                value={pinInput}
+                onChange={(e) => {
+                  setError(null);
+                  setPinInput(e.target.value.replace(/\D/g, '').slice(0, 4));
+                }}
+                placeholder="1234"
+                className="w-full rounded-lg border border-white/10 bg-[#0B1021] pl-10 pr-4 py-2.5 font-mono-num text-lg font-bold tracking-widest text-[#D4AF37] focus:border-[#00E5FF] focus:outline-none"
+              />
             </div>
           </div>
 

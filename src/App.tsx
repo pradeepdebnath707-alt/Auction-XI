@@ -5,6 +5,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { AuctionArenaScreen } from './components/AuctionArenaScreen';
+import { CaptainSelectScreen } from './components/CaptainSelectScreen';
 import { ChampionScreen } from './components/ChampionScreen';
 import { HomeScreen } from './components/HomeScreen';
 import { HostSetupScreen } from './components/HostSetupScreen';
@@ -16,8 +17,10 @@ import { MatchSimScreen } from './components/MatchSimScreen';
 import { TossResultPayload, TossScreen } from './components/TossScreen';
 import { TournamentHubScreen } from './components/TournamentHubScreen';
 import {
+  assignAllBotCaptains,
   createInitialAuctionState,
   createInitialFranchises,
+  switchFranchiseSelection,
 } from './engine/auctionEngine';
 import { autoSelectLineup } from './engine/matchSimulator';
 import {
@@ -34,6 +37,7 @@ import {
   GAME_MODES,
   MatchFixture,
   MatchLineup,
+  OfficialFranchise,
   RoomConfig,
   ScreenRoute,
 } from './engine/types';
@@ -67,7 +71,7 @@ function createAutostartSession(): SessionState {
   const cfg: RoomConfig = {
     roomId: '7420',
     roomPin: '1234',
-    hostFranchiseName: 'Mumbai Mavericks',
+    hostFranchiseName: 'Mumbai Indians',
     totalTeams: 4,
     botAllowance: 3,
     mode: 'BLITZ',
@@ -158,16 +162,7 @@ export default function App() {
   };
 
   const handleJoinRoom = (cfg: RoomConfig, guestName: string) => {
-    const shortCode =
-      guestName
-        .split(/\s+/)
-        .map((w) => w[0])
-        .join('')
-        .toUpperCase()
-        .slice(0, 3) || 'GST';
-    const franchises = createInitialFranchises(cfg, [
-      { name: guestName, shortCode },
-    ]);
+    const franchises = createInitialFranchises(cfg, [{ name: guestName }]);
     setSession({
       route: 'LOBBY',
       config: cfg,
@@ -181,6 +176,25 @@ export default function App() {
     });
   };
 
+  const handleSwitchFranchiseInLobby = (official: OfficialFranchise) => {
+    setSession((prev) => {
+      const updatedFranchises = switchFranchiseSelection(
+        prev.franchises,
+        prev.userFranchiseId,
+        official,
+      );
+      const nextConfig =
+        prev.config && prev.userFranchiseId === 'team_host'
+          ? { ...prev.config, hostFranchiseName: official.name }
+          : prev.config;
+      return {
+        ...prev,
+        config: nextConfig,
+        franchises: updatedFranchises,
+      };
+    });
+  };
+
   const handleStartAuction = () => {
     if (!session.config) return;
     setSession((prev) => ({
@@ -190,16 +204,26 @@ export default function App() {
     }));
   };
 
-  const handleProceedToTournament = (finalFranchises: Franchise[]) => {
+  const handleProceedToCaptainSelect = (finalFranchises: Franchise[]) => {
+    setSession((prev) => ({
+      ...prev,
+      route: 'CAPTAIN_SELECT',
+      franchises: assignAllBotCaptains(finalFranchises),
+    }));
+  };
+
+  const handleConfirmCaptainsAndStartSeason = (
+    captainedFranchises: Franchise[],
+  ) => {
     if (!session.config) return;
     const schedule = generateLeagueSchedule(
-      finalFranchises,
+      captainedFranchises,
       session.config.matchesPerTeam,
     );
     setSession((prev) => ({
       ...prev,
       route: 'TOURNAMENT_HUB',
-      franchises: finalFranchises,
+      franchises: captainedFranchises,
       fixtures: schedule,
     }));
   };
@@ -379,6 +403,7 @@ export default function App() {
           config={session.config}
           franchises={session.franchises}
           userFranchiseId={session.userFranchiseId}
+          onSwitchFranchise={handleSwitchFranchiseInLobby}
           onLeaveRoom={handleWipeMemoryAndClose}
           onStartAuction={handleStartAuction}
         />
@@ -399,7 +424,15 @@ export default function App() {
               franchises: nextFranchises,
             }))
           }
-          onProceedToTournament={handleProceedToTournament}
+          onProceedToCaptainSelect={handleProceedToCaptainSelect}
+        />
+      )}
+
+      {session.route === 'CAPTAIN_SELECT' && session.config && (
+        <CaptainSelectScreen
+          franchises={session.franchises}
+          userFranchiseId={session.userFranchiseId}
+          onConfirmCaptains={handleConfirmCaptainsAndStartSeason}
         />
       )}
 

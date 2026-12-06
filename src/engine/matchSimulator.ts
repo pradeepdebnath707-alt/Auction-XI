@@ -29,13 +29,28 @@ export function autoSelectLineup(
   const playing: Player[] = [];
   let ovsCount = 0;
 
-  // 1. Pick exactly 1 Wicketkeeper first
-  const firstWk = sorted.find(
-    (p) => p.role === 'WK' && (!p.isOverseas || ovsCount < maxOvs),
-  ) ?? sorted.find((p) => p.role === 'WK');
-  if (firstWk) {
-    playing.push(firstWk);
-    if (firstWk.isOverseas) ovsCount++;
+  // 0. Season Captain is permanently locked into Starting Lineup
+  const captain = franchise.captainId
+    ? squad.find((p) => p.id === franchise.captainId)
+    : undefined;
+  if (captain) {
+    playing.push(captain);
+    if (captain.isOverseas) ovsCount++;
+  }
+
+  // 1. Pick exactly 1 Wicketkeeper if captain is not already a WK
+  if (!playing.some((p) => p.role === 'WK')) {
+    const firstWk =
+      sorted.find(
+        (p) =>
+          p.role === 'WK' &&
+          !playing.some((x) => x.id === p.id) &&
+          (!p.isOverseas || ovsCount < maxOvs),
+      ) ?? sorted.find((p) => p.role === 'WK');
+    if (firstWk) {
+      playing.push(firstWk);
+      if (firstWk.isOverseas) ovsCount++;
+    }
   }
 
   // 2. Ensure at least `requiredBowlers` non-WK players to cover overs at max 3 overs each
@@ -66,14 +81,23 @@ export function autoSelectLineup(
     }
   }
 
-  const bench = squad.filter((p) => !playing.some((x) => x.id === p.id));
+  // Order playing lineup sensibly for batting positions (#1..#N)
+  const orderedPlaying = [...playing].sort((a, b) => {
+    const batRank = (r: Player['role']) =>
+      r === 'BAT' ? 4 : r === 'WK' ? 3 : r === 'AR' ? 2 : 1;
+    return batRank(b.role) - batRank(a.role) || b.basePriceCr - a.basePriceCr;
+  });
+
+  const bench = squad.filter((p) => !orderedPlaying.some((x) => x.id === p.id));
   const namedSubs = bench.slice(0, mode.maxNamedSubs);
   const designatedWkId =
-    playing.find((p) => p.role === 'WK')?.id ?? playing[0]?.id ?? null;
+    orderedPlaying.find((p) => p.role === 'WK')?.id ??
+    orderedPlaying[0]?.id ??
+    null;
 
   return {
     franchiseId: franchise.id,
-    playingIds: playing.map((p) => p.id),
+    playingIds: orderedPlaying.map((p) => p.id),
     designatedWkId,
     namedSubIds: namedSubs.map((p) => p.id),
     primaryImpactId: namedSubs[0]?.id ?? null,
@@ -93,6 +117,7 @@ export function validateLineupSelection(
   playingPlayers: Player[],
   mode: GameModeSpec,
   designatedWkId: string | null,
+  captainId?: string | null,
 ): LineupValidationResult {
   const requiredBowlers = getRequiredBowlersCount(mode);
   const ovsCount = playingPlayers.filter((p) => p.isOverseas).length;
@@ -103,6 +128,17 @@ export function validateLineupSelection(
     (p) => p.role === 'BOWL' || p.role === 'AR',
   ).length;
   const designatedWk = playingPlayers.find((p) => p.id === designatedWkId);
+
+  if (captainId && !playingPlayers.some((p) => p.id === captainId)) {
+    return {
+      valid: false,
+      error: 'Permanent Season Captain is locked and must remain in Starting lineup.',
+      tacticalWarning: null,
+      nonWkCount: nonWkPlayers.length,
+      specialistBowlersCount,
+      requiredBowlers,
+    };
+  }
 
   if (playingPlayers.length !== mode.playingCount) {
     return {
@@ -196,7 +232,6 @@ export function decideBotToss(
       0,
     ) / Math.max(1, opponentFranchise.squad.length);
 
-  // Strong chasing batting lineup (or stronger than opponent) prefers to Bowl First & chase
   if (batStrength >= bowlStrength || batStrength >= oppBatStrength) {
     return 'BOWL';
   }
@@ -216,6 +251,7 @@ export function createInitialInnings(
   bowlingLineup: MatchLineup,
   mode: GameModeSpec,
 ): InningsState {
+  // Strictly preserve user-arranged batting order in `battingLineup.playingIds`
   const batPlayers = battingLineup.playingIds
     .map((id) => battingFranchise.squad.find((s) => s.player.id === id)?.player)
     .filter((p): p is Player => Boolean(p));
@@ -241,13 +277,7 @@ export function createInitialInnings(
     return score(b) - score(a);
   });
 
-  const orderedBatters = [...batPlayers].sort((a, b) => {
-    const score = (p: Player) =>
-      p.role === 'BAT' ? 4 : p.role === 'WK' ? 3 : p.role === 'AR' ? 2 : 1;
-    return score(b) - score(a);
-  });
-
-  const battingCard: BattingLine[] = orderedBatters.map((p) => ({
+  const battingCard: BattingLine[] = batPlayers.map((p) => ({
     playerId: p.id,
     name: p.name,
     role: p.role,
@@ -265,8 +295,7 @@ export function createInitialInnings(
     name: p.name,
     role: p.role,
     isOverseas: p.isOverseas,
-    isDesignatedWk:
-      p.id === resolvedDesignatedWkId || p.role === 'WK',
+    isDesignatedWk: p.id === resolvedDesignatedWkId || p.role === 'WK',
     oversBalls: 0,
     maidens: 0,
     runsConceded: 0,
@@ -353,7 +382,6 @@ export function pickAutoEligibleBowlerIndex(innings: InningsState): number {
       (b) => b.playerId === sorted[0].bowler.playerId,
     );
   }
-  // Safety fallback if somehow exhausted
   const fallbackIdx = innings.bowlingCard.findIndex(
     (b) =>
       !b.isDesignatedWk &&
@@ -416,7 +444,13 @@ export function validateImpactSubSwap(
     return { allowed: false, reason: 'Batting Impact Sub already used this innings.' };
   }
 
-  // Compute active overseas count after swap
+  if (teamFranchise.captainId && replacePlayerId === teamFranchise.captainId) {
+    return {
+      allowed: false,
+      reason: 'Season Captain is permanently locked and cannot be substituted out.',
+    };
+  }
+
   const activePlayers = teamLineup.playingIds
     .map((id) => getPlayerById(teamFranchise, id))
     .filter((p): p is Player => Boolean(p));
@@ -584,11 +618,6 @@ export function applyInteractiveBowlingImpactSub(
   };
 }
 
-/**
- * Simulates a single legal delivery strictly from `hiddenEngine` metrics.
- * AI Bot batting teams automatically execute role-smart Impact Subs when needed
- * (after 70% overs or on collapse). Human teams can also trigger interactively!
- */
 export function simulateNextBall(
   innings: InningsState,
   inningsNumber: 1 | 2,
@@ -603,12 +632,15 @@ export function simulateNextBall(
     return innings;
   }
 
+  const startingFreshOver =
+    innings.ballsBowled % 6 === 0 &&
+    !innings.currentOverBalls.some((b) => b === 'WD');
+
   let next: InningsState = {
     ...innings,
     battingCard: innings.battingCard.map((b) => ({ ...b })),
     bowlingCard: innings.bowlingCard.map((b) => ({ ...b })),
-    currentOverBalls:
-      innings.ballsBowled % 6 === 0 ? [] : [...innings.currentOverBalls],
+    currentOverBalls: startingFreshOver ? [] : [...innings.currentOverBalls],
     currentOverWicketTexts: [...innings.currentOverWicketTexts],
     overSummaries: [...innings.overSummaries],
     events: [...innings.events],
@@ -616,7 +648,7 @@ export function simulateNextBall(
 
   let impactTriggeredText: string | undefined;
 
-  const triggerOverBall = Math.floor(next.maxOvers * 0.7) * 6; // e.g., over 9 in 12ov, over 11 in 16ov, over 14 in 20ov
+  const triggerOverBall = Math.floor(next.maxOvers * 0.7) * 6;
   const collapseThreshold = next.battingCard.length <= 6 ? 3 : 5;
   const subCandidateId =
     battingLineup.primaryImpactId ?? battingLineup.namedSubIds[0] ?? null;
@@ -633,11 +665,13 @@ export function simulateNextBall(
     if (impactPlayer) {
       let outIdx = -1;
       for (let i = next.battingCard.length - 1; i >= 0; i--) {
+        const candidateId = next.battingCard[i].playerId;
         if (
           i !== next.strikerIndex &&
           i !== next.nonStrikerIndex &&
           !next.battingCard[i].out &&
-          next.battingCard[i].balls === 0
+          next.battingCard[i].balls === 0 &&
+          candidateId !== battingFranchise.captainId
         ) {
           outIdx = i;
           break;
@@ -697,6 +731,40 @@ export function simulateNextBall(
   const isDeath = overIndex >= deathStart;
   const phaseAggression = isDeath ? 1.24 : isPowerplay ? 1.12 : 0.96;
 
+  // Occasional Wide delivery (does not count as a legal ball)
+  const wideProb = Math.max(0.012, 0.036 - eCtrl * 0.02);
+  const roll = rng();
+
+  if (roll < wideProb) {
+    next.runs += 1;
+    bowlerLine.runsConceded += 1;
+    next.currentOverRuns += 1;
+    next.currentOverBalls.push('WD');
+
+    const overDisplay = Math.floor(next.ballsBowled / 6);
+    const ballInOver = (next.ballsBowled % 6) + 1;
+    const commentary = `WIDE! ${bowlerLine.name} strays down the leg side, 1 extra run.`;
+
+    const event: BallOutcomeEvent = {
+      innings: inningsNumber,
+      overNumber: overDisplay,
+      ballInOver,
+      runs: 1,
+      isWicket: false,
+      isBoundaryFour: false,
+      isBoundarySix: false,
+      isExtra: true,
+      commentary: impactTriggeredText
+        ? `${impactTriggeredText} — ${commentary}`
+        : commentary,
+      batterName: strikerLine.name,
+      bowlerName: bowlerLine.name,
+      impactTriggeredText,
+    };
+    next.events = [event, ...next.events].slice(0, 120);
+    return next;
+  }
+
   const wicketProb = Math.min(
     0.095,
     Math.max(
@@ -720,15 +788,15 @@ export function simulateNextBall(
     Math.max(0.15, 0.32 + eCtrl * 0.11 - bHit * 0.11),
   );
 
-  const roll = rng();
+  const adjRoll = Math.max(0, (roll - wideProb) / (1 - wideProb));
   let runs = 0;
   let isWicket = false;
   let isFour = false;
   let isSix = false;
-  let ballSymbol = '•';
+  let ballSymbol = '0';
   let commentary = '';
 
-  if (roll < wicketProb) {
+  if (adjRoll < wicketProb) {
     isWicket = true;
     ballSymbol = 'W';
     const dismissals = ['c sub b', 'b', 'lbw b', 'c & b'];
@@ -739,7 +807,7 @@ export function simulateNextBall(
     bowlerLine.wickets += 1;
     next.wickets += 1;
     commentary = `OUT! ${bowlerLine.name} strikes! ${strikerLine.name} departs for ${strikerLine.runs} (${strikerLine.balls}).`;
-  } else if (roll < wicketProb + boundaryProb) {
+  } else if (adjRoll < wicketProb + boundaryProb) {
     if (rng() < sixShare) {
       runs = 6;
       isSix = true;
@@ -755,9 +823,9 @@ export function simulateNextBall(
     }
     strikerLine.runs += runs;
     strikerLine.balls += 1;
-  } else if (roll < wicketProb + boundaryProb + dotProb) {
+  } else if (adjRoll < wicketProb + boundaryProb + dotProb) {
     runs = 0;
-    ballSymbol = '•';
+    ballSymbol = '0';
     strikerLine.balls += 1;
     commentary = `Dot ball. Tight line from ${bowlerLine.name}, ${strikerLine.name} defends.`;
   } else {
@@ -820,6 +888,7 @@ export function simulateNextBall(
     };
     next.overSummaries = [summary, ...next.overSummaries];
     next.lastBowlerId = bowlerLine.playerId;
+    next.currentOverBalls = [];
     next.currentOverRuns = 0;
     next.currentOverWickets = 0;
     next.currentOverFours = 0;
