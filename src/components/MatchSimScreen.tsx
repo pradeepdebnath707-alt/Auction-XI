@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeftRight,
+  Award,
   FastForward,
   Flame,
   Play,
@@ -15,6 +16,7 @@ import { pickRandomRoastQuote } from '../engine/roastQuotes';
 import {
   applyInteractiveBattingImpactSub,
   applyInteractiveBowlingImpactSub,
+  computeMatchManOfTheMatch,
   computeMatchResult,
   createInitialInnings,
   formatOvers,
@@ -31,6 +33,7 @@ import {
   Franchise,
   GameModeSpec,
   InningsState,
+  ManOfTheMatchAward,
   MatchFixture,
   MatchLineup,
   Player,
@@ -115,6 +118,7 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
   const [matchResult, setMatchResult] = useState<{
     winnerId: string | null;
     resultSummary: string;
+    manOfTheMatch: ManOfTheMatchAward | null;
   } | null>(null);
   const [roastBanner, setRoastBanner] = useState<{
     outcome: 'WIN' | 'LOSS';
@@ -136,11 +140,25 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
     return Array.from(used);
   }, [innings1, innings2]);
 
-  const triggerMatchResult = (res: {
-    winnerId: string | null;
-    resultSummary: string;
-  }) => {
-    setMatchResult(res);
+  const triggerMatchResult = (
+    res: {
+      winnerId: string | null;
+      resultSummary: string;
+    },
+    finalInn1: InningsState,
+    finalInn2: InningsState,
+  ) => {
+    const manOfTheMatch = computeMatchManOfTheMatch(
+      firstBattingTeam,
+      secondBattingTeam,
+      finalInn1,
+      finalInn2,
+      res.winnerId,
+    );
+    setMatchResult({
+      ...res,
+      manOfTheMatch,
+    });
     const outcome: 'WIN' | 'LOSS' =
       res.winnerId === userFranchiseId ? 'WIN' : 'LOSS';
     setRoastBanner({
@@ -415,7 +433,7 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
           innings1,
           innings2,
         );
-        triggerMatchResult(res);
+        triggerMatchResult(res, innings1, innings2);
         return;
       }
       const next = simulateNextBall(
@@ -440,7 +458,7 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
           innings1,
           next,
         );
-        triggerMatchResult(res);
+        triggerMatchResult(res, innings1, next);
       }
     }
   };
@@ -495,7 +513,7 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
       finalInn1,
       finalInn2,
     );
-    triggerMatchResult(res);
+    triggerMatchResult(res, finalInn1, finalInn2);
   };
 
   useEffect(() => {
@@ -578,6 +596,7 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
       completed: true,
       winnerId: matchResult.winnerId,
       resultSummary: matchResult.resultSummary,
+      manOfTheMatch: matchResult.manOfTheMatch,
       innings1,
       innings2,
     });
@@ -878,6 +897,56 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
               <span>Save Result &amp; Return to Hub</span>
             </button>
           </div>
+        )}
+
+        {matchResult && matchResult.manOfTheMatch && (
+          <section
+            aria-label="Man of the Match"
+            className="rounded-xl border-2 border-[#D4AF37] bg-gradient-to-r from-[#241D0E] via-[#16203D] to-[#111830] p-5 shadow-lg"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="space-y-1.5">
+                <div className="inline-flex items-center gap-2 text-xs font-extrabold uppercase tracking-widest text-[#D4AF37]">
+                  <Award className="h-4 w-4" />
+                  <span>MAN OF THE MATCH</span>
+                  <span className="rounded bg-[#D4AF37]/20 px-2 py-0.5 text-[10px] font-bold text-[#D4AF37]">
+                    +1 POTM Award
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-3">
+                  <span
+                    className="inline-flex items-center rounded-md border border-white/15 px-2.5 py-0.5 text-xs font-extrabold text-white"
+                    style={{
+                      backgroundColor: `${matchResult.manOfTheMatch.franchiseAccentHex}33`,
+                      borderColor: matchResult.manOfTheMatch.franchiseAccentHex,
+                    }}
+                  >
+                    {matchResult.manOfTheMatch.franchiseShortCode}
+                  </span>
+                  <h2 className="font-display text-2xl sm:text-3xl font-extrabold text-white">
+                    {matchResult.manOfTheMatch.playerName}
+                  </h2>
+                </div>
+                <p className="font-mono-num text-sm font-semibold text-[#00E5FF]">
+                  {matchResult.manOfTheMatch.primaryFigures}
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-[#D4AF37]/60 bg-[#0B1021]/90 px-5 py-3 text-right">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                  Match Impact Score
+                </div>
+                <div className="font-mono-num text-3xl font-extrabold text-[#D4AF37]">
+                  {matchResult.manOfTheMatch.impactPoints.toFixed(1)} pts
+                </div>
+                <div className="text-[11px] text-slate-400">
+                  {matchResult.manOfTheMatch.isWinningTeam
+                    ? `Includes 1.15x Winning Team Boost (Raw: ${matchResult.manOfTheMatch.rawImpactPoints})`
+                    : `Raw Impact: ${matchResult.manOfTheMatch.rawImpactPoints}`}
+                </div>
+              </div>
+            </div>
+          </section>
         )}
 
         {/* Current Over Ball-by-Ball Strip & Bowler/Batter Matchup */}

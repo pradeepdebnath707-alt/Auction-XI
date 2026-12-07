@@ -39,12 +39,14 @@ import {
   OfficialFranchise,
   RoomConfig,
   ScreenRoute,
+  TransportMode,
   resolveModeSpec,
 } from './engine/types';
 import { soundFx } from './utils/soundFx';
 
 interface SessionState {
   route: ScreenRoute;
+  selectedTransport: TransportMode;
   config: RoomConfig | null;
   franchises: Franchise[];
   userFranchiseId: string;
@@ -57,6 +59,7 @@ interface SessionState {
 
 const INITIAL_SESSION: SessionState = {
   route: 'HOME',
+  selectedTransport: 'WIFI_HOTSPOT',
   config: null,
   franchises: [],
   userFranchiseId: 'team_host',
@@ -82,6 +85,7 @@ function createAutostartSession(): SessionState {
   };
   return {
     route: 'AUCTION',
+    selectedTransport: 'WIFI_HOTSPOT',
     config: cfg,
     franchises: createInitialFranchises(cfg),
     userFranchiseId: 'team_host',
@@ -148,8 +152,9 @@ export default function App() {
 
   const handleCreateRoom = (cfg: RoomConfig) => {
     const franchises = createInitialFranchises(cfg);
-    setSession({
+    setSession((prev) => ({
       route: 'LOBBY',
+      selectedTransport: cfg.transportMode ?? prev.selectedTransport,
       config: cfg,
       franchises,
       userFranchiseId: 'team_host',
@@ -158,13 +163,14 @@ export default function App() {
       activeFixtureId: null,
       activeHomeLineup: null,
       activeAwayLineup: null,
-    });
+    }));
   };
 
   const handleJoinRoom = (cfg: RoomConfig, guestName: string) => {
     const franchises = createInitialFranchises(cfg, [{ name: guestName }]);
-    setSession({
+    setSession((prev) => ({
       route: 'LOBBY',
+      selectedTransport: cfg.transportMode ?? prev.selectedTransport,
       config: cfg,
       franchises,
       userFranchiseId: 'team_guest_1',
@@ -173,7 +179,7 @@ export default function App() {
       activeFixtureId: null,
       activeHomeLineup: null,
       activeAwayLineup: null,
-    });
+    }));
   };
 
   const handleSwitchFranchiseInLobby = (official: OfficialFranchise) => {
@@ -373,6 +379,10 @@ export default function App() {
       {session.route === 'HOME' && (
         <HomeScreen
           muted={muted}
+          selectedTransport={session.selectedTransport}
+          onSelectTransport={(mode) =>
+            setSession((prev) => ({ ...prev, selectedTransport: mode }))
+          }
           onToggleMute={toggleMute}
           onHostRoom={() =>
             setSession((prev) => ({ ...prev, route: 'HOST_SETUP' }))
@@ -386,6 +396,7 @@ export default function App() {
 
       {session.route === 'HOST_SETUP' && (
         <HostSetupScreen
+          initialTransport={session.selectedTransport}
           onBack={() => setSession(INITIAL_SESSION)}
           onCreateRoom={handleCreateRoom}
         />
@@ -393,6 +404,7 @@ export default function App() {
 
       {session.route === 'JOIN_ROOM' && (
         <JoinRoomScreen
+          initialTransport={session.selectedTransport}
           onBack={() => setSession(INITIAL_SESSION)}
           onJoinSuccess={handleJoinRoom}
         />
@@ -550,6 +562,7 @@ export default function App() {
               finalFixture={finalFx}
               orangeCap={boards.orangeCapList[0] ?? null}
               purpleCap={boards.purpleCapList[0] ?? null}
+              mvpLeader={boards.mvpLeaderboard[0] ?? null}
               pointsTable={pointsTable}
               onWipeMemoryAndClose={handleWipeMemoryAndClose}
             />

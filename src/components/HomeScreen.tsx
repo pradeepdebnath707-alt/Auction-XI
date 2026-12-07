@@ -1,16 +1,37 @@
 import React, { useEffect } from 'react';
-import { Code2, Radio, Trophy, Volume2, VolumeX } from 'lucide-react';
+import {
+  Bluetooth,
+  Code2,
+  Globe,
+  Radio,
+  Trophy,
+  Volume2,
+  VolumeX,
+  Wifi,
+} from 'lucide-react';
+import { TransportMode } from '../engine/types';
+import { TRANSPORT_OPTIONS } from '../network/GameTransport';
 
 interface HomeScreenProps {
   muted: boolean;
+  selectedTransport: TransportMode;
+  onSelectTransport: (mode: TransportMode) => void;
   onToggleMute: () => void;
   onHostRoom: () => void;
   onJoinRoom: () => void;
   onOpenKotlinSource: () => void;
 }
 
+function transportIcon(mode: TransportMode) {
+  if (mode === 'WIFI_HOTSPOT') return Wifi;
+  if (mode === 'NEARBY_P2P') return Bluetooth;
+  return Globe;
+}
+
 export const HomeScreen: React.FC<HomeScreenProps> = ({
   muted,
+  selectedTransport,
+  onSelectTransport,
   onToggleMute,
   onHostRoom,
   onJoinRoom,
@@ -47,13 +68,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           className="absolute inset-0"
           style={{
             background:
-              'linear-gradient(100deg, rgba(11,16,33,0.96) 0%, rgba(11,16,33,0.84) 44%, rgba(11,16,33,0.38) 100%)',
+              'linear-gradient(100deg, rgba(11,16,33,0.96) 0%, rgba(11,16,33,0.86) 52%, rgba(11,16,33,0.42) 100%)',
           }}
         />
       </div>
 
       {/* Top Utility Cluster */}
-      <div className="relative z-10 flex items-center justify-end gap-3 px-6 py-5 sm:px-10">
+      <div className="relative z-10 flex items-center justify-end gap-3 px-6 py-4 sm:px-10">
         <button
           type="button"
           onClick={onOpenKotlinSource}
@@ -83,13 +104,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         </button>
       </div>
 
-      {/* Asymmetric Left-Third Hero Title Lockup */}
-      <section className="relative z-10 mx-auto flex w-full max-w-[1240px] flex-1 items-center px-6 py-8 sm:px-10">
-        <div className="max-w-xl">
+      {/* Asymmetric Left-Half Hero Title Lockup + Connection Picker */}
+      <section className="relative z-10 mx-auto flex w-full max-w-[1240px] flex-1 items-center px-6 py-4 sm:px-10">
+        <div className="max-w-2xl">
           {/* Bespoke Inline SVG Title Emblem */}
           <svg
-            viewBox="0 0 540 160"
-            className="mb-5 w-full max-w-[500px] h-auto"
+            viewBox="0 0 540 155"
+            className="mb-4 w-full max-w-[490px] h-auto"
             role="img"
             aria-label="Paddle & Pitch IPL Strategic Auction"
           >
@@ -100,8 +121,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 <stop offset="100%" stopColor="#9A781E" />
               </linearGradient>
             </defs>
-            {/* Gavel & Stumps Emblem */}
-            <g transform="translate(4, 18)">
+            <g transform="translate(4, 16)">
               <polygon
                 points="34,0 68,18 68,58 34,76 0,58 0,18"
                 fill="#111830"
@@ -114,10 +134,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               <rect x="21" y="16" width="12" height="3.5" rx="1.5" fill="#F3DC82" />
               <rect x="35" y="16" width="12" height="3.5" rx="1.5" fill="#F3DC82" />
             </g>
-            {/* Display Lockup */}
             <text
               x="92"
-              y="56"
+              y="54"
               fill="#F8FAFC"
               fontFamily="Barlow Condensed, sans-serif"
               fontWeight="800"
@@ -128,7 +147,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             </text>
             <text
               x="92"
-              y="92"
+              y="90"
               fill="url(#goldCrestGrad)"
               fontFamily="Barlow Condensed, sans-serif"
               fontWeight="700"
@@ -139,16 +158,16 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             </text>
             <line
               x1="92"
-              y1="108"
+              y1="106"
               x2="340"
-              y2="108"
+              y2="106"
               stroke="#00E5FF"
               strokeWidth="2"
               strokeOpacity="0.7"
             />
             <text
               x="92"
-              y="132"
+              y="129"
               fill="#94A3B8"
               fontFamily="Plus Jakarta Sans, sans-serif"
               fontWeight="500"
@@ -159,11 +178,77 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             </text>
           </svg>
 
-          <p className="mb-8 max-w-md text-base leading-relaxed text-slate-300">
-            Outbid rival AI and local franchises under hard purse locks, scout
-            multi-era legends by public numbers alone, and command 20-over
+          <p className="mb-5 max-w-xl text-sm sm:text-base leading-relaxed text-slate-300">
+            Outbid rival AI and multiplayer franchises under hard purse locks,
+            scout multi-era legends by public numbers alone, and command
             championship chases with tactical Impact Substitutions.
           </p>
+
+          {/* Hybrid Multiplayer Connection Picker */}
+          <div className="mb-6">
+            <div className="mb-2 flex items-center justify-between">
+              <span className="text-[11px] font-bold uppercase tracking-widest text-[#00E5FF]">
+                Select Multiplayer Connection Mode
+              </span>
+              <span className="text-[11px] text-slate-400">
+                Offline LAN / P2P &amp; Online Ephemeral Relay
+              </span>
+            </div>
+
+            <div
+              role="radiogroup"
+              aria-label="Connection Mode Selector"
+              className="grid grid-cols-1 gap-2.5 sm:grid-cols-3"
+            >
+              {TRANSPORT_OPTIONS.map((opt) => {
+                const Icon = transportIcon(opt.mode);
+                const active = selectedTransport === opt.mode;
+                return (
+                  <button
+                    key={opt.mode}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    onClick={() => onSelectTransport(opt.mode)}
+                    className={`rounded-xl border p-3.5 text-left transition-colors ${
+                      active
+                        ? 'border-[#00E5FF] bg-[#16203D]/95 shadow-md'
+                        : 'border-white/15 bg-[#111830]/85 hover:border-white/30'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                      <Icon
+                        className={`h-4 w-4 shrink-0 ${
+                          active ? 'text-[#00E5FF]' : 'text-slate-400'
+                        }`}
+                      />
+                      <span
+                        className={`text-[10px] font-extrabold uppercase tracking-wider ${
+                          opt.recommended
+                            ? 'text-[#D4AF37]'
+                            : active
+                              ? 'text-[#00E5FF]'
+                              : 'text-slate-400'
+                        }`}
+                      >
+                        {opt.recommended ? 'Recommended' : opt.badge.split('·')[0].trim()}
+                      </span>
+                    </div>
+                    <div className="text-xs font-bold text-white leading-snug">
+                      {opt.title}
+                    </div>
+                    <p className="mt-1 text-[11px] text-slate-400 leading-snug">
+                      {opt.mode === 'WIFI_HOTSPOT'
+                        ? 'Auto-Scan + Direct IP/Join Code'
+                        : opt.mode === 'NEARBY_P2P'
+                          ? 'No Wi-Fi or Hotspot needed'
+                          : 'Play with friends anywhere'}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
 
           <div className="flex flex-wrap items-center gap-4">
             <button
@@ -189,7 +274,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       </section>
 
       {/* Bottom Safe-Margin Control Hint Line */}
-      <footer className="relative z-10 px-6 py-5 sm:px-10">
+      <footer className="relative z-10 px-6 py-4 sm:px-10">
         <p className="text-xs font-medium tracking-wide text-slate-400">
           Enter Host Room · B Place Bid · Space Fast-Forward · M Mute Audio
         </p>

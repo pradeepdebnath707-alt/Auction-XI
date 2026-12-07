@@ -6,6 +6,7 @@ import {
   Franchise,
   GameModeSpec,
   InningsState,
+  ManOfTheMatchAward,
   MatchLineup,
   OverSummary,
   Player,
@@ -309,6 +310,10 @@ export function createInitialInnings(
     maidens: 0,
     runsConceded: 0,
     wickets: 0,
+    foursConceded: 0,
+    sixesConceded: 0,
+    catches: 0,
+    stumpings: 0,
   }));
 
   const initialBowlerIdx = Math.max(
@@ -652,6 +657,10 @@ export function applyInteractiveBowlingImpactSub(
     maidens: 0,
     runsConceded: 0,
     wickets: 0,
+    foursConceded: 0,
+    sixesConceded: 0,
+    catches: 0,
+    stumpings: 0,
   };
 
   let insertedIdx = -1;
@@ -937,11 +946,38 @@ export function simulateNextBall(
   if (adjRoll < wicketProb) {
     isWicket = true;
     ballSymbol = 'W';
-    const dismissals = ['c sub b', 'b', 'lbw b', 'c & b'];
-    const kind = dismissals[Math.floor(rng() * dismissals.length)];
+    const activeFielders = next.bowlingCard.filter((bw) => !bw.subbedOut);
+    const wkFielder = activeFielders.find(
+      (bw) => bw.isDesignatedWk || bw.playerId === next.designatedWkId || bw.role === 'WK',
+    );
+    const otherFielders = activeFielders.filter(
+      (bw) =>
+        bw.playerId !== bowlerLine.playerId &&
+        bw.playerId !== wkFielder?.playerId,
+    );
+    const dRoll = rng();
+    let dismissalText = `b ${bowlerLine.name}`;
+    if (dRoll < 0.42 && otherFielders.length > 0) {
+      const catcher = otherFielders[Math.floor(rng() * otherFielders.length)];
+      catcher.catches = (catcher.catches ?? 0) + 1;
+      dismissalText = `c ${catcher.name} b ${bowlerLine.name}`;
+    } else if (dRoll < 0.56 && wkFielder && wkFielder.playerId !== bowlerLine.playerId) {
+      wkFielder.catches = (wkFielder.catches ?? 0) + 1;
+      dismissalText = `c †${wkFielder.name} b ${bowlerLine.name}`;
+    } else if (dRoll < 0.64 && wkFielder && wkFielder.playerId !== bowlerLine.playerId) {
+      wkFielder.stumpings = (wkFielder.stumpings ?? 0) + 1;
+      dismissalText = `st †${wkFielder.name} b ${bowlerLine.name}`;
+    } else if (dRoll < 0.74) {
+      bowlerLine.catches = (bowlerLine.catches ?? 0) + 1;
+      dismissalText = `c & b ${bowlerLine.name}`;
+    } else if (dRoll < 0.90) {
+      dismissalText = `b ${bowlerLine.name}`;
+    } else {
+      dismissalText = `lbw b ${bowlerLine.name}`;
+    }
     strikerLine.out = true;
     strikerLine.balls += 1;
-    strikerLine.dismissalText = `${kind} ${bowlerLine.name}`;
+    strikerLine.dismissalText = dismissalText;
     bowlerLine.wickets += 1;
     next.wickets += 1;
     commentary = `OUT! ${bowlerLine.name} strikes! ${strikerLine.name} departs for ${strikerLine.runs} (${strikerLine.balls}).`;
@@ -951,12 +987,14 @@ export function simulateNextBall(
       isSix = true;
       ballSymbol = '6';
       strikerLine.sixes += 1;
+      bowlerLine.sixesConceded = (bowlerLine.sixesConceded ?? 0) + 1;
       commentary = `MAXIMUM! ${strikerLine.name} launches ${bowlerLine.name} deep into the stands for 6!`;
     } else {
       runs = 4;
       isFour = true;
       ballSymbol = '4';
       strikerLine.fours += 1;
+      bowlerLine.foursConceded = (bowlerLine.foursConceded ?? 0) + 1;
       commentary = `FOUR! Crisp timing from ${strikerLine.name}, pierces the gap off ${bowlerLine.name}.`;
     }
     strikerLine.runs += runs;
@@ -1124,3 +1162,208 @@ export function computeMatchResult(
     resultSummary: `Match Tied (${firstTeam.shortCode} wins Super Over tiebreak)`,
   };
 }
+
+export interface PlayerMatchImpactBreakdown {
+  playerId: string;
+  playerName: string;
+  franchiseId: string;
+  runs: number;
+  balls: number;
+  fours: number;
+  sixes: number;
+  wickets: number;
+  oversBalls: number;
+  runsConceded: number;
+  maidens: number;
+  catches: number;
+  stumpings: number;
+  rawImpactPoints: number;
+  impactPoints: number;
+  isWinningTeam: boolean;
+}
+
+export function calculateMatchImpactBreakdown(
+  innings1: InningsState,
+  innings2: InningsState,
+  winnerId: string | null,
+): PlayerMatchImpactBreakdown[] {
+  const byPlayer = new Map<
+    string,
+    {
+      playerId: string;
+      playerName: string;
+      franchiseId: string;
+      runs: number;
+      balls: number;
+      fours: number;
+      sixes: number;
+      wickets: number;
+      oversBalls: number;
+      runsConceded: number;
+      maidens: number;
+      catches: number;
+      stumpings: number;
+    }
+  >();
+
+  for (const inn of [innings1, innings2]) {
+    for (const b of inn.battingCard) {
+      const prev = byPlayer.get(b.playerId) ?? {
+        playerId: b.playerId,
+        playerName: b.name,
+        franchiseId: inn.battingFranchiseId,
+        runs: 0,
+        balls: 0,
+        fours: 0,
+        sixes: 0,
+        wickets: 0,
+        oversBalls: 0,
+        runsConceded: 0,
+        maidens: 0,
+        catches: 0,
+        stumpings: 0,
+      };
+      prev.runs += b.runs;
+      prev.balls += b.balls;
+      prev.fours += b.fours;
+      prev.sixes += b.sixes;
+      byPlayer.set(b.playerId, prev);
+    }
+
+    for (const bw of inn.bowlingCard) {
+      const prev = byPlayer.get(bw.playerId) ?? {
+        playerId: bw.playerId,
+        playerName: bw.name,
+        franchiseId: inn.bowlingFranchiseId,
+        runs: 0,
+        balls: 0,
+        fours: 0,
+        sixes: 0,
+        wickets: 0,
+        oversBalls: 0,
+        runsConceded: 0,
+        maidens: 0,
+        catches: 0,
+        stumpings: 0,
+      };
+      prev.wickets += bw.wickets;
+      prev.oversBalls += bw.oversBalls;
+      prev.runsConceded += bw.runsConceded;
+      prev.maidens += bw.maidens;
+      prev.catches += bw.catches ?? 0;
+      prev.stumpings += bw.stumpings ?? 0;
+      byPlayer.set(bw.playerId, prev);
+    }
+  }
+
+  return Array.from(byPlayer.values()).map((p) => {
+    let raw = 0;
+
+    // Batting points: +1/run, +1/four, +2/six, +15 for 50+, +30 for 100+, +10 if SR>=160 with 15+ balls
+    raw += p.runs;
+    raw += p.fours * 1;
+    raw += p.sixes * 2;
+    if (p.runs >= 100) {
+      raw += 30;
+    } else if (p.runs >= 50) {
+      raw += 15;
+    }
+    if (p.balls >= 15 && (p.runs / p.balls) * 100 >= 160) {
+      raw += 10;
+    }
+
+    // Bowling points: +25/wkt, +15 for 3W haul, +10/maiden, +12 if econ<=6.50 with >=2 overs
+    raw += p.wickets * 25;
+    if (p.wickets >= 3) {
+      raw += 15;
+    }
+    raw += p.maidens * 10;
+    if (p.oversBalls >= 12) {
+      const econ = p.runsConceded / (p.oversBalls / 6);
+      if (econ <= 6.5) {
+        raw += 12;
+      }
+    }
+
+    // Fielding / WK points: +8 per catch or stumping
+    raw += (p.catches + p.stumpings) * 8;
+
+    const isWinningTeam = Boolean(winnerId && p.franchiseId === winnerId);
+    const impactPoints =
+      Math.round((isWinningTeam ? raw * 1.15 : raw) * 10) / 10;
+
+    return {
+      ...p,
+      rawImpactPoints: Math.round(raw * 10) / 10,
+      impactPoints,
+      isWinningTeam,
+    };
+  });
+}
+
+export function computeMatchManOfTheMatch(
+  home: Franchise,
+  away: Franchise,
+  innings1: InningsState,
+  innings2: InningsState,
+  winnerId: string | null,
+): ManOfTheMatchAward | null {
+  const breakdown = calculateMatchImpactBreakdown(innings1, innings2, winnerId);
+  if (breakdown.length === 0) return null;
+
+  breakdown.sort(
+    (a, b) =>
+      b.impactPoints - a.impactPoints ||
+      (b.isWinningTeam ? 1 : 0) - (a.isWinningTeam ? 1 : 0) ||
+      b.rawImpactPoints - a.rawImpactPoints ||
+      b.runs + b.wickets * 25 - (a.runs + a.wickets * 25),
+  );
+
+  const top = breakdown[0];
+  const franchise =
+    top.franchiseId === home.id
+      ? home
+      : top.franchiseId === away.id
+        ? away
+        : home;
+
+  const boundaryParts: string[] = [];
+  if (top.fours > 0) boundaryParts.push(`${top.fours}x4`);
+  if (top.sixes > 0) boundaryParts.push(`${top.sixes}x6`);
+  const battingFigures =
+    top.balls > 0 || top.runs > 0
+      ? `${top.runs} (${top.balls})${boundaryParts.length > 0 ? ` • ${boundaryParts.join(', ')}` : ''}`
+      : null;
+
+  const bowlingFigures =
+    top.oversBalls > 0
+      ? `${top.wickets}/${top.runsConceded} (${formatOvers(top.oversBalls)} Ov)${top.maidens > 0 ? ` • ${top.maidens}M` : ''}`
+      : null;
+
+  const fieldParts: string[] = [];
+  if (top.catches > 0) fieldParts.push(`${top.catches} Ct`);
+  if (top.stumpings > 0) fieldParts.push(`${top.stumpings} St`);
+  const fieldingFigures = fieldParts.length > 0 ? fieldParts.join(', ') : null;
+
+  const primaryParts = [battingFigures, bowlingFigures, fieldingFigures].filter(
+    (s): s is string => Boolean(s),
+  );
+
+  return {
+    playerId: top.playerId,
+    playerName: top.playerName,
+    franchiseId: franchise.id,
+    franchiseName: franchise.name,
+    franchiseShortCode: franchise.shortCode,
+    franchiseAccentHex: franchise.accentHex,
+    impactPoints: top.impactPoints,
+    rawImpactPoints: top.rawImpactPoints,
+    isWinningTeam: top.isWinningTeam,
+    primaryFigures:
+      primaryParts.length > 0 ? primaryParts.join('  •  ') : 'Match Impact',
+    battingFigures,
+    bowlingFigures,
+    fieldingFigures,
+  };
+}
+

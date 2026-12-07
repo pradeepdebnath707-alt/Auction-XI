@@ -6,6 +6,7 @@ import {
   OrangeCapRow,
   PointsRow,
   PurpleCapRow,
+  SquadPlayerTournamentStat,
 } from '../engine/types';
 
 interface ChampionScreenProps {
@@ -13,6 +14,7 @@ interface ChampionScreenProps {
   finalFixture: MatchFixture | undefined;
   orangeCap: OrangeCapRow | null;
   purpleCap: PurpleCapRow | null;
+  mvpLeader?: SquadPlayerTournamentStat | null;
   pointsTable: PointsRow[];
   onWipeMemoryAndClose: () => void;
 }
@@ -22,6 +24,7 @@ export const ChampionScreen: React.FC<ChampionScreenProps> = ({
   finalFixture,
   orangeCap,
   purpleCap,
+  mvpLeader,
   pointsTable,
   onWipeMemoryAndClose,
 }) => {
@@ -52,22 +55,21 @@ export const ChampionScreen: React.FC<ChampionScreenProps> = ({
               </p>
             )}
 
-            <div className="grid grid-cols-1 gap-4 pt-2 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-4 pt-2 sm:grid-cols-3">
               <div className="rounded-xl border border-orange-500/30 bg-[#0B1021] p-4">
                 <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-orange-400 mb-1">
                   <Flame className="h-4 w-4" />
-                  <span>Orange Cap (Most Runs)</span>
+                  <span>Orange Cap</span>
                 </div>
                 {orangeCap ? (
                   <>
-                    <div className="text-lg font-bold text-white">
+                    <div className="text-base font-bold text-white">
                       {orangeCap.playerName}
                     </div>
                     <div className="text-xs text-slate-400">
-                      {orangeCap.franchiseName} ·{' '}
+                      {orangeCap.franchiseShortCode} ·{' '}
                       <span className="font-mono-num font-bold text-orange-300">
-                        {orangeCap.runs} Runs (HS {orangeCap.highestScore} · SR{' '}
-                        {orangeCap.strikeRate.toFixed(1)})
+                        {orangeCap.runs} Runs (SR {orangeCap.strikeRate.toFixed(1)})
                       </span>
                     </div>
                   </>
@@ -79,18 +81,39 @@ export const ChampionScreen: React.FC<ChampionScreenProps> = ({
               <div className="rounded-xl border border-purple-500/30 bg-[#0B1021] p-4">
                 <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-purple-400 mb-1">
                   <Award className="h-4 w-4" />
-                  <span>Purple Cap (Most Wickets)</span>
+                  <span>Purple Cap</span>
                 </div>
                 {purpleCap ? (
                   <>
-                    <div className="text-lg font-bold text-white">
+                    <div className="text-base font-bold text-white">
                       {purpleCap.playerName}
                     </div>
                     <div className="text-xs text-slate-400">
-                      {purpleCap.franchiseName} ·{' '}
+                      {purpleCap.franchiseShortCode} ·{' '}
                       <span className="font-mono-num font-bold text-purple-300">
-                        {purpleCap.wickets} Wickets (Best {purpleCap.bestWickets}/
-                        {purpleCap.bestRuns} · Econ {purpleCap.economy.toFixed(2)})
+                        {purpleCap.wickets} Wkts (Econ {purpleCap.economy.toFixed(2)})
+                      </span>
+                    </div>
+                  </>
+                ) : (
+                  <div className="text-xs text-slate-500">N/A</div>
+                )}
+              </div>
+
+              <div className="rounded-xl border border-[#D4AF37]/40 bg-[#0B1021] p-4">
+                <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#D4AF37] mb-1">
+                  <Trophy className="h-4 w-4" />
+                  <span>Tournament MVP</span>
+                </div>
+                {mvpLeader ? (
+                  <>
+                    <div className="text-base font-bold text-white">
+                      {mvpLeader.playerName}
+                    </div>
+                    <div className="text-xs text-slate-400">
+                      {mvpLeader.franchiseShortCode} ·{' '}
+                      <span className="font-mono-num font-bold text-[#00E5FF]">
+                        {mvpLeader.mvpPoints.toFixed(1)} Pts · {mvpLeader.mvpAwardsCount} POTM
                       </span>
                     </div>
                   </>

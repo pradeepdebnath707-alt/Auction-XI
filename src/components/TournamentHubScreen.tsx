@@ -37,9 +37,7 @@ export const TournamentHubScreen: React.FC<TournamentHubScreenProps> = ({
 }) => {
   const mode = resolveModeSpec(config);
   const [activeTab, setActiveTab] = useState<HubTab>('STANDINGS');
-  const [selectedSquadTeamId, setSelectedSquadTeamId] = useState<string>(
-    userFranchiseId,
-  );
+  const [selectedSquadTeamId, setSelectedSquadTeamId] = useState<string>('ALL');
 
   const leaderboards = useMemo(
     () => computeTournamentLeaderboards(fixtures, franchises),
@@ -52,9 +50,12 @@ export const TournamentHubScreen: React.FC<TournamentHubScreenProps> = ({
   const tournamentFinished = Boolean(finalFixture?.completed);
   const pendingFixtures = fixtures.filter((f) => !f.completed);
 
-  const teamPlayers = leaderboards.squadStats
-    .filter((s) => s.franchiseId === selectedSquadTeamId)
-    .sort((a, b) => b.mvpPoints - a.mvpPoints);
+  const teamPlayers =
+    selectedSquadTeamId === 'ALL'
+      ? leaderboards.mvpLeaderboard
+      : leaderboards.mvpLeaderboard.filter(
+          (s) => s.franchiseId === selectedSquadTeamId,
+        );
 
   return (
     <main className="min-h-screen bg-[#0B1021] text-slate-100 px-6 py-8 sm:px-10">
@@ -156,7 +157,7 @@ export const TournamentHubScreen: React.FC<TournamentHubScreenProps> = ({
             }`}
           >
             <Users className="h-3.5 w-3.5" />
-            <span>Squad &amp; MVP Stats</span>
+            <span>MVP &amp; Player of Tournament</span>
           </button>
         </div>
 
@@ -317,10 +318,12 @@ export const TournamentHubScreen: React.FC<TournamentHubScreenProps> = ({
                     <th className="py-2 pr-3">Player</th>
                     <th className="py-2 pr-3">Franchise</th>
                     <th className="py-2 px-2 text-right">M</th>
-                    <th className="py-2 px-2 text-right">Inn</th>
-                    <th className="py-2 px-2 text-right">Runs</th>
+                    <th className="py-2 px-2 text-right">R</th>
                     <th className="py-2 px-2 text-right">HS</th>
-                    <th className="py-2 pl-2 text-right">SR</th>
+                    <th className="py-2 px-2 text-right">SR</th>
+                    <th className="py-2 px-2 text-right">4s</th>
+                    <th className="py-2 px-2 text-right">6s</th>
+                    <th className="py-2 pl-2 text-right">POTM</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -336,13 +339,15 @@ export const TournamentHubScreen: React.FC<TournamentHubScreenProps> = ({
                         {r.playerName}
                       </td>
                       <td className="py-2.5 pr-3 text-slate-400">
-                        {r.franchiseName}
+                        <span className="font-semibold text-slate-200">
+                          {r.franchiseShortCode}
+                        </span>{' '}
+                        <span className="hidden sm:inline text-xs text-slate-500">
+                          · {r.franchiseName}
+                        </span>
                       </td>
                       <td className="py-2.5 px-2 text-right font-mono-num">
                         {r.matches}
-                      </td>
-                      <td className="py-2.5 px-2 text-right font-mono-num">
-                        {r.innings}
                       </td>
                       <td className="py-2.5 px-2 text-right font-mono-num font-bold text-orange-400">
                         {r.runs}
@@ -350,8 +355,17 @@ export const TournamentHubScreen: React.FC<TournamentHubScreenProps> = ({
                       <td className="py-2.5 px-2 text-right font-mono-num">
                         {r.highestScore}
                       </td>
-                      <td className="py-2.5 pl-2 text-right font-mono-num">
+                      <td className="py-2.5 px-2 text-right font-mono-num">
                         {r.strikeRate.toFixed(1)}
+                      </td>
+                      <td className="py-2.5 px-2 text-right font-mono-num text-[#00E5FF]">
+                        {r.fours}
+                      </td>
+                      <td className="py-2.5 px-2 text-right font-mono-num text-[#D4AF37]">
+                        {r.sixes}
+                      </td>
+                      <td className="py-2.5 pl-2 text-right font-mono-num font-bold text-amber-300">
+                        {r.mvpAwardsCount}
                       </td>
                     </tr>
                   ))}
@@ -380,9 +394,12 @@ export const TournamentHubScreen: React.FC<TournamentHubScreenProps> = ({
                     <th className="py-2 pr-3">Franchise</th>
                     <th className="py-2 px-2 text-right">M</th>
                     <th className="py-2 px-2 text-right">Overs</th>
-                    <th className="py-2 px-2 text-right">Wkts</th>
-                    <th className="py-2 px-2 text-right">Econ</th>
-                    <th className="py-2 pl-2 text-right">Best</th>
+                    <th className="py-2 px-2 text-right">W</th>
+                    <th className="py-2 px-2 text-right">ECON</th>
+                    <th className="py-2 px-2 text-right">4s</th>
+                    <th className="py-2 px-2 text-right">6s</th>
+                    <th className="py-2 px-2 text-right">Best</th>
+                    <th className="py-2 pl-2 text-right">POTM</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -398,7 +415,12 @@ export const TournamentHubScreen: React.FC<TournamentHubScreenProps> = ({
                         {r.playerName}
                       </td>
                       <td className="py-2.5 pr-3 text-slate-400">
-                        {r.franchiseName}
+                        <span className="font-semibold text-slate-200">
+                          {r.franchiseShortCode}
+                        </span>{' '}
+                        <span className="hidden sm:inline text-xs text-slate-500">
+                          · {r.franchiseName}
+                        </span>
                       </td>
                       <td className="py-2.5 px-2 text-right font-mono-num">
                         {r.matches}
@@ -412,8 +434,17 @@ export const TournamentHubScreen: React.FC<TournamentHubScreenProps> = ({
                       <td className="py-2.5 px-2 text-right font-mono-num">
                         {r.economy.toFixed(2)}
                       </td>
-                      <td className="py-2.5 pl-2 text-right font-mono-num">
+                      <td className="py-2.5 px-2 text-right font-mono-num text-slate-300">
+                        {r.foursConceded}
+                      </td>
+                      <td className="py-2.5 px-2 text-right font-mono-num text-rose-300">
+                        {r.sixesConceded}
+                      </td>
+                      <td className="py-2.5 px-2 text-right font-mono-num">
                         {r.bestWickets}/{r.bestRuns}
+                      </td>
+                      <td className="py-2.5 pl-2 text-right font-mono-num font-bold text-amber-300">
+                        {r.mvpAwardsCount}
                       </td>
                     </tr>
                   ))}
@@ -423,14 +454,30 @@ export const TournamentHubScreen: React.FC<TournamentHubScreenProps> = ({
           </section>
         )}
 
-        {/* Tab 4: Squad & MVP Stats */}
+        {/* Tab 4: MVP / Player of the Tournament Leaderboard + Franchise Filter */}
         {activeTab === 'SQUAD_MVP' && (
           <section className="rounded-xl border border-white/10 bg-[#111830] p-6 space-y-4 overflow-x-auto">
             <div className="flex flex-wrap items-center justify-between gap-4">
-              <h2 className="text-base font-bold text-[#D4AF37]">
-                Squad &amp; MVP Stats Breakdown
-              </h2>
+              <div>
+                <h2 className="text-base font-bold text-[#D4AF37]">
+                  MVP / Player of the Tournament Leaderboard
+                </h2>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Ranked by cumulative Tournament Impact Points &amp; Man of the Match awards across league + playoffs.
+                </p>
+              </div>
               <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setSelectedSquadTeamId('ALL')}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-bold ${
+                    selectedSquadTeamId === 'ALL'
+                      ? 'bg-[#D4AF37] text-[#0B1021]'
+                      : 'border border-white/10 bg-[#0B1021] text-slate-300'
+                  }`}
+                >
+                  All Franchises
+                </button>
                 {franchises.map((f) => (
                   <button
                     key={f.id}
@@ -451,25 +498,33 @@ export const TournamentHubScreen: React.FC<TournamentHubScreenProps> = ({
             <table className="w-full text-left text-sm">
               <thead>
                 <tr className="border-b border-white/10 text-xs uppercase text-slate-400">
+                  <th className="py-2 pr-3">#</th>
                   <th className="py-2 pr-3">Player</th>
+                  <th className="py-2 pr-3">Team</th>
                   <th className="py-2 pr-3">Role</th>
                   <th className="py-2 px-2 text-right">M</th>
                   <th className="py-2 px-2 text-right">Runs</th>
-                  <th className="py-2 px-2 text-right">SR</th>
                   <th className="py-2 px-2 text-right">Wkts</th>
-                  <th className="py-2 px-2 text-right">Econ</th>
-                  <th className="py-2 pl-2 text-right">MVP Pts</th>
+                  <th className="py-2 px-2 text-right">Ct/St</th>
+                  <th className="py-2 px-2 text-right">POTM</th>
+                  <th className="py-2 pl-2 text-right">Impact Pts</th>
                 </tr>
               </thead>
               <tbody>
-                {teamPlayers.map((p) => (
+                {teamPlayers.slice(0, selectedSquadTeamId === 'ALL' ? 25 : 40).map((p, idx) => (
                   <tr
                     key={p.playerId}
                     className="border-b border-white/5 text-slate-200"
                   >
+                    <td className="py-2.5 pr-3 font-mono-num text-xs text-slate-400">
+                      {idx + 1}
+                    </td>
                     <td className="py-2.5 pr-3 font-bold text-white">
                       {p.playerName}
                       {p.isOverseas ? ' (OVS)' : ''}
+                    </td>
+                    <td className="py-2.5 pr-3 text-xs font-semibold text-slate-300">
+                      {p.franchiseShortCode}
                     </td>
                     <td className="py-2.5 pr-3 text-xs text-slate-400">
                       {p.role}
@@ -481,16 +536,16 @@ export const TournamentHubScreen: React.FC<TournamentHubScreenProps> = ({
                       {p.runs}
                     </td>
                     <td className="py-2.5 px-2 text-right font-mono-num">
-                      {p.strikeRate.toFixed(1)}
-                    </td>
-                    <td className="py-2.5 px-2 text-right font-mono-num">
                       {p.wickets}
                     </td>
-                    <td className="py-2.5 px-2 text-right font-mono-num">
-                      {p.economy.toFixed(2)}
+                    <td className="py-2.5 px-2 text-right font-mono-num text-slate-300">
+                      {p.catches + p.stumpings}
+                    </td>
+                    <td className="py-2.5 px-2 text-right font-mono-num font-bold text-[#D4AF37]">
+                      {p.mvpAwardsCount}
                     </td>
                     <td className="py-2.5 pl-2 text-right font-mono-num font-bold text-[#00E5FF]">
-                      {p.mvpPoints}
+                      {p.mvpPoints.toFixed(1)}
                     </td>
                   </tr>
                 ))}

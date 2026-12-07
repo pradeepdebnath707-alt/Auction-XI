@@ -436,6 +436,8 @@ export function resolveModeSpec(config: RoomConfig): GameModeSpec {
   };
 }
 
+export type TransportMode = 'WIFI_HOTSPOT' | 'NEARBY_P2P' | 'ONLINE_RELAY';
+
 export interface RoomConfig {
   roomId: string;
   roomPin: string;
@@ -447,6 +449,7 @@ export interface RoomConfig {
   matchesPerTeam: number;
   leagueRounds: 1 | 2;
   rtmEnabled: false;
+  transportMode?: TransportMode;
   customRules?: FreestyleRules;
   shuffleDeckConfig?: BalancedShuffleDeckConfig;
 }
@@ -528,6 +531,10 @@ export interface BowlingLine {
   maidens: number;
   runsConceded: number;
   wickets: number;
+  foursConceded?: number;
+  sixesConceded?: number;
+  catches?: number;
+  stumpings?: number;
 }
 
 export interface BallOutcomeEvent {
@@ -600,6 +607,22 @@ export type FixtureStage =
   | 'QUALIFIER_2'
   | 'FINAL';
 
+export interface ManOfTheMatchAward {
+  playerId: string;
+  playerName: string;
+  franchiseId: string;
+  franchiseName: string;
+  franchiseShortCode: string;
+  franchiseAccentHex: string;
+  impactPoints: number;
+  rawImpactPoints: number;
+  isWinningTeam: boolean;
+  primaryFigures: string;
+  battingFigures: string | null;
+  bowlingFigures: string | null;
+  fieldingFigures: string | null;
+}
+
 export interface MatchFixture {
   id: string;
   stage: FixtureStage;
@@ -613,6 +636,7 @@ export interface MatchFixture {
   completed: boolean;
   winnerId: string | null;
   resultSummary: string | null;
+  manOfTheMatch?: ManOfTheMatchAward | null;
   innings1: InningsState | null;
   innings2: InningsState | null;
 }
@@ -638,12 +662,16 @@ export interface OrangeCapRow {
   playerName: string;
   franchiseId: string;
   franchiseName: string;
+  franchiseShortCode: string;
   matches: number;
   innings: number;
   runs: number;
   balls: number;
+  fours: number;
+  sixes: number;
   highestScore: number;
   strikeRate: number;
+  mvpAwardsCount: number;
 }
 
 export interface PurpleCapRow {
@@ -651,13 +679,17 @@ export interface PurpleCapRow {
   playerName: string;
   franchiseId: string;
   franchiseName: string;
+  franchiseShortCode: string;
   matches: number;
   oversBalls: number;
   runsConceded: number;
   wickets: number;
   economy: number;
+  foursConceded: number;
+  sixesConceded: number;
   bestWickets: number;
   bestRuns: number;
+  mvpAwardsCount: number;
 }
 
 export interface SquadPlayerTournamentStat {
@@ -666,14 +698,23 @@ export interface SquadPlayerTournamentStat {
   role: PlayerRole;
   isOverseas: boolean;
   franchiseId: string;
+  franchiseName: string;
+  franchiseShortCode: string;
   matches: number;
   runs: number;
   balls: number;
+  fours: number;
+  sixes: number;
   strikeRate: number;
   wickets: number;
   oversBalls: number;
   economy: number;
+  foursConceded: number;
+  sixesConceded: number;
+  catches: number;
+  stumpings: number;
   mvpPoints: number;
+  mvpAwardsCount: number;
 }
 
 export type ScreenRoute =

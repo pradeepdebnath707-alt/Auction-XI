@@ -16,6 +16,7 @@ activityCompose = "1.10.0"
 lifecycle = "2.8.7"
 serialization = "1.8.0"
 ktor = "3.0.3"
+nearby = "19.3.0"
 
 [libraries]
 compose-bom = { group = "androidx.compose", name = "compose-bom", version.ref = "composeBom" }
@@ -30,6 +31,7 @@ ktor-server-websockets = { group = "io.ktor", name = "ktor-server-websockets", v
 ktor-client-core = { group = "io.ktor", name = "ktor-client-core", version.ref = "ktor" }
 ktor-client-cio = { group = "io.ktor", name = "ktor-client-cio", version.ref = "ktor" }
 ktor-client-websockets = { group = "io.ktor", name = "ktor-client-websockets", version.ref = "ktor" }
+play-services-nearby = { group = "com.google.android.gms", name = "play-services-nearby", version.ref = "nearby" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
@@ -43,11 +45,20 @@ kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", versi
     content: `<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Local Wi-Fi LAN & Android NSD (_iplaysim._tcp.) Permissions -->
+    <!-- Hybrid Transport Permissions: Wi-Fi LAN / Hotspot (NSD + UDP Broadcast), Nearby P2P_STAR (BLE/Wi-Fi Direct), Online Relay -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES" android:usesPermissionFlags="neverForLocation" />
 
     <application
         android:allowBackup="false"
@@ -150,6 +161,7 @@ dependencies {
     implementation(libs.ktor.client.core)
     implementation(libs.ktor.client.cio)
     implementation(libs.ktor.client.websockets)
+    implementation(libs.play.services.nearby)
 }`,
   },
   {
@@ -481,6 +493,13 @@ enum class GameMode(
 }
 
 @Serializable
+enum class TransportMode(val label: String) {
+    WIFI_HOTSPOT("Wi-Fi / Mobile Hotspot (Offline)"),
+    NEARBY_P2P("Nearby Direct / Bluetooth (Offline)"),
+    ONLINE_RELAY("Online Internet (Ephemeral Relay)")
+}
+
+@Serializable
 data class RoomConfig(
     val roomId: String,
     val roomPin: String,
@@ -488,6 +507,7 @@ data class RoomConfig(
     val totalTeams: Int,
     val botAllowance: Int, // 0..totalTeams-1
     val mode: GameMode,
+    val transportMode: TransportMode = TransportMode.WIFI_HOTSPOT,
     val selectedEras: Set<String>,
     val matchesPerTeam: Int,
     val rtmEnabled: Boolean = false,
@@ -604,7 +624,24 @@ data class BowlingLine(
     val balls: Int = 0,
     val maidens: Int = 0,
     val runsConceded: Int = 0,
-    val wickets: Int = 0
+    val wickets: Int = 0,
+    val foursConceded: Int = 0,
+    val sixesConceded: Int = 0,
+    val catches: Int = 0,
+    val stumpings: Int = 0
+)
+
+@Serializable
+data class ManOfTheMatchAward(
+    val playerId: String,
+    val playerName: String,
+    val franchiseId: String,
+    val franchiseName: String,
+    val franchiseShortCode: String,
+    val impactPoints: Double,
+    val rawImpactPoints: Double,
+    val isWinningTeam: Boolean,
+    val primaryFigures: String
 )
 
 @Serializable
@@ -650,11 +687,15 @@ data class OrangeCapRow(
     val playerId: String,
     val playerName: String,
     val franchiseName: String,
+    val franchiseShortCode: String,
     val matches: Int,
     val innings: Int,
     val runs: Int,
     val highestScore: Int,
-    val strikeRate: Double
+    val strikeRate: Double,
+    val fours: Int = 0,
+    val sixes: Int = 0,
+    val mvpAwardsCount: Int = 0
 )
 
 @Serializable
@@ -662,16 +703,39 @@ data class PurpleCapRow(
     val playerId: String,
     val playerName: String,
     val franchiseName: String,
+    val franchiseShortCode: String,
     val matches: Int,
     val overs: String,
     val wickets: Int,
     val economy: Double,
-    val bestFigures: String
+    val foursConceded: Int = 0,
+    val sixesConceded: Int = 0,
+    val bestFigures: String,
+    val mvpAwardsCount: Int = 0
+)
+
+@Serializable
+data class TournamentMvpRow(
+    val playerId: String,
+    val playerName: String,
+    val role: PlayerRole,
+    val franchiseId: String,
+    val franchiseName: String,
+    val franchiseShortCode: String,
+    val matches: Int,
+    val runs: Int,
+    val wickets: Int,
+    val fours: Int,
+    val sixes: Int,
+    val catches: Int,
+    val stumpings: Int,
+    val mvpAwardsCount: Int,
+    val mvpPoints: Double
 )`,
   },
   {
     path: 'app/src/main/java/com/ipl/auctionsim/network/NetworkPacket.kt',
-    category: '3. Wi-Fi LAN & Ktor',
+    category: '3. Hybrid Networking',
     content: `package com.ipl.auctionsim.network
 
 import com.ipl.auctionsim.model.*
@@ -679,18 +743,37 @@ import kotlinx.serialization.Serializable
 
 @Serializable
 sealed interface NetworkPacket {
-    @Serializable
-    data class JoinHandshake(val roomPin: String, val franchiseName: String) : NetworkPacket
+    val roomId: String
 
     @Serializable
-    data class JoinAck(val accepted: Boolean, val assignedFranchiseId: String? = null, val error: String? = null) : NetworkPacket
+    data class JoinHandshake(
+        override val roomId: String,
+        val roomPin: String,
+        val franchiseName: String,
+        val transportMode: TransportMode
+    ) : NetworkPacket
+
+    @Serializable
+    data class JoinAck(
+        override val roomId: String,
+        val accepted: Boolean,
+        val assignedFranchiseId: String? = null,
+        val error: String? = null
+    ) : NetworkPacket
+
+    @Serializable
+    data class Ping(override val roomId: String, val sentAtMs: Long) : NetworkPacket
+
+    @Serializable
+    data class Pong(override val roomId: String, val sentAtMs: Long) : NetworkPacket
 
     @Serializable
     data class StateSync(
+        override val roomId: String,
         val config: RoomConfig,
         val franchises: List<Franchise>,
         val activeSet: String,
-        val auctionStatus: String, // SET_PREVIEW | BIDDING | COMPLETE
+        val auctionStatus: String,
         val currentLotIndex: Int,
         val currentBidCr: Double,
         val highestBidderId: String?,
@@ -700,33 +783,135 @@ sealed interface NetworkPacket {
     ) : NetworkPacket
 
     @Serializable
-    data class SubmitBid(val franchiseId: String, val amountCr: Double) : NetworkPacket
+    data class SubmitBid(override val roomId: String, val franchiseId: String, val amountCr: Double) : NetworkPacket
 
     @Serializable
-    data class ToggleSkip(val franchiseId: String) : NetworkPacket
+    data class ToggleSkip(override val roomId: String, val franchiseId: String) : NetworkPacket
 
     @Serializable
-    data class SubmitLineup(val lineup: MatchLineup) : NetworkPacket
+    data class SubmitLineup(override val roomId: String, val lineup: MatchLineup) : NetworkPacket
 
     @Serializable
     data class TriggerImpactSub(
+        override val roomId: String,
         val franchiseId: String,
         val subInPlayerId: String,
         val replacePlayerId: String
     ) : NetworkPacket
 
     @Serializable
-    data class CloseRoomAndWipe(val timestampMs: Long) : NetworkPacket
+    data class CloseRoomAndWipe(override val roomId: String, val timestampMs: Long) : NetworkPacket
 }`,
   },
   {
-    path: 'app/src/main/java/com/ipl/auctionsim/network/LanHostServer.kt',
-    category: '3. Wi-Fi LAN & Ktor',
+    path: 'app/src/main/java/com/ipl/auctionsim/network/GameTransport.kt',
+    category: '3. Hybrid Networking',
+    content: `package com.ipl.auctionsim.network
+
+import com.ipl.auctionsim.model.RoomConfig
+import com.ipl.auctionsim.model.TransportMode
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
+
+enum class ConnectionHealth { CONNECTED, RECONNECTING, DISCONNECTED }
+
+data class ConnectionStatusInfo(
+    val mode: TransportMode,
+    val health: ConnectionHealth,
+    val endpointLabel: String,
+    val joinCode: String,
+    val roomId: String,
+    val latencyMs: Long,
+    val connectedPeers: Int
+)
+
+data class DiscoveredRoomBeacon(
+    val roomId: String,
+    val hostIp: String,
+    val port: Int,
+    val hostFranchiseName: String,
+    val modeLabel: String,
+    val totalTeams: Int,
+    val transportMode: TransportMode
+)
+
+data class ParsedJoinCode(
+    val valid: Boolean,
+    val hostIp: String,
+    val port: Int,
+    val roomId: String,
+    val error: String? = null
+)
+
+object JoinCodeParser {
+    fun parse(raw: String): ParsedJoinCode {
+        val trimmed = raw.trim().removePrefix("ws://").removePrefix("wss://")
+        if (trimmed.startsWith("room:", ignoreCase = true)) {
+            val id = trimmed.substringAfter(":").trim()
+            return if (id.length in 3..12) ParsedJoinCode(true, "relay.auctionxi.live", 443, id)
+            else ParsedJoinCode(false, "", 443, "", "Invalid room:<id> code")
+        }
+        val hashIdx = trimmed.lastIndexOf('#')
+        if (hashIdx > 0) {
+            val addr = trimmed.substring(0, hashIdx)
+            val id = trimmed.substring(hashIdx + 1)
+            val ip = addr.substringBefore(':').ifBlank { "192.168.43.1" }
+            val port = addr.substringAfter(':', "8080").toIntOrNull() ?: 8080
+            return ParsedJoinCode(true, ip, port, id)
+        }
+        return if (trimmed.matches(Regex("^\\\\d{4,6}$"))) {
+            ParsedJoinCode(true, "192.168.43.1", 8080, trimmed)
+        } else {
+            ParsedJoinCode(false, "", 8080, "", "Use IP:Port#RoomID or room:<id>")
+        }
+    }
+}
+
+interface HostTransport {
+    val mode: TransportMode
+    val status: StateFlow<ConnectionStatusInfo?>
+    val inbound: Flow<Pair<String, NetworkPacket>>
+    suspend fun start(config: RoomConfig)
+    suspend fun broadcast(packet: NetworkPacket)
+    suspend fun reconnect()
+    suspend fun closeRoomAndWipe()
+}
+
+interface ClientTransport {
+    val mode: TransportMode
+    val status: StateFlow<ConnectionStatusInfo?>
+    val discoveredRooms: StateFlow<List<DiscoveredRoomBeacon>>
+    fun startDiscovery()
+    suspend fun connect(
+        hostIp: String,
+        port: Int,
+        roomId: String,
+        pin: String,
+        franchiseName: String,
+        onPacket: (NetworkPacket) -> Unit
+    )
+    suspend fun send(packet: NetworkPacket)
+    suspend fun reconnect()
+    fun disconnect()
+}`,
+  },
+  {
+    path: 'app/src/main/java/com/ipl/auctionsim/network/LanTransport.kt',
+    category: '3. Hybrid Networking',
     content: `package com.ipl.auctionsim.network
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
+import android.net.wifi.WifiManager
+import com.ipl.auctionsim.model.RoomConfig
+import com.ipl.auctionsim.model.TransportMode
+import io.ktor.client.*
+import io.ktor.client.engine.cio.*
+import io.ktor.client.plugins.websocket.*
 import io.ktor.server.application.*
 import io.ktor.server.cio.*
 import io.ktor.server.engine.*
@@ -734,60 +919,140 @@ import io.ktor.server.routing.*
 import io.ktor.server.websocket.*
 import io.ktor.websocket.*
 import kotlinx.coroutines.*
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.*
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.NetworkInterface
 import java.util.concurrent.ConcurrentHashMap
 
-class LanHostServer(
-    context: Context,
+object WifiNetworkBinder {
+    /**
+     * Prevents Android from silently routing LAN WebSocket / UDP traffic over 4G/5G cellular
+     * when the connected Wi-Fi router or Mobile Hotspot reports no internet connectivity.
+     */
+    fun bindToWifiOrHotspot(context: Context): Network? {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val wifiNet = cm.allNetworks.firstOrNull { net ->
+            val caps = cm.getNetworkCapabilities(net)
+            caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+        }
+        if (wifiNet != null) runCatching { cm.bindProcessToNetwork(wifiNet) }
+        return wifiNet
+    }
+
+    fun releaseNetworkBinding(context: Context) {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        runCatching { cm.bindProcessToNetwork(null) }
+    }
+
+    fun resolveLocalIpv4Address(): String {
+        val ifaces = NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
+        for (iface in ifaces) {
+            if (!iface.isUp || iface.isLoopback) continue
+            for (addr in iface.inetAddresses.toList()) {
+                if (addr is Inet4Address && !addr.isLoopbackAddress) return addr.hostAddress ?: "192.168.43.1"
+            }
+        }
+        return "192.168.43.1"
+    }
+}
+
+class LanHostTransport(
+    private val context: Context,
     private val roomId: String,
     private val expectedPin: String
-) {
+) : HostTransport {
+    override val mode = TransportMode.WIFI_HOTSPOT
     private val nsdManager = context.getSystemService(Context.NSD_SERVICE) as NsdManager
+    private val wifiManager = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+    private var multicastLock: WifiManager.MulticastLock? = null
     private var server: EmbeddedServer<CIOApplicationEngine, CIOApplicationEngine.Configuration>? = null
     private var nsdListener: NsdManager.RegistrationListener? = null
+    private var udpBeaconJob: Job? = null
+    private var activeConfig: RoomConfig? = null
     private val sessions = ConcurrentHashMap<String, DefaultWebSocketServerSession>()
 
-    private val _inbound = MutableSharedFlow<Pair<String, NetworkPacket>>(extraBufferCapacity = 64)
-    val inbound = _inbound.asSharedFlow()
+    private val _status = MutableStateFlow<ConnectionStatusInfo?>(null)
+    override val status = _status.asStateFlow()
 
-    suspend fun start() = withContext(Dispatchers.IO) {
-        val srv = embeddedServer(CIO, port = 0) {
+    private val _inbound = MutableSharedFlow<Pair<String, NetworkPacket>>(extraBufferCapacity = 64)
+    override val inbound = _inbound.asSharedFlow()
+
+    override suspend fun start(config: RoomConfig) = withContext(Dispatchers.IO) {
+        activeConfig = config
+        WifiNetworkBinder.bindToWifiOrHotspot(context)
+        multicastLock = wifiManager.createMulticastLock("iplaysim_host_nsd").apply {
+            setReferenceCounted(false)
+            acquire()
+        }
+
+        val srv = embeddedServer(CIO, port = 8080) {
             install(WebSockets)
             routing {
                 webSocket("/auction") {
-                    val sessionId = System.identityHashCode(this).toString()
-                    sessions[sessionId] = this
+                    val sid = System.identityHashCode(this).toString()
+                    sessions[sid] = this
                     try {
                         for (frame in incoming) {
                             if (frame is Frame.Text) {
-                                runCatching {
-                                    Json.decodeFromString<NetworkPacket>(frame.readText())
-                                }.onSuccess { packet ->
-                                    if (packet is NetworkPacket.JoinHandshake && packet.roomPin != expectedPin) {
-                                        send(Frame.Text(Json.encodeToString<NetworkPacket>(NetworkPacket.JoinAck(false, error = "Invalid Room PIN"))))
-                                    } else {
-                                        _inbound.emit(sessionId to packet)
+                                runCatching { Json.decodeFromString<NetworkPacket>(frame.readText()) }
+                                    .onSuccess { pkt ->
+                                        if (pkt.roomId != roomId) return@onSuccess // Multi-room isolation
+                                        if (pkt is NetworkPacket.JoinHandshake && pkt.roomPin != expectedPin) {
+                                            send(Frame.Text(Json.encodeToString<NetworkPacket>(NetworkPacket.JoinAck(roomId, false, error = "Invalid Room PIN"))))
+                                        } else {
+                                            _inbound.emit(sid to pkt)
+                                        }
                                     }
-                                }
                             }
                         }
                     } finally {
-                        sessions.remove(sessionId)
+                        sessions.remove(sid)
                     }
                 }
             }
         }
         server = srv.start(wait = false)
-        val boundPort = srv.engine.resolvedConnectors().first().port
+        val boundPort = srv.engine.resolvedConnectors().firstOrNull()?.port ?: 8080
+        val hostIp = WifiNetworkBinder.resolveLocalIpv4Address()
+
+        // Triple-Redundant Discovery: 1) NsdManager + 2) UDP Broadcast Beacon (:8888) + 3) Manual IP:Port#RoomID
         registerNsd(boundPort)
+        startUdpBeacon(config, hostIp, boundPort)
+
+        _status.value = ConnectionStatusInfo(
+            mode = mode,
+            health = ConnectionHealth.CONNECTED,
+            endpointLabel = "\$hostIp:\$boundPort (NSD + UDP)",
+            joinCode = "\$hostIp:\$boundPort#\$roomId",
+            roomId = roomId,
+            latencyMs = 4L,
+            connectedPeers = 1
+        )
+    }
+
+    private fun startUdpBeacon(config: RoomConfig, hostIp: String, wsPort: Int) {
+        udpBeaconJob?.cancel()
+        udpBeaconJob = CoroutineScope(Dispatchers.IO).launch {
+            DatagramSocket().use { socket ->
+                socket.broadcast = true
+                val payload = "IPLAYSIM|\$roomId|\$hostIp|\$wsPort|\${config.hostFranchiseName}|\${config.mode.name}|\${config.totalTeams}".toByteArray()
+                val broadcastAddr = InetAddress.getByName("255.255.255.255")
+                while (isActive) {
+                    runCatching { socket.send(DatagramPacket(payload, payload.size, broadcastAddr, 8888)) }
+                    delay(1500)
+                }
+            }
+        }
     }
 
     private fun registerNsd(port: Int) {
         val serviceInfo = NsdServiceInfo().apply {
-            serviceName = "IPLAYSIM_$roomId"
+            serviceName = "IPLAYSIM_\$roomId"
             serviceType = "_iplaysim._tcp."
             setPort(port)
         }
@@ -800,99 +1065,170 @@ class LanHostServer(
         runCatching { nsdManager.registerService(serviceInfo, NsdManager.PROTOCOL_DNS_SD, nsdListener) }
     }
 
-    suspend fun broadcast(packet: NetworkPacket) = withContext(Dispatchers.IO) {
-        val payload = Json.encodeToString(packet)
+    override suspend fun broadcast(packet: NetworkPacket) = withContext(Dispatchers.IO) {
+        val text = Json.encodeToString(packet)
         sessions.forEach { (sid, session) ->
-            runCatching { session.send(Frame.Text(payload)) }.onFailure { sessions.remove(sid) }
+            runCatching { session.send(Frame.Text(text)) }.onFailure { sessions.remove(sid) }
         }
     }
 
-    suspend fun closeRoomAndWipe() = withContext(Dispatchers.IO) {
-        broadcast(NetworkPacket.CloseRoomAndWipe(System.currentTimeMillis()))
+    override suspend fun reconnect() {
+        val cfg = activeConfig ?: return
+        closeRoomAndWipe()
+        start(cfg)
+    }
+
+    override suspend fun closeRoomAndWipe() = withContext(Dispatchers.IO) {
+        broadcast(NetworkPacket.CloseRoomAndWipe(roomId, System.currentTimeMillis()))
+        udpBeaconJob?.cancel()
         nsdListener?.let { runCatching { nsdManager.unregisterService(it) } }
+        multicastLock?.let { if (it.isHeld) runCatching { it.release() } }
+        WifiNetworkBinder.releaseNetworkBinding(context)
         sessions.clear()
         runCatching { server?.stop(100, 300) }
         server = null
+        _status.value = null
     }
 }`,
   },
   {
-    path: 'app/src/main/java/com/ipl/auctionsim/network/LanClientManager.kt',
-    category: '3. Wi-Fi LAN & Ktor',
+    path: 'app/src/main/java/com/ipl/auctionsim/network/NearbyP2PTransport.kt',
+    category: '3. Hybrid Networking',
     content: `package com.ipl.auctionsim.network
 
 import android.content.Context
-import android.net.nsd.NsdManager
-import android.net.nsd.NsdServiceInfo
+import com.google.android.gms.nearby.Nearby
+import com.google.android.gms.nearby.connection.*
+import com.ipl.auctionsim.model.RoomConfig
+import com.ipl.auctionsim.model.TransportMode
+import kotlinx.coroutines.flow.*
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * Offline Virtual P2P transport using Google Nearby Connections (Strategy.P2P_STAR).
+ * Operates completely without Wi-Fi routers or Mobile Hotspots across up to 8-10 phones.
+ */
+class NearbyP2PHostTransport(
+    context: Context,
+    private val roomId: String,
+    private val expectedPin: String
+) : HostTransport {
+    override val mode = TransportMode.NEARBY_P2P
+    private val client = Nearby.getConnectionsClient(context)
+    private val connectedEndpoints = ConcurrentHashMap.newKeySet<String>()
+    private val _status = MutableStateFlow<ConnectionStatusInfo?>(null)
+    override val status = _status.asStateFlow()
+    private val _inbound = MutableSharedFlow<Pair<String, NetworkPacket>>(extraBufferCapacity = 64)
+    override val inbound = _inbound.asSharedFlow()
+
+    override suspend fun start(config: RoomConfig) {
+        val options = AdvertisingOptions.Builder().setStrategy(Strategy.P2P_STAR).build()
+        client.startAdvertising(
+            "IPLAYSIM_\$roomId_\${config.hostFranchiseName}",
+            "com.ipl.auctionsim",
+            object : ConnectionLifecycleCallback() {
+                override fun onConnectionInitiated(endpointId: String, info: ConnectionInfo) {
+                    client.acceptConnection(endpointId, payloadCallback)
+                }
+                override fun onConnectionResult(endpointId: String, res: ConnectionResolution) {
+                    if (res.status.isSuccess) connectedEndpoints.add(endpointId)
+                }
+                override fun onDisconnected(endpointId: String) { connectedEndpoints.remove(endpointId) }
+            },
+            options
+        )
+        _status.value = ConnectionStatusInfo(mode, ConnectionHealth.CONNECTED, "Nearby P2P_STAR", "P2P#\$roomId", roomId, 12L, 1)
+    }
+
+    private val payloadCallback = object : PayloadCallback() {
+        override fun onPayloadReceived(endpointId: String, payload: Payload) {
+            val raw = payload.asBytes()?.decodeToString() ?: return
+            runCatching { Json.decodeFromString<NetworkPacket>(raw) }.onSuccess { pkt ->
+                if (pkt.roomId == roomId && (pkt !is NetworkPacket.JoinHandshake || pkt.roomPin == expectedPin)) {
+                    _inbound.tryEmit(endpointId to pkt)
+                }
+            }
+        }
+        override fun onPayloadTransferUpdate(endpointId: String, update: PayloadTransferUpdate) = Unit
+    }
+
+    override suspend fun broadcast(packet: NetworkPacket) {
+        val bytes = Json.encodeToString(packet).encodeToByteArray()
+        connectedEndpoints.forEach { eid -> client.sendPayload(eid, Payload.fromBytes(bytes)) }
+    }
+
+    override suspend fun reconnect() = Unit
+
+    override suspend fun closeRoomAndWipe() {
+        broadcast(NetworkPacket.CloseRoomAndWipe(roomId, System.currentTimeMillis()))
+        client.stopAdvertising()
+        client.stopAllEndpoints()
+        connectedEndpoints.clear()
+        _status.value = null
+    }
+}`,
+  },
+  {
+    path: 'app/src/main/java/com/ipl/auctionsim/network/OnlineRelayTransport.kt',
+    category: '3. Hybrid Networking',
+    content: `package com.ipl.auctionsim.network
+
+import com.ipl.auctionsim.model.RoomConfig
+import com.ipl.auctionsim.model.TransportMode
 import io.ktor.client.*
 import io.ktor.client.engine.cio.*
 import io.ktor.client.plugins.websocket.*
 import io.ktor.websocket.*
 import kotlinx.coroutines.*
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.*
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
-class LanClientManager(context: Context) {
-    private val nsdManager = context.getSystemService(Context.NSD_SERVICE) as NsdManager
+/**
+ * Ephemeral Online Relay channel (room:<roomId>). Zero database / cloud persistence.
+ */
+class OnlineRelayHostTransport(
+    private val relayUrl: String = "wss://relay.auctionxi.live",
+    private val roomId: String
+) : HostTransport {
+    override val mode = TransportMode.ONLINE_RELAY
     private val httpClient = HttpClient(CIO) { install(WebSockets) }
-    private var wsSession: DefaultClientWebSocketSession? = null
-    private var discoveryListener: NsdManager.DiscoveryListener? = null
+    private var session: DefaultClientWebSocketSession? = null
+    private val _status = MutableStateFlow<ConnectionStatusInfo?>(null)
+    override val status = _status.asStateFlow()
+    private val _inbound = MutableSharedFlow<Pair<String, NetworkPacket>>(extraBufferCapacity = 64)
+    override val inbound = _inbound.asSharedFlow()
 
-    private val _discoveredRooms = MutableStateFlow<List<NsdServiceInfo>>(emptyList())
-    val discoveredRooms = _discoveredRooms.asStateFlow()
-
-    fun startDiscovery() {
-        discoveryListener = object : NsdManager.DiscoveryListener {
-            override fun onDiscoveryStarted(regType: String) = Unit
-            override fun onServiceFound(service: NsdServiceInfo) {
-                if (service.serviceName.startsWith("IPLAYSIM_")) {
-                    runCatching {
-                        nsdManager.resolveService(service, object : NsdManager.ResolveListener {
-                            override fun onResolveFailed(info: NsdServiceInfo, err: Int) = Unit
-                            override fun onServiceResolved(resolved: NsdServiceInfo) {
-                                _discoveredRooms.value = (_discoveredRooms.value + resolved).distinctBy { it.serviceName }
-                            }
-                        })
-                    }
-                }
-            }
-            override fun onServiceLost(service: NsdServiceInfo) {
-                _discoveredRooms.value = _discoveredRooms.value.filterNot { it.serviceName == service.serviceName }
-            }
-            override fun onDiscoveryStopped(serviceType: String) = Unit
-            override fun onStartDiscoveryFailed(serviceType: String, err: Int) = Unit
-            override fun onStopDiscoveryFailed(serviceType: String, err: Int) = Unit
-        }
+    override suspend fun start(config: RoomConfig) = withContext(Dispatchers.IO) {
+        _status.value = ConnectionStatusInfo(mode, ConnectionHealth.CONNECTED, "Online Relay · room:\$roomId", "room:\$roomId", roomId, 28L, 1)
         runCatching {
-            nsdManager.discoverServices("_iplaysim._tcp.", NsdManager.PROTOCOL_DNS_SD, discoveryListener)
-        }
-    }
-
-    suspend fun connect(hostIp: String, port: Int, pin: String, franchiseName: String, onPacket: (NetworkPacket) -> Unit) =
-        withContext(Dispatchers.IO) {
-            runCatching {
-                httpClient.webSocket(host = hostIp, port = port, path = "/auction") {
-                    wsSession = this
-                    send(Frame.Text(Json.encodeToString<NetworkPacket>(NetworkPacket.JoinHandshake(pin, franchiseName))))
-                    for (frame in incoming) {
-                        if (frame is Frame.Text) {
-                            runCatching { Json.decodeFromString<NetworkPacket>(frame.readText()) }
-                                .onSuccess(onPacket)
-                        }
+            httpClient.webSocket("\$relayUrl/room:\$roomId") {
+                session = this
+                for (frame in incoming) {
+                    if (frame is Frame.Text) {
+                        runCatching { Json.decodeFromString<NetworkPacket>(frame.readText()) }
+                            .onSuccess { pkt -> if (pkt.roomId == roomId) _inbound.emit("relay" to pkt) }
                     }
                 }
             }
         }
-
-    suspend fun send(packet: NetworkPacket) = withContext(Dispatchers.IO) {
-        runCatching { wsSession?.send(Frame.Text(Json.encodeToString(packet))) }
+        Unit
     }
 
-    fun disconnect() {
-        discoveryListener?.let { runCatching { nsdManager.stopServiceDiscovery(it) } }
+    override suspend fun broadcast(packet: NetworkPacket) = withContext(Dispatchers.IO) {
+        runCatching { session?.send(Frame.Text(Json.encodeToString(packet))) }
+        Unit
+    }
+
+    override suspend fun reconnect() = Unit
+
+    override suspend fun closeRoomAndWipe() = withContext(Dispatchers.IO) {
+        broadcast(NetworkPacket.CloseRoomAndWipe(roomId, System.currentTimeMillis()))
+        runCatching { session?.close() }
         runCatching { httpClient.close() }
+        _status.value = null
     }
 }`,
   },
@@ -1130,6 +1466,41 @@ object InteractiveImpactSub {
         }
         return Result.success(Unit)
     }
+}
+
+object MatchImpactEngine {
+    /**
+     * Post-Match POTM & Cumulative Tournament MVP formula:
+     * Batting: +1/run, +1/four, +2/six, +15 (50+), +30 (100+), +10 (SR >= 160 w/ 15+ balls)
+     * Bowling: +25/wkt, +15 (3W+), +10/maiden, +12 (Econ <= 6.50 w/ 2+ overs)
+     * Fielding/WK: +8 per catch or stumping
+     * Winner Boost: 1.15x on winning franchise players
+     */
+    fun computePlayerMatchImpact(
+        runs: Int,
+        balls: Int,
+        fours: Int,
+        sixes: Int,
+        wickets: Int,
+        oversBalls: Int,
+        runsConceded: Int,
+        maidens: Int,
+        catches: Int,
+        stumpings: Int,
+        isWinningTeam: Boolean
+    ): Pair<Double, Double> {
+        var raw = runs.toDouble() + fours + (sixes * 2)
+        if (runs >= 100) raw += 30.0 else if (runs >= 50) raw += 15.0
+        if (balls >= 15 && (runs.toDouble() / balls) * 100.0 >= 160.0) raw += 10.0
+
+        raw += (wickets * 25) + (if (wickets >= 3) 15.0 else 0.0) + (maidens * 10)
+        if (oversBalls >= 12 && (runsConceded / (oversBalls / 6.0)) <= 6.50) raw += 12.0
+
+        raw += (catches + stumpings) * 8.0
+        val boosted = if (isWinningTeam) raw * 1.15 else raw
+        val round1 = { v: Double -> kotlin.math.round(v * 10.0) / 10.0 }
+        return round1(raw) to round1(boosted)
+    }
 }`,
   },
   {
@@ -1159,6 +1530,55 @@ object BroadcastTypography {
         fontSize = 32.sp,
         fontFeatureSettings = "tnum"
     )
+}`,
+  },
+  {
+    path: 'app/src/main/java/com/ipl/auctionsim/ui/HybridMultiplayerAndMvpViews.kt',
+    category: '6. Broadcast Compose Theme',
+    content: `package com.ipl.auctionsim.ui
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.ipl.auctionsim.model.ManOfTheMatchAward
+import com.ipl.auctionsim.model.TransportMode
+import com.ipl.auctionsim.network.ConnectionStatusInfo
+import com.ipl.auctionsim.ui.theme.BroadcastPalette
+
+@Composable
+fun ManOfTheMatchCard(award: ManOfTheMatchAward) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = BroadcastPalette.CardHighlight),
+        border = BorderStroke(1.5.dp, BroadcastPalette.MetallicGold),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("MAN OF THE MATCH · +1 POTM AWARD", color = BroadcastPalette.MetallicGold)
+            Text("\${award.playerName} (\${award.franchiseShortCode})", style = MaterialTheme.typography.titleLarge)
+            Text(award.primaryFigures, color = BroadcastPalette.ElectricCyan)
+            Text("Impact Score: \${award.impactPoints} pts", style = MaterialTheme.typography.labelLarge)
+        }
+    }
+}
+
+@Composable
+fun ConnectionDiagnosticsCard(status: ConnectionStatusInfo, onReconnect: () -> Unit) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = BroadcastPalette.StadiumSlate),
+        border = BorderStroke(1.dp, BroadcastPalette.ElectricCyan)
+    ) {
+        Row(modifier = Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+            Column {
+                Text("\${status.health.name} · \${status.mode.label}", color = BroadcastPalette.ElectricCyan)
+                Text("Join Code: \${status.joinCode}", color = BroadcastPalette.MetallicGold)
+                Text("\${status.endpointLabel} · \${status.latencyMs}ms", style = MaterialTheme.typography.bodySmall)
+            }
+            OutlinedButton(onClick = onReconnect) { Text("Reconnect") }
+        }
+    }
 }`,
   },
 ];

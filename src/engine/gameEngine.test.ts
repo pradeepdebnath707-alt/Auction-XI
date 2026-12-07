@@ -39,6 +39,8 @@ import {
   applyInteractiveBattingImpactSub,
   applyInteractiveBowlingImpactSub,
   autoSelectLineup,
+  calculateMatchImpactBreakdown,
+  computeMatchManOfTheMatch,
   createInitialInnings,
   decideBotToss,
   getBowlerEligibility,
@@ -55,6 +57,12 @@ import {
   generateLeagueSchedule,
   simulateFixtureInstant,
 } from './tournamentScheduler';
+import {
+  parseJoinCode,
+  validateHandshakeCredentials,
+  WebHybridClientTransport,
+  WebHybridHostTransport,
+} from '../network/GameTransport';
 import {
   ALL_ERAS,
   AUCTION_SET_ORDER,
@@ -1263,4 +1271,160 @@ test('NRR uses full quota overs when batting team is bowled out', () => {
   assert.ok(rowB.nrr > 5.0);
   assert.ok(rowA.nrr < -5.0);
 });
+
+test('Man of the Match formula awards exact batting/bowling/fielding points, applies 1.15x winning boost, and populates Orange/Purple/MVP leaderboards', () => {
+  const mode = GAME_MODES.BLITZ;
+  const players = getBasePlayers();
+  const [teamA, teamB] = createInitialFranchises({
+    roomId: '9911',
+    roomPin: '1234',
+    hostFranchiseName: 'Chennai Super Kings',
+    totalTeams: 4,
+    botAllowance: 3,
+    mode: 'BLITZ',
+    selectedEras: ALL_ERAS,
+    matchesPerTeam: 2,
+    leagueRounds: 1,
+    rtmEnabled: false,
+  });
+  const home = { ...teamA, squad: players.slice(0, 7).map((p) => ({ player: p, boughtPriceCr: 1 })) };
+  const away = { ...teamB, squad: players.slice(7, 14).map((p) => ({ player: p, boughtPriceCr: 1 })) };
+  const homeLin = autoSelectLineup(home, mode);
+  const awayLin = autoSelectLineup(away, mode);
+
+  const inn1 = createInitialInnings(home, away, homeLin, awayLin, mode);
+  const inn2 = createInitialInnings(away, home, awayLin, homeLin, mode);
+
+  // Team A batter scores 52 (28b, 6x4, 2x6) -> raw = 52 + 6 + 4 + 15 + 10(SR>=160/15+b) = 87, losing team = 87.0
+  inn1.battingCard[0] = {
+    ...inn1.battingCard[0],
+    runs: 52,
+    balls: 28,
+    fours: 6,
+    sixes: 2,
+  };
+  // Team B bowler takes 3/12 in 2.0 overs (1 maiden, Econ 6.00 <= 6.50) + 1 catch ->
+  // raw = 75 + 15(3W) + 10(M) + 12(Econ) + 8(Ct) = 120; winning boost 1.15x = 138.0
+  inn1.bowlingCard[0] = {
+    ...inn1.bowlingCard[0],
+    wickets: 3,
+    oversBalls: 12,
+    runsConceded: 12,
+    maidens: 1,
+    foursConceded: 1,
+    sixesConceded: 0,
+    catches: 1,
+    stumpings: 0,
+  };
+  inn2.runs = 140;
+  inn1.runs = 138;
+
+  const breakdown = calculateMatchImpactBreakdown(inn1, inn2, away.id);
+  const batterBreakdown = breakdown.find((b) => b.playerId === inn1.battingCard[0].playerId)!;
+  const bowlerBreakdown = breakdown.find((b) => b.playerId === inn1.bowlingCard[0].playerId)!;
+  assert.equal(batterBreakdown.rawImpactPoints, 87);
+  assert.equal(batterBreakdown.impactPoints, 87);
+  assert.equal(bowlerBreakdown.rawImpactPoints, 120);
+  assert.equal(bowlerBreakdown.impactPoints, 138);
+
+  const potm = computeMatchManOfTheMatch(home, away, inn1, inn2, away.id)!;
+  assert.equal(potm.playerId, inn1.bowlingCard[0].playerId);
+  assert.equal(potm.impactPoints, 138);
+  assert.equal(potm.isWinningTeam, true);
+
+  // Also test tournament leaderboards aggregation (4s, 6s, POTM count, MVP leaderboard)
+  const boards = computeTournamentLeaderboards(
+    [
+      {
+        id: 'fx_potm_1',
+        stage: 'LEAGUE',
+        label: 'Match 1',
+        homeFranchiseId: home.id,
+        awayFranchiseId: away.id,
+        completed: true,
+        winnerId: away.id,
+        resultSummary: `${away.name} won by 2 wickets`,
+        manOfTheMatch: potm,
+        innings1: inn1,
+        innings2: inn2,
+      },
+    ],
+    [home, away],
+  );
+  const orangeTop = boards.orangeCapList[0];
+  assert.equal(orangeTop.fours, 6);
+  assert.equal(orangeTop.sixes, 2);
+  const purpleTop = boards.purpleCapList[0];
+  assert.equal(purpleTop.foursConceded, 1);
+  assert.equal(purpleTop.sixesConceded, 0);
+  assert.equal(purpleTop.mvpAwardsCount, 1);
+  assert.equal(boards.mvpLeaderboard[0].playerId, potm.playerId);
+  assert.equal(boards.mvpLeaderboard[0].mvpAwardsCount, 1);
+  assert.equal(boards.mvpLeaderboard[0].mvpPoints, 138);
+});
+
+test('Hybrid Multiplayer Join Code parser and RoomId/PIN isolation validate connections reliably', async () => {
+  const parsedLan = parseJoinCode('192.168.43.1:8080#4829');
+  assert.equal(parsedLan.valid, true);
+  assert.equal(parsedLan.hostIp, '192.168.43.1');
+  assert.equal(parsedLan.port, 8080);
+  assert.equal(parsedLan.roomId, '4829');
+
+  const parsedRelay = parseJoinCode('room:7790');
+  assert.equal(parsedRelay.valid, true);
+  assert.equal(parsedRelay.roomId, '7790');
+
+  const parsedShort = parseJoinCode('5512');
+  assert.equal(parsedShort.valid, true);
+  assert.equal(parsedShort.roomId, '5512');
+
+  assert.equal(parseJoinCode('').valid, false);
+  assert.equal(parseJoinCode('invalid-code').valid, false);
+
+  const isoOk = validateHandshakeCredentials({ roomId: '4829', roomPin: '1234' }, '4829', '1234');
+  assert.equal(isoOk.accepted, true);
+  const isoBadRoom = validateHandshakeCredentials({ roomId: '4829', roomPin: '1234' }, '9999', '1234');
+  assert.equal(isoBadRoom.accepted, false);
+  const isoBadPin = validateHandshakeCredentials({ roomId: '4829', roomPin: '1234' }, '4829', '0000');
+  assert.equal(isoBadPin.accepted, false);
+
+  const host = new WebHybridHostTransport('WIFI_HOTSPOT');
+  const status = await host.start({
+    roomId: '4829',
+    roomPin: '1234',
+    hostFranchiseName: 'Mumbai Indians',
+    totalTeams: 4,
+    botAllowance: 2,
+    mode: 'BLITZ',
+    transportMode: 'WIFI_HOTSPOT',
+    selectedEras: ALL_ERAS,
+    matchesPerTeam: 2,
+    leagueRounds: 1,
+    rtmEnabled: false,
+  });
+  assert.equal(status.health, 'CONNECTED');
+  assert.equal(status.joinCode, '192.168.43.1:8080#4829');
+
+  const client = new WebHybridClientTransport('WIFI_HOTSPOT');
+  const rejected = await client.connect({
+    roomId: '4829',
+    roomPin: '9999',
+    expectedRoomPin: '1234',
+    franchiseName: 'Chennai Super Kings',
+  });
+  assert.equal(rejected.accepted, false);
+
+  const accepted = await client.connect({
+    roomId: '4829',
+    roomPin: '1234',
+    expectedRoomPin: '1234',
+    franchiseName: 'Chennai Super Kings',
+  });
+  assert.equal(accepted.accepted, true);
+  assert.equal(accepted.status.health, 'CONNECTED');
+
+  client.disconnect();
+  host.closeAndWipe();
+});
+
 

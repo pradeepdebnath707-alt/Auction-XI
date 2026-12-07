@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowLeft, RefreshCw, ShieldAlert, Sliders } from 'lucide-react';
+import { ArrowLeft, Bluetooth, Globe, RefreshCw, ShieldAlert, Sliders, Wifi } from 'lucide-react';
 import { filterAndDeduplicatePool } from '../engine/auctionEngine';
 import {
   ALL_ERAS,
@@ -12,12 +12,15 @@ import {
   GameModeId,
   OFFICIAL_IPL_FRANCHISES,
   RoomConfig,
+  TransportMode,
   resolveModeSpec,
 } from '../engine/types';
+import { TRANSPORT_OPTIONS } from '../network/GameTransport';
 import { OfficialFranchiseGrid } from './OfficialFranchiseGrid';
 import { ShuffleDeckRatioControl } from './ShuffleDeckRatioControl';
 
 interface HostSetupScreenProps {
+  initialTransport?: TransportMode;
   onBack: () => void;
   onCreateRoom: (config: RoomConfig) => void;
 }
@@ -27,11 +30,13 @@ function generateRoomId(): string {
 }
 
 export const HostSetupScreen: React.FC<HostSetupScreenProps> = ({
+  initialTransport = 'WIFI_HOTSPOT',
   onBack,
   onCreateRoom,
 }) => {
   const [roomId, setRoomId] = useState<string>(() => generateRoomId());
   const [roomPin, setRoomPin] = useState<string>('1234');
+  const [transportMode, setTransportMode] = useState<TransportMode>(initialTransport);
   const [franchiseName, setFranchiseName] = useState<string>(
     OFFICIAL_IPL_FRANCHISES.find((f) => f.shortCode === 'MI')?.name ??
       'Mumbai Indians',
@@ -140,6 +145,7 @@ export const HostSetupScreen: React.FC<HostSetupScreenProps> = ({
       matchesPerTeam: computedMatchesPerTeam,
       leagueRounds: mode === 'SUPER_REALISTIC' ? leagueRounds : 1,
       rtmEnabled: false,
+      transportMode,
       customRules: mode === 'FREESTYLE' ? freestyle : undefined,
       shuffleDeckConfig,
     }),
@@ -153,6 +159,7 @@ export const HostSetupScreen: React.FC<HostSetupScreenProps> = ({
       selectedEras,
       computedMatchesPerTeam,
       leagueRounds,
+      transportMode,
       freestyle,
       shuffleDeckConfig,
     ],
@@ -179,8 +186,8 @@ export const HostSetupScreen: React.FC<HostSetupScreenProps> = ({
       setError('Select an official IPL franchise for your Host team.');
       return;
     }
-    if (!/^\d{4}$/.test(roomPin)) {
-      setError('Room PIN must be a 4-digit numeric code.');
+    if (roomPin.trim().length < 4 || roomPin.trim().length > 12) {
+      setError('Room Password / PIN must be 4 to 12 characters.');
       return;
     }
     if (selectedEras.length === 0) {
@@ -205,7 +212,7 @@ export const HostSetupScreen: React.FC<HostSetupScreenProps> = ({
     }
     onCreateRoom({
       roomId,
-      roomPin,
+      roomPin: roomPin.trim(),
       hostFranchiseName: franchiseName.trim(),
       totalTeams,
       botAllowance,
@@ -214,6 +221,7 @@ export const HostSetupScreen: React.FC<HostSetupScreenProps> = ({
       matchesPerTeam: computedMatchesPerTeam,
       leagueRounds: mode === 'SUPER_REALISTIC' ? leagueRounds : 1,
       rtmEnabled: false,
+      transportMode,
       customRules: mode === 'FREESTYLE' ? freestyle : undefined,
       shuffleDeckConfig,
     });
@@ -246,47 +254,91 @@ export const HostSetupScreen: React.FC<HostSetupScreenProps> = ({
         </p>
 
         <form onSubmit={handleSubmit} className="space-y-6">
-          {/* Room Credentials */}
-          <div className="grid grid-cols-1 gap-6 rounded-xl border border-white/10 bg-[#111830] p-6 md:grid-cols-2">
-            <div>
-              <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">
-                Room ID
-              </label>
-              <div className="flex items-center gap-2">
-                <div className="flex-1 rounded-lg border border-white/10 bg-[#0B1021] px-4 py-2.5 font-mono-num text-xl font-bold tracking-widest text-[#00E5FF]">
-                  {roomId}
+          {/* Room Credentials & Transport Mode */}
+          <div className="rounded-xl border border-white/10 bg-[#111830] p-6 space-y-5">
+            <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
+              <div>
+                <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">
+                  Room ID (Isolation Key)
+                </label>
+                <div className="flex items-center gap-2">
+                  <div className="flex-1 rounded-lg border border-white/10 bg-[#0B1021] px-4 py-2.5 font-mono-num text-xl font-bold tracking-widest text-[#00E5FF]">
+                    {roomId}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setRoomId(generateRoomId())}
+                    aria-label="Generate new Room ID"
+                    className="inline-flex h-11 w-11 items-center justify-center rounded-lg border border-white/10 bg-[#0B1021] text-slate-300 hover:border-[#00E5FF]/50 hover:text-white"
+                  >
+                    <RefreshCw className="h-4 w-4" />
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setRoomId(generateRoomId())}
-                  aria-label="Generate new Room ID"
-                  className="inline-flex h-11 w-11 items-center justify-center rounded-lg border border-white/10 bg-[#0B1021] text-slate-300 hover:border-[#00E5FF]/50 hover:text-white"
+              </div>
+
+              <div>
+                <label
+                  htmlFor="room-pin-input"
+                  className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2"
                 >
-                  <RefreshCw className="h-4 w-4" />
-                </button>
+                  Room Password / PIN (4–12 chars)
+                </label>
+                <input
+                  id="room-pin-input"
+                  type="text"
+                  maxLength={12}
+                  value={roomPin}
+                  onChange={(e) => {
+                    setError(null);
+                    setRoomPin(e.target.value.replace(/\s/g, '').slice(0, 12));
+                  }}
+                  className="w-full rounded-lg border border-white/10 bg-[#0B1021] px-4 py-2.5 font-mono-num text-xl font-bold tracking-widest text-[#D4AF37] focus:border-[#00E5FF] focus:outline-none"
+                  placeholder="1234"
+                />
               </div>
             </div>
 
             <div>
-              <label
-                htmlFor="room-pin-input"
-                className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2"
-              >
-                Room PIN (4 Digits)
-              </label>
-              <input
-                id="room-pin-input"
-                type="text"
-                inputMode="numeric"
-                maxLength={4}
-                value={roomPin}
-                onChange={(e) => {
-                  setError(null);
-                  setRoomPin(e.target.value.replace(/\D/g, '').slice(0, 4));
-                }}
-                className="w-full rounded-lg border border-white/10 bg-[#0B1021] px-4 py-2.5 font-mono-num text-xl font-bold tracking-widest text-[#D4AF37] focus:border-[#00E5FF] focus:outline-none"
-                placeholder="1234"
-              />
+              <div className="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">
+                Active Multiplayer Transport
+              </div>
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                {TRANSPORT_OPTIONS.map((opt) => {
+                  const active = transportMode === opt.mode;
+                  const Icon =
+                    opt.mode === 'WIFI_HOTSPOT'
+                      ? Wifi
+                      : opt.mode === 'NEARBY_P2P'
+                        ? Bluetooth
+                        : Globe;
+                  return (
+                    <button
+                      key={opt.mode}
+                      type="button"
+                      onClick={() => setTransportMode(opt.mode)}
+                      className={`flex items-start gap-2.5 rounded-lg border p-3 text-left transition-colors ${
+                        active
+                          ? 'border-[#00E5FF] bg-[#16203D]'
+                          : 'border-white/10 bg-[#0B1021] hover:border-white/25'
+                      }`}
+                    >
+                      <Icon
+                        className={`h-4 w-4 mt-0.5 shrink-0 ${
+                          active ? 'text-[#00E5FF]' : 'text-slate-400'
+                        }`}
+                      />
+                      <div>
+                        <div className="text-xs font-bold text-white">
+                          {opt.title}
+                        </div>
+                        <div className="text-[11px] text-slate-400">
+                          {opt.discoveryProtocol}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
 

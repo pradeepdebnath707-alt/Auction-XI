@@ -1,5 +1,7 @@
 import {
   autoSelectLineup,
+  calculateMatchImpactBreakdown,
+  computeMatchManOfTheMatch,
   computeMatchResult,
   createInitialInnings,
   decideBotToss,
@@ -304,6 +306,13 @@ export function simulateFixtureInstant(
   );
 
   const res = computeMatchResult(firstTeam, secondTeam, inn1, inn2);
+  const manOfTheMatch = computeMatchManOfTheMatch(
+    firstTeam,
+    secondTeam,
+    inn1,
+    inn2,
+    res.winnerId,
+  );
   return {
     ...fixture,
     tossWinnerId: tossWinner.id,
@@ -313,6 +322,7 @@ export function simulateFixtureInstant(
     completed: true,
     winnerId: res.winnerId,
     resultSummary: res.resultSummary,
+    manOfTheMatch,
     innings1: inn1,
     innings2: inn2,
   };
@@ -321,6 +331,7 @@ export function simulateFixtureInstant(
 export interface TournamentLeaderboards {
   orangeCapList: OrangeCapRow[];
   purpleCapList: PurpleCapRow[];
+  mvpLeaderboard: SquadPlayerTournamentStat[];
   squadStats: SquadPlayerTournamentStat[];
 }
 
@@ -328,8 +339,11 @@ export function computeTournamentLeaderboards(
   fixtures: MatchFixture[],
   franchises: Franchise[],
 ): TournamentLeaderboards {
+  const getFranchise = (id: string) => franchises.find((f) => f.id === id);
   const getFranchiseName = (id: string) =>
-    franchises.find((f) => f.id === id)?.name ?? 'Franchise';
+    getFranchise(id)?.name ?? 'Franchise';
+  const getFranchiseShort = (id: string) =>
+    getFranchise(id)?.shortCode ?? 'IPL';
 
   const batMap = new Map<
     string,
@@ -337,10 +351,13 @@ export function computeTournamentLeaderboards(
       playerName: string;
       franchiseId: string;
       franchiseName: string;
+      franchiseShortCode: string;
       matches: Set<string>;
       innings: number;
       runs: number;
       balls: number;
+      fours: number;
+      sixes: number;
       highestScore: number;
     }
   >();
@@ -351,31 +368,81 @@ export function computeTournamentLeaderboards(
       playerName: string;
       franchiseId: string;
       franchiseName: string;
+      franchiseShortCode: string;
       matches: Set<string>;
       oversBalls: number;
       runsConceded: number;
       wickets: number;
+      foursConceded: number;
+      sixesConceded: number;
+      catches: number;
+      stumpings: number;
       bestWickets: number;
       bestRuns: number;
     }
   >();
 
+  const mvpAwardsMap = new Map<string, number>();
+  const impactPtsMap = new Map<string, number>();
+
   for (const fx of fixtures) {
     if (!fx.completed) continue;
+
+    if (fx.innings1 && fx.innings2) {
+      const matchBreakdowns = calculateMatchImpactBreakdown(
+        fx.innings1,
+        fx.innings2,
+        fx.winnerId,
+      );
+      for (const bd of matchBreakdowns) {
+        impactPtsMap.set(
+          bd.playerId,
+          Math.round(((impactPtsMap.get(bd.playerId) ?? 0) + bd.impactPoints) * 10) / 10,
+        );
+      }
+      const potm =
+        fx.manOfTheMatch ??
+        (() => {
+          const home = getFranchise(fx.homeFranchiseId);
+          const away = getFranchise(fx.awayFranchiseId);
+          if (!home || !away) return null;
+          return computeMatchManOfTheMatch(
+            home,
+            away,
+            fx.innings1!,
+            fx.innings2!,
+            fx.winnerId,
+          );
+        })();
+      if (potm) {
+        mvpAwardsMap.set(potm.playerId, (mvpAwardsMap.get(potm.playerId) ?? 0) + 1);
+      }
+    } else if (fx.manOfTheMatch) {
+      mvpAwardsMap.set(
+        fx.manOfTheMatch.playerId,
+        (mvpAwardsMap.get(fx.manOfTheMatch.playerId) ?? 0) + 1,
+      );
+    }
+
     for (const inn of [fx.innings1, fx.innings2]) {
       if (!inn) continue;
       const batFranchiseName = getFranchiseName(inn.battingFranchiseId);
+      const batFranchiseShort = getFranchiseShort(inn.battingFranchiseId);
       const bowlFranchiseName = getFranchiseName(inn.bowlingFranchiseId);
+      const bowlFranchiseShort = getFranchiseShort(inn.bowlingFranchiseId);
 
       for (const b of inn.battingCard) {
         const entry = batMap.get(b.playerId) ?? {
           playerName: b.name,
           franchiseId: inn.battingFranchiseId,
           franchiseName: batFranchiseName,
+          franchiseShortCode: batFranchiseShort,
           matches: new Set<string>(),
           innings: 0,
           runs: 0,
           balls: 0,
+          fours: 0,
+          sixes: 0,
           highestScore: 0,
         };
         entry.matches.add(fx.id);
@@ -384,6 +451,8 @@ export function computeTournamentLeaderboards(
         }
         entry.runs += b.runs;
         entry.balls += b.balls;
+        entry.fours += b.fours;
+        entry.sixes += b.sixes;
         if (b.runs > entry.highestScore) {
           entry.highestScore = b.runs;
         }
@@ -395,10 +464,15 @@ export function computeTournamentLeaderboards(
           playerName: bw.name,
           franchiseId: inn.bowlingFranchiseId,
           franchiseName: bowlFranchiseName,
+          franchiseShortCode: bowlFranchiseShort,
           matches: new Set<string>(),
           oversBalls: 0,
           runsConceded: 0,
           wickets: 0,
+          foursConceded: 0,
+          sixesConceded: 0,
+          catches: 0,
+          stumpings: 0,
           bestWickets: 0,
           bestRuns: 999,
         };
@@ -406,6 +480,10 @@ export function computeTournamentLeaderboards(
         entry.oversBalls += bw.oversBalls;
         entry.runsConceded += bw.runsConceded;
         entry.wickets += bw.wickets;
+        entry.foursConceded += bw.foursConceded ?? 0;
+        entry.sixesConceded += bw.sixesConceded ?? 0;
+        entry.catches += bw.catches ?? 0;
+        entry.stumpings += bw.stumpings ?? 0;
         if (
           bw.wickets > entry.bestWickets ||
           (bw.wickets === entry.bestWickets && bw.runsConceded < entry.bestRuns)
@@ -424,15 +502,24 @@ export function computeTournamentLeaderboards(
       playerName: v.playerName,
       franchiseId: v.franchiseId,
       franchiseName: v.franchiseName,
+      franchiseShortCode: v.franchiseShortCode,
       matches: v.matches.size,
       innings: v.innings,
       runs: v.runs,
       balls: v.balls,
+      fours: v.fours,
+      sixes: v.sixes,
       highestScore: v.highestScore,
       strikeRate:
         v.balls > 0 ? Math.round((v.runs / v.balls) * 1000) / 10 : 0,
+      mvpAwardsCount: mvpAwardsMap.get(playerId) ?? 0,
     }))
-    .sort((a, b) => b.runs - a.runs || b.strikeRate - a.strikeRate);
+    .sort(
+      (a, b) =>
+        b.runs - a.runs ||
+        b.strikeRate - a.strikeRate ||
+        b.sixes - a.sixes,
+    );
 
   const purpleCapList: PurpleCapRow[] = Array.from(bowlMap.entries())
     .filter(([, v]) => v.oversBalls > 0)
@@ -441,6 +528,7 @@ export function computeTournamentLeaderboards(
       playerName: v.playerName,
       franchiseId: v.franchiseId,
       franchiseName: v.franchiseName,
+      franchiseShortCode: v.franchiseShortCode,
       matches: v.matches.size,
       oversBalls: v.oversBalls,
       runsConceded: v.runsConceded,
@@ -449,10 +537,18 @@ export function computeTournamentLeaderboards(
         v.oversBalls > 0
           ? Math.round((v.runsConceded / (v.oversBalls / 6)) * 100) / 100
           : 0,
+      foursConceded: v.foursConceded,
+      sixesConceded: v.sixesConceded,
       bestWickets: v.bestWickets,
       bestRuns: v.bestRuns === 999 ? 0 : v.bestRuns,
+      mvpAwardsCount: mvpAwardsMap.get(playerId) ?? 0,
     }))
-    .sort((a, b) => b.wickets - a.wickets || a.economy - b.economy);
+    .sort(
+      (a, b) =>
+        b.wickets - a.wickets ||
+        a.economy - b.economy ||
+        b.oversBalls - a.oversBalls,
+    );
 
   const squadStats: SquadPlayerTournamentStat[] = [];
   for (const f of franchises) {
@@ -461,8 +557,14 @@ export function computeTournamentLeaderboards(
       const bowl = bowlMap.get(s.player.id);
       const runs = bat?.runs ?? 0;
       const balls = bat?.balls ?? 0;
+      const fours = bat?.fours ?? 0;
+      const sixes = bat?.sixes ?? 0;
       const wickets = bowl?.wickets ?? 0;
       const oversBalls = bowl?.oversBalls ?? 0;
+      const foursConceded = bowl?.foursConceded ?? 0;
+      const sixesConceded = bowl?.sixesConceded ?? 0;
+      const catches = bowl?.catches ?? 0;
+      const stumpings = bowl?.stumpings ?? 0;
       const econ =
         oversBalls > 0
           ? Math.round(((bowl?.runsConceded ?? 0) / (oversBalls / 6)) * 100) / 100
@@ -471,7 +573,12 @@ export function computeTournamentLeaderboards(
         ...(bat ? Array.from(bat.matches) : []),
         ...(bowl ? Array.from(bowl.matches) : []),
       ]);
-      const mvpPoints = Math.round((runs * 1.0 + wickets * 25) * 10) / 10;
+      const mvpAwardsCount = mvpAwardsMap.get(s.player.id) ?? 0;
+      const computedImpact = impactPtsMap.get(s.player.id);
+      const mvpPoints =
+        computedImpact !== undefined
+          ? computedImpact
+          : Math.round((runs * 1.0 + wickets * 25) * 10) / 10;
 
       squadStats.push({
         playerId: s.player.id,
@@ -479,17 +586,34 @@ export function computeTournamentLeaderboards(
         role: s.player.role,
         isOverseas: s.player.isOverseas,
         franchiseId: f.id,
+        franchiseName: f.name,
+        franchiseShortCode: f.shortCode,
         matches: matchesSet.size,
         runs,
         balls,
+        fours,
+        sixes,
         strikeRate: balls > 0 ? Math.round((runs / balls) * 1000) / 10 : 0,
         wickets,
         oversBalls,
         economy: econ,
+        foursConceded,
+        sixesConceded,
+        catches,
+        stumpings,
         mvpPoints,
+        mvpAwardsCount,
       });
     }
   }
 
-  return { orangeCapList, purpleCapList, squadStats };
+  const mvpLeaderboard = [...squadStats].sort(
+    (a, b) =>
+      b.mvpPoints - a.mvpPoints ||
+      b.mvpAwardsCount - a.mvpAwardsCount ||
+      b.runs - a.runs ||
+      b.wickets - a.wickets,
+  );
+
+  return { orangeCapList, purpleCapList, mvpLeaderboard, squadStats };
 }
