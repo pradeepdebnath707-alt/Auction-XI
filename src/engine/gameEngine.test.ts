@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  addCr,
   assignAllBotCaptains,
   autoSelectCaptain,
   beginAuctionSet,
@@ -8,13 +9,16 @@ import {
   createInitialAuctionState,
   createInitialFranchises,
   filterAndDeduplicatePool,
+  fromLakhs,
   getBasePlayers,
   getBidIncrement,
   getNextBidAmount,
   getRequiredBowlersCount,
   resolveCurrentLot,
   selectAuctionDeckMode,
+  subCr,
   switchFranchiseSelection,
+  toLakhs,
   toggleHumanSkip,
   toggleSkipEntireSet,
   validateBid,
@@ -33,12 +37,14 @@ import {
 } from './roastQuotes';
 import {
   applyInteractiveBattingImpactSub,
+  applyInteractiveBowlingImpactSub,
   autoSelectLineup,
   createInitialInnings,
   decideBotToss,
   getBowlerEligibility,
   simulateFullInnings,
   simulateNextBall,
+  syncLineupAfterImpactSub,
   validateImpactSubSwap,
   validateLineupSelection,
 } from './matchSimulator';
@@ -906,7 +912,7 @@ test('Dynamic Balanced Shuffle Deck scales across all 4 modes and team counts wi
   assert.equal(new Set(sr10Result.deck.map((p) => p.id)).size, 210);
   assert.equal(sr10Result.deck.filter((p) => p.role === 'WK').length, 12);
 
-  // Select BALANCED_SHUFFLE in AuctionState -> enters SET_PREVIEW & overflows cleanly if unfilled
+  // Select BALANCED_SHUFFLE in AuctionState -> enters SET_PREVIEW & routes exclusively to UNSOLD_RECALL or COMPLETE (never standard sets)
   const blitzConfig = mkConfig('BLITZ', 4);
   const deckState = selectAuctionDeckMode(
     createInitialAuctionState(blitzConfig),
@@ -917,6 +923,7 @@ test('Dynamic Balanced Shuffle Deck scales across all 4 modes and team counts wi
   assert.equal(deckState.status, 'SET_PREVIEW');
   assert.equal(deckState.activeSet, 'BALANCED_SHUFFLE');
   assert.equal(deckState.pool.length, 35);
+  assert.equal(deckState.deferredSetPlayers.length, 0);
   assert.equal(deckState.balancedDeckSpec?.wkCount, 5);
 
   const started = beginAuctionSet(deckState);
@@ -926,10 +933,10 @@ test('Dynamic Balanced Shuffle Deck scales across all 4 modes and team counts wi
     currentBidCr: started.pool[34].basePriceCr,
   };
   const franchises = createInitialFranchises(blitzConfig);
-  const overflowed = resolveCurrentLot(atLast, franchises, resolveModeSpec(blitzConfig));
-  assert.equal(overflowed.nextAuction.status, 'SET_PREVIEW');
-  assert.notEqual(overflowed.nextAuction.activeSet, 'BALANCED_SHUFFLE');
-  assert.equal(overflowed.nextAuction.pool.length, deckState.deferredSetPlayers.length);
+  const finishedDeck = resolveCurrentLot(atLast, franchises, resolveModeSpec(blitzConfig));
+  assert.equal(finishedDeck.nextAuction.status, 'SET_PREVIEW');
+  assert.equal(finishedDeck.nextAuction.activeSet, 'UNSOLD_RECALL');
+  assert.equal(finishedDeck.nextAuction.isAcceleratedRound, true);
 });
 
 test('Custom Role Ratio Sliders redistribute non-WK counts accurately while keeping WK floor locked', () => {
@@ -1027,5 +1034,233 @@ test('RoastQuotes provides 20 distinct Win quotes and 20 distinct Loss quotes', 
   assert.equal(new Set(LOSS_ROAST_QUOTES).size, 20);
   assert.ok(WIN_ROAST_QUOTES.includes(pickRandomRoastQuote('WIN', () => 0.33)));
   assert.ok(LOSS_ROAST_QUOTES.includes(pickRandomRoastQuote('LOSS', () => 0.77)));
+});
+
+test('Integer Lakhs math avoids floating-point drift across increments and purse deductions', () => {
+  assert.equal(toLakhs(0.2), 20);
+  assert.equal(fromLakhs(30), 0.3);
+  assert.equal(addCr(0.1, 0.2), 0.3);
+  assert.equal(subCr(20, 0.3), 19.7);
+  assert.equal(getNextBidAmount(0.2, 'team_host'), 0.3);
+  assert.equal(getNextBidAmount(0.9, 'team_host'), 1.0);
+  assert.equal(getNextBidAmount(4.75, 'team_host'), 5.0);
+  assert.equal(getNextBidAmount(5.0, 'team_host'), 5.5);
+});
+
+test('Fixed Impact Sub allows replacing 3-over bowlers and dismissed batters, enforces WK-for-WK & 1-per-match, and preserves maxWickets', () => {
+  const mode = GAME_MODES.BLITZ; // playingCount=5 -> maxWickets=4
+  const players = getBasePlayers();
+  const domWks = players.filter((p) => p.role === 'WK' && !p.isOverseas);
+  const domBowls = players.filter((p) => p.role === 'BOWL' && !p.isOverseas);
+  const domBats = players.filter((p) => p.role === 'BAT' && !p.isOverseas);
+
+  const [homeRaw, awayRaw] = createInitialFranchises({
+    roomId: '8080',
+    roomPin: '1234',
+    hostFranchiseName: 'Mumbai Indians',
+    totalTeams: 4,
+    botAllowance: 3,
+    mode: 'BLITZ',
+    selectedEras: ALL_ERAS,
+    matchesPerTeam: 2,
+    leagueRounds: 1,
+    rtmEnabled: false,
+  });
+
+  // Home squad: 1 WK + 4 BOWL + 2 subs (1 WK sub, 1 BOWL sub), captain = domBats[0]
+  const captain = domBats[0];
+  const wkStarter = domWks[0];
+  const bowler1 = domBowls[0];
+  const wkSub = domWks[1];
+  const bowlSub = domBowls[4];
+  const home = {
+    ...homeRaw,
+    captainId: captain.id,
+    squad: [wkStarter, captain, bowler1, domBowls[1], domBowls[2], wkSub, bowlSub].map((p) => ({
+      player: p,
+      boughtPriceCr: 1,
+    })),
+  };
+  const away = {
+    ...awayRaw,
+    captainId: domBats[1].id,
+    squad: [domWks[2], domBats[1], domBats[2], domBowls[5], domBowls[6], domBats[3], domBowls[7]].map((p) => ({
+      player: p,
+      boughtPriceCr: 1,
+    })),
+  };
+
+  const homeLineup = {
+    franchiseId: home.id,
+    playingIds: [captain.id, wkStarter.id, bowler1.id, domBowls[1].id, domBowls[2].id],
+    designatedWkId: wkStarter.id,
+    namedSubIds: [wkSub.id, bowlSub.id],
+    primaryImpactId: bowlSub.id,
+  };
+  const awayLineup = autoSelectLineup(away, mode);
+
+  // 1. BOWLING side: replacing a bowler who already bowled 3 overs MUST be allowed with ZERO warning
+  let innBowl = createInitialInnings(away, home, awayLineup, homeLineup, mode);
+  innBowl = {
+    ...innBowl,
+    bowlingCard: innBowl.bowlingCard.map((bw) =>
+      bw.playerId === bowler1.id ? { ...bw, oversBalls: 18 } : bw,
+    ),
+  };
+  const swapFullQuota = validateImpactSubSwap(
+    innBowl,
+    'BOWLING',
+    bowlSub,
+    bowler1.id,
+    homeLineup,
+    home,
+    mode,
+  );
+  assert.equal(swapFullQuota.allowed, true);
+  const afterBowlSwap = applyInteractiveBowlingImpactSub(innBowl, bowlSub, bowler1.id);
+  assert.equal(afterBowlSwap.bowlingImpactSubUsed, true);
+  const incomingLine = afterBowlSwap.bowlingCard.find((b) => b.playerId === bowlSub.id);
+  assert.equal(incomingLine?.oversBalls, 0);
+
+  // 2. BOWLING side: replacing Designated WK with non-WK fails, replacing WK with WK sub succeeds and transfers designatedWkId
+  const wkWithNonWk = validateImpactSubSwap(
+    innBowl,
+    'BOWLING',
+    bowlSub,
+    wkStarter.id,
+    homeLineup,
+    home,
+    mode,
+  );
+  assert.equal(wkWithNonWk.allowed, false);
+  assert.match(wkWithNonWk.reason ?? '', /Wicketkeeper/i);
+
+  const wkWithWk = validateImpactSubSwap(
+    innBowl,
+    'BOWLING',
+    wkSub,
+    wkStarter.id,
+    homeLineup,
+    home,
+    mode,
+  );
+  assert.equal(wkWithWk.allowed, true);
+  const afterWkSwap = applyInteractiveBowlingImpactSub(innBowl, wkSub, wkStarter.id);
+  assert.equal(afterWkSwap.designatedWkId, wkSub.id);
+
+  // 3. BATTING side: replacing a dismissed batter MUST be allowed, preserves scorecard record, and keeps maxWickets = 4
+  let innBat = createInitialInnings(home, away, homeLineup, awayLineup, mode);
+  innBat = {
+    ...innBat,
+    wickets: 1,
+    strikerIndex: 2,
+    battingCard: innBat.battingCard.map((b, idx) =>
+      idx === 0 ? { ...b, runs: 22, balls: 12, out: true, dismissalText: 'b Bowler' } : b,
+    ),
+  };
+  // Note: battingCard[0] here is captain, so dismiss battingCard[3] instead for test
+  innBat = {
+    ...innBat,
+    battingCard: innBat.battingCard.map((b, idx) =>
+      idx === 0
+        ? { ...b, runs: 0, balls: 0, out: false, dismissalText: 'not out' }
+        : idx === 3
+          ? { ...b, runs: 19, balls: 10, out: true, dismissalText: 'c sub b Bowler' }
+          : b,
+    ),
+  };
+  const dismissedId = innBat.battingCard[3].playerId;
+  const swapDismissed = validateImpactSubSwap(
+    innBat,
+    'BATTING',
+    bowlSub,
+    dismissedId,
+    homeLineup,
+    home,
+    mode,
+  );
+  assert.equal(swapDismissed.allowed, true);
+  const afterBatSwap = applyInteractiveBattingImpactSub(innBat, bowlSub, dismissedId);
+  assert.equal(afterBatSwap.maxWickets, 4);
+  const preservedDismissed = afterBatSwap.battingCard.find((b) => b.playerId === dismissedId);
+  assert.equal(preservedDismissed?.out, true);
+  assert.equal(preservedDismissed?.runs, 19);
+  assert.equal(preservedDismissed?.subbedOut, true);
+
+  // 4. Strictly 1 Impact Sub per team per match across innings
+  const syncedHome = syncLineupAfterImpactSub(homeLineup, afterBatSwap, home);
+  assert.ok(syncedHome.playingIds.includes(bowlSub.id));
+  const secondMatchSub = validateImpactSubSwap(
+    innBowl,
+    'BOWLING',
+    bowlSub,
+    bowler1.id,
+    homeLineup,
+    home,
+    mode,
+    [home.id],
+  );
+  assert.equal(secondMatchSub.allowed, false);
+  assert.match(secondMatchSub.reason ?? '', /already used/i);
+});
+
+test('NRR uses full quota overs when batting team is bowled out', () => {
+  const mode = GAME_MODES.BLITZ; // 12 overs, 5 players -> maxWickets=4
+  const players = getBasePlayers();
+  const [teamA, teamB] = createInitialFranchises({
+    roomId: '8181',
+    roomPin: '1234',
+    hostFranchiseName: 'Mumbai Indians',
+    totalTeams: 4,
+    botAllowance: 3,
+    mode: 'BLITZ',
+    selectedEras: ALL_ERAS,
+    matchesPerTeam: 2,
+    leagueRounds: 1,
+    rtmEnabled: false,
+  });
+  const aFull = { ...teamA, squad: players.slice(0, 7).map((p) => ({ player: p, boughtPriceCr: 1 })) };
+  const bFull = { ...teamB, squad: players.slice(7, 14).map((p) => ({ player: p, boughtPriceCr: 1 })) };
+  const aLin = autoSelectLineup(aFull, mode);
+  const bLin = autoSelectLineup(bFull, mode);
+
+  // Team A bowled out in 6.0 overs (36 balls) for 60 runs -> NRR denominator must be full 12 overs (72 balls) = 5.00 RPO
+  const inn1 = {
+    ...createInitialInnings(aFull, bFull, aLin, bLin, mode),
+    runs: 60,
+    wickets: 4,
+    ballsBowled: 36,
+  };
+  // Team B chases 61 in 6.0 overs (36 balls) for 1 wicket -> NRR denominator is actual 6.0 overs (36 balls) = 10.17 RPO
+  const inn2 = {
+    ...createInitialInnings(bFull, aFull, bLin, aLin, mode),
+    runs: 61,
+    wickets: 1,
+    ballsBowled: 36,
+  };
+  const table = calculatePointsTable(
+    [aFull, bFull],
+    [
+      {
+        id: 'm1',
+        stage: 'LEAGUE',
+        label: 'Match 1',
+        homeFranchiseId: aFull.id,
+        awayFranchiseId: bFull.id,
+        completed: true,
+        winnerId: bFull.id,
+        resultSummary: 'Won by 3 wickets',
+        innings1: inn1,
+        innings2: inn2,
+      },
+    ],
+  );
+  const rowA = table.find((r) => r.franchiseId === aFull.id)!;
+  const rowB = table.find((r) => r.franchiseId === bFull.id)!;
+  assert.equal(rowA.ballsFaced, 72);
+  assert.equal(rowB.ballsBowled, 72);
+  assert.equal(rowB.ballsFaced, 36);
+  assert.ok(rowB.nrr > 5.0);
+  assert.ok(rowA.nrr < -5.0);
 });
 

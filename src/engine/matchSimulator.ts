@@ -251,14 +251,23 @@ export function createInitialInnings(
   bowlingLineup: MatchLineup,
   mode: GameModeSpec,
 ): InningsState {
-  // Strictly preserve user-arranged batting order in `battingLineup.playingIds`
+  const seenBat = new Set<string>();
   const batPlayers = battingLineup.playingIds
     .map((id) => battingFranchise.squad.find((s) => s.player.id === id)?.player)
-    .filter((p): p is Player => Boolean(p));
+    .filter((p): p is Player => {
+      if (!p || seenBat.has(p.id)) return false;
+      seenBat.add(p.id);
+      return true;
+    });
 
+  const seenBowl = new Set<string>();
   const bowlPlayersAll = bowlingLineup.playingIds
     .map((id) => bowlingFranchise.squad.find((s) => s.player.id === id)?.player)
-    .filter((p): p is Player => Boolean(p));
+    .filter((p): p is Player => {
+      if (!p || seenBowl.has(p.id)) return false;
+      seenBowl.add(p.id);
+      return true;
+    });
 
   const resolvedDesignatedWkId =
     bowlingLineup.designatedWkId ??
@@ -328,6 +337,11 @@ export function createInitialInnings(
     impactSubInName: null,
     impactSubOutId: null,
     impactSubOutName: null,
+    bowlingImpactSubUsed: false,
+    bowlingImpactSubInId: null,
+    bowlingImpactSubInName: null,
+    bowlingImpactSubOutId: null,
+    bowlingImpactSubOutName: null,
     currentOverBalls: [],
     currentOverRuns: 0,
     currentOverWickets: 0,
@@ -443,11 +457,20 @@ export function validateImpactSubSwap(
   teamLineup: MatchLineup,
   teamFranchise: Franchise,
   mode: GameModeSpec,
+  matchImpactUsedFranchiseIds: string[] = [],
 ): ImpactSwapValidation {
-  if (innings.impactSubUsed && teamSide === 'BATTING') {
-    return { allowed: false, reason: 'Batting Impact Sub already used this innings.' };
+  if (
+    matchImpactUsedFranchiseIds.includes(teamFranchise.id) ||
+    (teamSide === 'BATTING' && innings.impactSubUsed) ||
+    (teamSide === 'BOWLING' && innings.bowlingImpactSubUsed)
+  ) {
+    return {
+      allowed: false,
+      reason: 'Impact Sub already used by this team in this match.',
+    };
   }
 
+  // Exclusion Lock 1: Permanent Season Captain
   if (teamFranchise.captainId && replacePlayerId === teamFranchise.captainId) {
     return {
       allowed: false,
@@ -455,7 +478,19 @@ export function validateImpactSubSwap(
     };
   }
 
-  const activePlayers = teamLineup.playingIds
+  const activeIds =
+    teamSide === 'BATTING'
+      ? innings.battingCard.filter((b) => !b.subbedOut).map((b) => b.playerId)
+      : innings.bowlingCard.filter((b) => !b.subbedOut).map((b) => b.playerId);
+
+  if (activeIds.includes(subPlayer.id)) {
+    return {
+      allowed: false,
+      reason: `${subPlayer.name} is already active in the playing lineup.`,
+    };
+  }
+
+  const activePlayers = activeIds
     .map((id) => getPlayerById(teamFranchise, id))
     .filter((p): p is Player => Boolean(p));
 
@@ -464,6 +499,23 @@ export function validateImpactSubSwap(
     return { allowed: false, reason: 'Selected player is not in active lineup.' };
   }
 
+  // Exclusion Lock 2: Designated Wicketkeeper (can only be replaced by another WK)
+  const effectiveDesignatedWkId =
+    (teamSide === 'BOWLING' ? innings.designatedWkId : null) ??
+    teamLineup.designatedWkId;
+  if (
+    effectiveDesignatedWkId &&
+    replacePlayerId === effectiveDesignatedWkId &&
+    subPlayer.role !== 'WK'
+  ) {
+    return {
+      allowed: false,
+      reason:
+        'Designated Wicketkeeper can only be substituted by another Wicketkeeper (WK).',
+    };
+  }
+
+  // Dual Overseas Match-Day Cap check across currently active players
   const currentOvs = activePlayers.filter((p) => p.isOverseas).length;
   const nextOvs =
     currentOvs - (outgoing.isOverseas ? 1 : 0) + (subPlayer.isOverseas ? 1 : 0);
@@ -474,30 +526,21 @@ export function validateImpactSubSwap(
     };
   }
 
-  if (teamSide === 'BOWLING') {
-    const bowlLine = innings.bowlingCard.find((b) => b.playerId === replacePlayerId);
+  // Note: Bowlers who have completed their 3-over quota and dismissed/batted batters
+  // are explicitly eligible to be subbed out with zero warning or error.
+  // Only batters actively batting at the crease (not out) are locked.
+  if (teamSide === 'BATTING') {
+    const batIdx = innings.battingCard.findIndex(
+      (b) => b.playerId === replacePlayerId && !b.subbedOut,
+    );
     if (
-      bowlLine &&
-      bowlLine.oversBalls >= mode.maxOversPerBowler * 6 &&
-      subPlayer.role === 'BOWL'
+      batIdx >= 0 &&
+      !innings.battingCard[batIdx].out &&
+      (batIdx === innings.strikerIndex || batIdx === innings.nonStrikerIndex)
     ) {
       return {
         allowed: false,
-        reason: `${outgoing.name} already bowled full ${mode.maxOversPerBowler}-over quota.`,
-      };
-    }
-  } else {
-    const batIdx = innings.battingCard.findIndex((b) => b.playerId === replacePlayerId);
-    if (batIdx === innings.strikerIndex || batIdx === innings.nonStrikerIndex) {
-      return {
-        allowed: false,
-        reason: `Cannot replace ${outgoing.name} while batting at the crease.`,
-      };
-    }
-    if (batIdx >= 0 && innings.battingCard[batIdx].out) {
-      return {
-        allowed: false,
-        reason: `Cannot replace ${outgoing.name} after they have been dismissed.`,
+        reason: `Cannot replace ${outgoing.name} while actively batting at the crease.`,
       };
     }
   }
@@ -512,7 +555,13 @@ export function applyInteractiveBattingImpactSub(
 ): InningsState {
   if (innings.impactSubUsed) return innings;
   const nextCard = innings.battingCard.map((b) => ({ ...b }));
-  const outIdx = nextCard.findIndex((b) => b.playerId === replacePlayerId);
+  if (nextCard.some((b) => b.playerId === subPlayer.id && !b.subbedOut)) {
+    return innings;
+  }
+
+  const outIdx = nextCard.findIndex(
+    (b) => b.playerId === replacePlayerId && !b.subbedOut,
+  );
   const subOutName = outIdx >= 0 ? nextCard[outIdx].name : 'Bench Slot';
 
   const newLine: BattingLine = {
@@ -530,7 +579,13 @@ export function applyInteractiveBattingImpactSub(
   };
 
   if (outIdx >= 0) {
-    nextCard[outIdx] = newLine;
+    if (nextCard[outIdx].balls > 0 || nextCard[outIdx].out) {
+      // Preserve dismissed/batted batter's scorecard record while removing them from remaining active roster
+      nextCard[outIdx].subbedOut = true;
+      nextCard.push(newLine);
+    } else {
+      nextCard[outIdx] = newLine;
+    }
   } else {
     nextCard.push(newLine);
   }
@@ -571,30 +626,53 @@ export function applyInteractiveBowlingImpactSub(
   subPlayer: Player,
   replacePlayerId: string,
 ): InningsState {
+  if (innings.bowlingImpactSubUsed) return innings;
   const nextBowl = innings.bowlingCard.map((b) => ({ ...b }));
-  const outIdx = nextBowl.findIndex((b) => b.playerId === replacePlayerId);
+  if (nextBowl.some((b) => b.playerId === subPlayer.id && !b.subbedOut)) {
+    return innings;
+  }
+
+  const outIdx = nextBowl.findIndex(
+    (b) => b.playerId === replacePlayerId && !b.subbedOut,
+  );
   const subOutName = outIdx >= 0 ? nextBowl[outIdx].name : 'Fielder';
+  const replacingDesignatedWk = Boolean(
+    outIdx >= 0 &&
+      (nextBowl[outIdx].isDesignatedWk ||
+        replacePlayerId === innings.designatedWkId),
+  );
 
   const newBowler: BowlingLine = {
     playerId: subPlayer.id,
     name: subPlayer.name,
     role: subPlayer.role,
     isOverseas: subPlayer.isOverseas,
-    isDesignatedWk: false,
+    isDesignatedWk: replacingDesignatedWk || subPlayer.role === 'WK',
     oversBalls: 0,
     maidens: 0,
     runsConceded: 0,
     wickets: 0,
   };
 
-  if (outIdx >= 0 && nextBowl[outIdx].oversBalls === 0) {
+  let insertedIdx = -1;
+  if (
+    outIdx >= 0 &&
+    nextBowl[outIdx].oversBalls === 0 &&
+    !nextBowl[outIdx].isDesignatedWk
+  ) {
     nextBowl[outIdx] = newBowler;
+    insertedIdx = outIdx;
   } else {
     if (outIdx >= 0) {
       nextBowl[outIdx].subbedOut = true;
     }
     nextBowl.push(newBowler);
+    insertedIdx = nextBowl.length - 1;
   }
+
+  const nextDesignatedWkId = replacingDesignatedWk
+    ? subPlayer.id
+    : innings.designatedWkId;
 
   const overDisplay = Math.floor(innings.ballsBowled / 6);
   const ballDisplay = innings.ballsBowled % 6;
@@ -615,10 +693,62 @@ export function applyInteractiveBowlingImpactSub(
     impactTriggeredText: subMsg,
   };
 
-  return {
+  const interimInnings: InningsState = {
     ...innings,
+    designatedWkId: nextDesignatedWkId,
     bowlingCard: nextBowl,
+    bowlingImpactSubUsed: true,
+    bowlingImpactSubInId: subPlayer.id,
+    bowlingImpactSubInName: subPlayer.name,
+    bowlingImpactSubOutId: replacePlayerId,
+    bowlingImpactSubOutName: subOutName,
     events: [noticeEvent, ...innings.events].slice(0, 120),
+  };
+
+  // If the current selected bowler was replaced, immediately switch currentBowlerIndex to incoming bowler (if eligible) or auto-pick
+  if (outIdx === innings.currentBowlerIndex) {
+    const canBowlNow =
+      !newBowler.isDesignatedWk &&
+      newBowler.role !== 'WK' &&
+      subPlayer.id !== nextDesignatedWkId &&
+      insertedIdx >= 0;
+    interimInnings.currentBowlerIndex = canBowlNow
+      ? insertedIdx
+      : pickAutoEligibleBowlerIndex(interimInnings);
+  }
+
+  return interimInnings;
+}
+
+export function syncLineupAfterImpactSub(
+  lineup: MatchLineup,
+  inn: InningsState,
+  franchise: Franchise,
+): MatchLineup {
+  const inId =
+    inn.battingFranchiseId === franchise.id
+      ? inn.impactSubInId
+      : inn.bowlingImpactSubInId;
+  const outId =
+    inn.battingFranchiseId === franchise.id
+      ? inn.impactSubOutId
+      : inn.bowlingImpactSubOutId;
+  if (!inId || !outId) return lineup;
+  const subPlayer = getPlayerById(franchise, inId);
+  const nextPlaying = lineup.playingIds.some((id) => id === outId)
+    ? lineup.playingIds.map((id) => (id === outId ? inId : id))
+    : lineup.playingIds.includes(inId)
+      ? lineup.playingIds
+      : [...lineup.playingIds, inId];
+  const nextDesignatedWkId =
+    lineup.designatedWkId === outId && subPlayer?.role === 'WK'
+      ? inId
+      : lineup.designatedWkId;
+  return {
+    ...lineup,
+    playingIds: nextPlaying,
+    designatedWkId: nextDesignatedWkId,
+    namedSubIds: lineup.namedSubIds.filter((id) => id !== inId),
   };
 }
 
@@ -666,49 +796,53 @@ export function simulateNextBall(
 
   if (shouldTriggerAutoImpact && subCandidateId) {
     const impactPlayer = getPlayerById(battingFranchise, subCandidateId);
-    if (impactPlayer) {
+    const alreadyInCard = impactPlayer
+      ? next.battingCard.some((b) => b.playerId === impactPlayer.id && !b.subbedOut)
+      : true;
+    if (impactPlayer && !alreadyInCard) {
       let outIdx = -1;
       for (let i = next.battingCard.length - 1; i >= 0; i--) {
         const candidateId = next.battingCard[i].playerId;
+        const isWkViolation =
+          candidateId === battingLineup.designatedWkId &&
+          impactPlayer.role !== 'WK';
         if (
           i !== next.strikerIndex &&
           i !== next.nonStrikerIndex &&
           !next.battingCard[i].out &&
+          !next.battingCard[i].subbedOut &&
           next.battingCard[i].balls === 0 &&
-          candidateId !== battingFranchise.captainId
+          candidateId !== battingFranchise.captainId &&
+          !isWkViolation
         ) {
           outIdx = i;
           break;
         }
       }
-      const subOutId = outIdx >= 0 ? next.battingCard[outIdx].playerId : null;
-      const subOutName =
-        outIdx >= 0 ? next.battingCard[outIdx].name : 'Tactical Bench Slot';
-      const newLine: BattingLine = {
-        playerId: impactPlayer.id,
-        name: impactPlayer.name,
-        role: impactPlayer.role,
-        isOverseas: impactPlayer.isOverseas,
-        runs: 0,
-        balls: 0,
-        fours: 0,
-        sixes: 0,
-        out: false,
-        dismissalText: 'not out',
-        isImpactSubIn: true,
-      };
       if (outIdx >= 0) {
+        const subOutId = next.battingCard[outIdx].playerId;
+        const subOutName = next.battingCard[outIdx].name;
+        const newLine: BattingLine = {
+          playerId: impactPlayer.id,
+          name: impactPlayer.name,
+          role: impactPlayer.role,
+          isOverseas: impactPlayer.isOverseas,
+          runs: 0,
+          balls: 0,
+          fours: 0,
+          sixes: 0,
+          out: false,
+          dismissalText: 'not out',
+          isImpactSubIn: true,
+        };
         next.battingCard[outIdx] = newLine;
-      } else {
-        next.battingCard.push(newLine);
-        next.maxWickets = Math.max(next.maxWickets, next.battingCard.length - 1);
+        next.impactSubUsed = true;
+        next.impactSubInId = impactPlayer.id;
+        next.impactSubInName = impactPlayer.name;
+        next.impactSubOutId = subOutId;
+        next.impactSubOutName = subOutName;
+        impactTriggeredText = `IMPACT SUB: ${impactPlayer.name} replaces ${subOutName}`;
       }
-      next.impactSubUsed = true;
-      next.impactSubInId = impactPlayer.id;
-      next.impactSubInName = impactPlayer.name;
-      next.impactSubOutId = subOutId;
-      next.impactSubOutName = subOutName;
-      impactTriggeredText = `IMPACT SUB: ${impactPlayer.name} replaces ${subOutName}`;
     }
   }
 
@@ -860,7 +994,11 @@ export function simulateNextBall(
 
   if (isWicket && next.wickets < next.maxWickets) {
     const nextBatterIdx = next.battingCard.findIndex(
-      (b, idx) => !b.out && idx !== next.strikerIndex && idx !== next.nonStrikerIndex,
+      (b, idx) =>
+        !b.out &&
+        !b.subbedOut &&
+        idx !== next.strikerIndex &&
+        idx !== next.nonStrikerIndex,
     );
     if (nextBatterIdx >= 0) {
       next.strikerIndex = nextBatterIdx;

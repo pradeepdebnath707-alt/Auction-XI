@@ -38,8 +38,26 @@ export function findOfficialFranchise(
   );
 }
 
+export const LAKHS_PER_CR = 100;
+
+export function toLakhs(valCr: number): number {
+  return Math.round(valCr * LAKHS_PER_CR);
+}
+
+export function fromLakhs(lakhs: number): number {
+  return Math.round(lakhs) / LAKHS_PER_CR;
+}
+
+export function addCr(aCr: number, bCr: number): number {
+  return fromLakhs(toLakhs(aCr) + toLakhs(bCr));
+}
+
+export function subCr(aCr: number, bCr: number): number {
+  return fromLakhs(toLakhs(aCr) - toLakhs(bCr));
+}
+
 export function roundCr(val: number): number {
-  return Math.round(val * 100) / 100;
+  return fromLakhs(toLakhs(val));
 }
 
 export function formatCr(val: number): string {
@@ -47,9 +65,9 @@ export function formatCr(val: number): string {
 }
 
 export function getBidIncrement(currentBidCr: number): number {
-  const b = roundCr(currentBidCr);
-  if (b < 1.0) return 0.1;
-  if (b < 5.0) return 0.25;
+  const lakhs = toLakhs(currentBidCr);
+  if (lakhs < 100) return 0.1;
+  if (lakhs < 500) return 0.25;
   return 0.5;
 }
 
@@ -60,7 +78,7 @@ export function getNextBidAmount(
   if (!highestBidderId) {
     return roundCr(currentBidCr);
   }
-  return roundCr(currentBidCr + getBidIncrement(currentBidCr));
+  return addCr(currentBidCr, getBidIncrement(currentBidCr));
 }
 
 export function getOverseasCount(franchise: Franchise): number {
@@ -145,16 +163,16 @@ export function validateBid(
     0,
     mode.minSquadSize - (franchise.squad.length + 1),
   );
-  const reserveRequired = roundCr(remainingMandatorySlotsAfterThis * 0.2);
-  const purseAfterBid = roundCr(franchise.purseRemainingCr - nextBidCr);
+  const reserveRequiredLakhs = remainingMandatorySlotsAfterThis * 20;
+  const purseAfterBidLakhs = toLakhs(franchise.purseRemainingCr) - toLakhs(nextBidCr);
 
-  if (purseAfterBid < 0) {
+  if (purseAfterBidLakhs < 0) {
     return { allowed: false, reason: 'Insufficient purse' };
   }
-  if (purseAfterBid < reserveRequired) {
+  if (purseAfterBidLakhs < reserveRequiredLakhs) {
     return {
       allowed: false,
-      reason: `Must keep ${formatCr(reserveRequired)} for ${remainingMandatorySlotsAfterThis} slots`,
+      reason: `Must keep ${formatCr(fromLakhs(reserveRequiredLakhs))} for ${remainingMandatorySlotsAfterThis} slots`,
     };
   }
   return { allowed: true, reason: null };
@@ -397,7 +415,7 @@ export function selectAuctionDeckMode(
 ): AuctionState {
   const mode = resolveModeSpec(config);
   if (deckMode === 'BALANCED_SHUFFLE') {
-    const { deck, remainingPool, spec } = buildDynamicBalancedDeck(
+    const { deck, spec } = buildDynamicBalancedDeck(
       config,
       overrideDeckConfig,
       rng,
@@ -407,7 +425,7 @@ export function selectAuctionDeckMode(
       deckMode: 'BALANCED_SHUFFLE',
       balancedDeckSpec: spec,
       pool: deck,
-      deferredSetPlayers: remainingPool,
+      deferredSetPlayers: [],
       unsoldPool: [],
       isAcceleratedRound: false,
       activeSet: 'BALANCED_SHUFFLE',
@@ -468,7 +486,7 @@ export function anyTeamHasOpenSlotsAndPurse(
   mode: GameModeSpec,
 ): boolean {
   return franchises.some(
-    (f) => f.squad.length < mode.maxSquadSize && f.purseRemainingCr >= 0.2,
+    (f) => f.squad.length < mode.maxSquadSize && toLakhs(f.purseRemainingCr) >= 20,
   );
 }
 
@@ -686,13 +704,17 @@ export function resolveCurrentLot(
 
   if (auction.highestBidderId) {
     const winner = franchises.find((f) => f.id === auction.highestBidderId);
-    if (winner) {
+    const alreadyOwned = franchises.some((f) =>
+      f.squad.some((s) => s.player.id === player.id),
+    );
+    if (winner && !alreadyOwned) {
+      const priceCr = roundCr(auction.currentBidCr);
       updatedFranchises = franchises.map((f) =>
         f.id === winner.id
           ? {
               ...f,
-              purseRemainingCr: roundCr(f.purseRemainingCr - auction.currentBidCr),
-              squad: [...f.squad, { player, boughtPriceCr: auction.currentBidCr }],
+              purseRemainingCr: subCr(f.purseRemainingCr, priceCr),
+              squad: [...f.squad, { player, boughtPriceCr: priceCr }],
             }
           : f,
       );
@@ -700,12 +722,14 @@ export function resolveCurrentLot(
         player,
         franchiseId: winner.id,
         franchiseName: winner.name,
-        priceCr: auction.currentBidCr,
+        priceCr,
         sold: true,
         viaBotResolution,
       };
     } else {
-      updatedUnsoldPool.push(player);
+      if (!auction.isAcceleratedRound && !alreadyOwned) {
+        updatedUnsoldPool.push(player);
+      }
       soldEntry = {
         player,
         franchiseId: null,
@@ -736,7 +760,7 @@ export function resolveCurrentLot(
   if (allFull) {
     const finalFranchises = topUpShortSquads(
       updatedFranchises,
-      [...auction.pool, ...auction.deferredSetPlayers, ...updatedUnsoldPool],
+      [...auction.pool, ...updatedUnsoldPool],
       nextLog,
       mode,
     );
@@ -754,36 +778,8 @@ export function resolveCurrentLot(
   }
 
   if (nextIndex >= auction.pool.length) {
-    // If Balanced Shuffle Deck finished and any franchise still has unfilled mandatory slots,
-    // automatically proceed to the remaining Set-Wise sequence first (before Unsold Recall).
-    if (
-      !auction.isAcceleratedRound &&
-      auction.activeSet === 'BALANCED_SHUFFLE' &&
-      auction.deferredSetPlayers.length > 0 &&
-      !allSquadsMeetMinimum(updatedFranchises, mode)
-    ) {
-      const nextDeferred = auction.deferredSetPlayers;
-      return {
-        nextAuction: {
-          ...auction,
-          pool: nextDeferred,
-          deferredSetPlayers: [],
-          unsoldPool: updatedUnsoldPool,
-          isAcceleratedRound: false,
-          activeSet: nextDeferred[0].auctionSet,
-          currentIndex: 0,
-          currentBidCr: nextDeferred[0].basePriceCr,
-          highestBidderId: null,
-          skippedByFranchiseIds: [],
-          skippedSetByFranchiseIds: [],
-          secondsRemaining: mode.bidTimerSeconds,
-          soldLog: nextLog,
-          status: 'SET_PREVIEW',
-        },
-        nextFranchises: updatedFranchises,
-      };
-    }
-
+    // Exclusive routing: BALANCED_SHUFFLE routes directly & exclusively to UNSOLD_RECALL
+    // (never overflowing into standard sets), and SET_WISE concludes via UNSOLD_RECALL.
     if (
       !auction.isAcceleratedRound &&
       updatedUnsoldPool.length > 0 &&
@@ -797,6 +793,7 @@ export function resolveCurrentLot(
         nextAuction: {
           ...auction,
           pool: accelPool,
+          deferredSetPlayers: [],
           unsoldPool: [],
           isAcceleratedRound: true,
           activeSet: 'UNSOLD_RECALL',
@@ -871,25 +868,31 @@ function topUpShortSquads(
   mode: GameModeSpec,
 ): Franchise[] {
   const soldIds = new Set(soldLog.filter((s) => s.sold).map((s) => s.player.id));
+  const usedIds = new Set<string>();
+  for (const f of franchises) {
+    for (const s of f.squad) {
+      usedIds.add(s.player.id);
+    }
+  }
   const combinedCurated: Player[] = [];
   const seen = new Set<string>();
   for (const p of [...pool, ...loadCuratedPlayers()]) {
-    if (!seen.has(p.id) && !soldIds.has(p.id)) {
+    if (!seen.has(p.id) && !soldIds.has(p.id) && !usedIds.has(p.id)) {
       seen.add(p.id);
       combinedCurated.push(p);
     }
   }
-  const usedIds = new Set<string>();
 
   return franchises.map((f) => {
     let updated = { ...f, squad: [...f.squad] };
 
     const addPlayer = (candidate: Player) => {
+      if (usedIds.has(candidate.id)) return;
       usedIds.add(candidate.id);
-      const price = Math.min(0.2, updated.purseRemainingCr);
+      const price = fromLakhs(Math.min(20, toLakhs(updated.purseRemainingCr)));
       updated = {
         ...updated,
-        purseRemainingCr: roundCr(Math.max(0, updated.purseRemainingCr - price)),
+        purseRemainingCr: Math.max(0, subCr(updated.purseRemainingCr, price)),
         squad: [...updated.squad, { player: candidate, boughtPriceCr: price }],
       };
     };

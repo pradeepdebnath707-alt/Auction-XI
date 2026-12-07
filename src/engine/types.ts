@@ -578,6 +578,11 @@ export interface InningsState {
   impactSubInName: string | null;
   impactSubOutId: string | null;
   impactSubOutName: string | null;
+  bowlingImpactSubUsed?: boolean;
+  bowlingImpactSubInId?: string | null;
+  bowlingImpactSubInName?: string | null;
+  bowlingImpactSubOutId?: string | null;
+  bowlingImpactSubOutName?: string | null;
   currentOverBalls: string[];
   currentOverRuns: number;
   currentOverWickets: number;

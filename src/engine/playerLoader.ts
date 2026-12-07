@@ -29,7 +29,15 @@ function popularityRankScore(p: Player): number {
 }
 
 export function loadCuratedPlayers(): Player[] {
-  return rawPlayers as Player[];
+  const seen = new Set<string>();
+  const unique: Player[] = [];
+  for (const player of rawPlayers as Player[]) {
+    if (!seen.has(player.id)) {
+      seen.add(player.id);
+      unique.push(player);
+    }
+  }
+  return unique;
 }
 
 export function filterAndDeduplicatePlayers(
@@ -224,6 +232,7 @@ export function computeBalancedDeckSpec(
  * Builds the mode-aware, team-scaled Balanced Shuffle Deck:
  * Prioritizes config.selectedEras first and pulls top popular star players matching each
  * role/bowling-style count from curated players.json, shuffled into a single unified deck.
+ * Balanced Shuffle Deck is strictly exclusive: never queues standard sets (`remainingPool: []`).
  */
 export function buildDynamicBalancedDeck(
   config: RoomConfig,
@@ -273,16 +282,7 @@ export function buildDynamicBalancedDeck(
 
   const deck = shuffleWithinSet([...wks, ...bats, ...alls, ...paces, ...spins], rng);
 
-  // Remaining players ordered by Sets in case any team has unfilled mandatory slots afterwards
-  const groupedRemaining = groupPlayersByAuctionSet(
-    eraStars.filter((p) => !used.has(p.id)),
-  );
-  const remainingPool: Player[] = [];
-  for (const setId of AUCTION_SET_ORDER) {
-    remainingPool.push(...shuffleWithinSet(groupedRemaining[setId], rng));
-  }
-
-  return { deck, remainingPool, spec };
+  return { deck, remainingPool: [], spec };
 }
 
 export function getSetPlayersPreview(
@@ -295,7 +295,16 @@ export function getSetPlayersPreview(
       ? auctionPool
       : auctionPool.filter((p) => p.auctionSet === activeSet);
 
-  return [...inSet].sort(
+  const seen = new Set<string>();
+  const unique: Player[] = [];
+  for (const p of inSet) {
+    if (!seen.has(p.id)) {
+      seen.add(p.id);
+      unique.push(p);
+    }
+  }
+
+  return unique.sort(
     (a, b) => b.basePriceCr - a.basePriceCr || a.name.localeCompare(b.name),
   );
 }

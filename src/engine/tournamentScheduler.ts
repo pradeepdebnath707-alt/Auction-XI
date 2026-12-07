@@ -4,6 +4,7 @@ import {
   createInitialInnings,
   decideBotToss,
   simulateFullInnings,
+  syncLineupAfterImpactSub,
 } from './matchSimulator';
 import {
   Franchise,
@@ -274,11 +275,22 @@ export function simulateFixtureInstant(
     rng,
   );
 
+  const syncedSecondLineup = syncLineupAfterImpactSub(
+    secondLineup,
+    inn1,
+    secondTeam,
+  );
+  const syncedFirstLineup = syncLineupAfterImpactSub(
+    firstLineup,
+    inn1,
+    firstTeam,
+  );
+
   const inn2Init = createInitialInnings(
     secondTeam,
     firstTeam,
-    secondLineup,
-    firstLineup,
+    syncedSecondLineup,
+    syncedFirstLineup,
     mode,
   );
   const inn2 = simulateFullInnings(
@@ -286,7 +298,7 @@ export function simulateFixtureInstant(
     2,
     secondTeam,
     firstTeam,
-    secondLineup,
+    syncedSecondLineup,
     inn1.runs + 1,
     rng,
   );

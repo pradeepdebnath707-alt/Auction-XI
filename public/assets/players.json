@@ -195,14 +195,14 @@
       "runs": 1894,
       "strikeRate": 166.1,
       "wickets": 201,
-      "economy": 6.71,
+      "economy": 5.71,
       "catches": 33
     },
     "hiddenEngine": {
       "hittingRate": 0.68,
       "boundaryBias": 0.95,
       "wicketAccuracy": 0.81,
-      "economyControl": 0.98,
+      "economyControl": 0.99,
       "fieldingImpact": 0.73
     }
   },
@@ -399,7 +399,7 @@
     "hiddenEngine": {
       "hittingRate": 0.19,
       "boundaryBias": 0.26,
-      "wicketAccuracy": 0.92,
+      "wicketAccuracy": 0.97,
       "economyControl": 0.85,
       "fieldingImpact": 0.71
     },

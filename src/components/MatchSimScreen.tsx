@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeftRight,
   FastForward,
@@ -24,6 +24,7 @@ import {
   selectNextBowler,
   simulateFullInnings,
   simulateNextBall,
+  syncLineupAfterImpactSub,
   validateImpactSubSwap,
 } from '../engine/matchSimulator';
 import {
@@ -88,10 +89,14 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
       : homeFranchise;
   const secondBattingTeam =
     firstBattingTeam.id === homeFranchise.id ? awayFranchise : homeFranchise;
-  const firstBattingLineup =
-    firstBattingTeam.id === homeFranchise.id ? homeLineup : awayLineup;
-  const secondBattingLineup =
-    secondBattingTeam.id === homeFranchise.id ? homeLineup : awayLineup;
+
+  const [lineupMap, setLineupMap] = useState<Record<string, MatchLineup>>(() => ({
+    [homeFranchise.id]: homeLineup,
+    [awayFranchise.id]: awayLineup,
+  }));
+
+  const firstBattingLineup = lineupMap[firstBattingTeam.id] ?? homeLineup;
+  const secondBattingLineup = lineupMap[secondBattingTeam.id] ?? awayLineup;
 
   const [inningsNum, setInningsNum] = useState<1 | 2>(1);
   const [scorecardTab, setScorecardTab] = useState<1 | 2>(1);
@@ -99,8 +104,8 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
     createInitialInnings(
       firstBattingTeam,
       secondBattingTeam,
-      firstBattingLineup,
-      secondBattingLineup,
+      firstBattingTeam.id === homeFranchise.id ? homeLineup : awayLineup,
+      secondBattingTeam.id === homeFranchise.id ? homeLineup : awayLineup,
       mode,
     ),
   );
@@ -121,6 +126,15 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
   const [subInId, setSubInId] = useState<string>('');
   const [subOutId, setSubOutId] = useState<string>('');
   const [subError, setSubError] = useState<string | null>(null);
+
+  const impactUsedFranchiseIds = useMemo(() => {
+    const used = new Set<string>();
+    if (innings1.impactSubUsed) used.add(innings1.battingFranchiseId);
+    if (innings1.bowlingImpactSubUsed) used.add(innings1.bowlingFranchiseId);
+    if (innings2?.impactSubUsed) used.add(innings2.battingFranchiseId);
+    if (innings2?.bowlingImpactSubUsed) used.add(innings2.bowlingFranchiseId);
+    return Array.from(used);
+  }, [innings1, innings2]);
 
   const triggerMatchResult = (res: {
     winnerId: string | null;
@@ -160,14 +174,94 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
     .map((id) => userTeam.squad.find((s) => s.player.id === id)?.player)
     .filter((p): p is Player => Boolean(p));
 
+  const isInningsBreak =
+    !matchResult &&
+    inningsNum === 1 &&
+    isInningsComplete(innings1, null) &&
+    !innings2;
+
   const currentOverKey = `${inningsNum}_${Math.floor(activeInnings.ballsBowled / 6)}`;
   const awaitingBowlerPick =
     !matchResult &&
     !showSubModal &&
+    !isInningsBreak &&
     userSide === 'BOWLING' &&
     activeInnings.ballsBowled % 6 === 0 &&
     !isInningsComplete(activeInnings, target) &&
     pickedOverKey !== currentOverKey;
+
+  const startSecondInnings = (pauseForSub = false) => {
+    const syncedSecond = syncLineupAfterImpactSub(
+      secondBattingLineup,
+      innings1,
+      secondBattingTeam,
+    );
+    const syncedFirst = syncLineupAfterImpactSub(
+      firstBattingLineup,
+      innings1,
+      firstBattingTeam,
+    );
+    setLineupMap((prev) => ({
+      ...prev,
+      [secondBattingTeam.id]: syncedSecond,
+      [firstBattingTeam.id]: syncedFirst,
+    }));
+    const nextInn2 = createInitialInnings(
+      secondBattingTeam,
+      firstBattingTeam,
+      syncedSecond,
+      syncedFirst,
+      mode,
+    );
+    setInnings2(nextInn2);
+    setInningsNum(2);
+    setScorecardTab(2);
+    setPickedOverKey(null);
+    if (pauseForSub) {
+      setSpeed('PAUSED');
+      const nextSide: 'BATTING' | 'BOWLING' | null =
+        secondBattingTeam.id === userFranchiseId
+          ? 'BATTING'
+          : firstBattingTeam.id === userFranchiseId
+            ? 'BOWLING'
+            : null;
+      if (nextSide) {
+        const nextTeam = nextSide === 'BATTING' ? secondBattingTeam : firstBattingTeam;
+        const nextTeamLineup = nextSide === 'BATTING' ? syncedSecond : syncedFirst;
+        const nextSubs = nextTeamLineup.namedSubIds
+          .map((id) => nextTeam.squad.find((s) => s.player.id === id)?.player)
+          .filter((p): p is Player => Boolean(p));
+        const defaultIn = nextTeamLineup.primaryImpactId ?? nextSubs[0]?.id ?? '';
+        const defaultSubObj = nextSubs.find((p) => p.id === defaultIn);
+        setSubInId(defaultIn);
+        setSubError(null);
+        if (nextSide === 'BATTING') {
+          const candidateOut = nextInn2.battingCard.find(
+            (b, idx) =>
+              idx !== nextInn2.strikerIndex &&
+              idx !== nextInn2.nonStrikerIndex &&
+              !b.subbedOut &&
+              b.playerId !== nextTeam.captainId &&
+              (b.playerId !== nextTeamLineup.designatedWkId ||
+                defaultSubObj?.role === 'WK'),
+          );
+          setSubOutId(candidateOut?.playerId ?? '');
+        } else {
+          const candidateOut = nextInn2.bowlingCard.find(
+            (b) =>
+              !b.subbedOut &&
+              b.playerId !== nextTeam.captainId &&
+              (!(b.isDesignatedWk || b.playerId === nextInn2.designatedWkId) ||
+                defaultSubObj?.role === 'WK'),
+          );
+          setSubOutId(candidateOut?.playerId ?? '');
+        }
+        setShowSubModal(true);
+      }
+    } else {
+      setSpeed('1X');
+    }
+  };
 
   const handleSelectBowler = (bowlerId: string) => {
     const updated = selectNextBowler(activeInnings, bowlerId);
@@ -191,31 +285,42 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
   };
 
   const openTacticalSubModal = () => {
+    if (isInningsBreak) {
+      startSecondInnings(true);
+      return;
+    }
     setSpeed('PAUSED');
     setSubError(null);
     const defaultIn = userLineup.primaryImpactId ?? userSubs[0]?.id ?? '';
+    const defaultSubObj = userSubs.find((p) => p.id === defaultIn);
     setSubInId(defaultIn);
+
+    const effectiveWkId =
+      (userSide === 'BOWLING' ? activeInnings.designatedWkId : null) ??
+      userLineup.designatedWkId;
 
     if (userSide === 'BATTING') {
       const candidateOut = activeInnings.battingCard.find(
         (b, idx) =>
-          idx !== activeInnings.strikerIndex &&
-          idx !== activeInnings.nonStrikerIndex &&
-          !b.out &&
-          b.playerId !== userTeam.captainId,
+          !b.subbedOut &&
+          !(
+            !b.out &&
+            (idx === activeInnings.strikerIndex ||
+              idx === activeInnings.nonStrikerIndex)
+          ) &&
+          b.playerId !== userTeam.captainId &&
+          (b.playerId !== effectiveWkId || defaultSubObj?.role === 'WK'),
       );
       setSubOutId(candidateOut?.playerId ?? '');
     } else {
       const candidateOut = activeInnings.bowlingCard.find(
         (b) =>
-          !b.isDesignatedWk &&
           !b.subbedOut &&
-          b.oversBalls < mode.maxOversPerBowler * 6 &&
-          b.playerId !== userTeam.captainId,
+          b.playerId !== userTeam.captainId &&
+          (!(b.isDesignatedWk || b.playerId === effectiveWkId) ||
+            defaultSubObj?.role === 'WK'),
       );
-      setSubOutId(
-        candidateOut?.playerId ?? activeInnings.bowlingCard[0]?.playerId ?? '',
-      );
+      setSubOutId(candidateOut?.playerId ?? '');
     }
     setShowSubModal(true);
   };
@@ -236,6 +341,7 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
       userLineup,
       userTeam,
       mode,
+      impactUsedFranchiseIds,
     );
     if (!validation.allowed) {
       setSubError(validation.reason ?? 'Invalid substitution.');
@@ -252,6 +358,25 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
     } else {
       setInnings2(updatedInnings);
     }
+
+    setLineupMap((prev) => {
+      const curr = prev[userTeam.id] ?? userLineup;
+      return {
+        ...prev,
+        [userTeam.id]: {
+          ...curr,
+          playingIds: curr.playingIds.some((id) => id === subOutId)
+            ? curr.playingIds.map((id) => (id === subOutId ? incoming.id : id))
+            : [...curr.playingIds, incoming.id],
+          designatedWkId:
+            curr.designatedWkId === subOutId && incoming.role === 'WK'
+              ? incoming.id
+              : curr.designatedWkId,
+          namedSubIds: curr.namedSubIds.filter((id) => id !== incoming.id),
+        },
+      };
+    });
+
     soundFx.playBid();
     setShowSubModal(false);
     setSpeed('1X');
@@ -261,17 +386,7 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
     if (matchResult || showSubModal || awaitingBowlerPick) return;
     if (inningsNum === 1) {
       if (isInningsComplete(innings1, null)) {
-        const nextInn2 = createInitialInnings(
-          secondBattingTeam,
-          firstBattingTeam,
-          secondBattingLineup,
-          firstBattingLineup,
-          mode,
-        );
-        setInnings2(nextInn2);
-        setInningsNum(2);
-        setScorecardTab(2);
-        setPickedOverKey(null);
+        setSpeed('PAUSED');
         return;
       }
       const next = simulateNextBall(
@@ -289,6 +404,9 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
       else if (latest?.isBoundarySix) soundFx.playBoundary(true);
       else if (latest?.isBoundaryFour) soundFx.playBoundary(false);
       setInnings1(next);
+      if (isInningsComplete(next, null)) {
+        setSpeed('PAUSED');
+      }
     } else if (innings2) {
       if (isInningsComplete(innings2, target)) {
         const res = computeMatchResult(
@@ -338,13 +456,23 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
           firstBattingLineup,
           null,
         );
+    const syncedSecond = syncLineupAfterImpactSub(
+      secondBattingLineup,
+      finalInn1,
+      secondBattingTeam,
+    );
+    const syncedFirst = syncLineupAfterImpactSub(
+      firstBattingLineup,
+      finalInn1,
+      firstBattingTeam,
+    );
     const startInn2 =
       innings2 ??
       createInitialInnings(
         secondBattingTeam,
         firstBattingTeam,
-        secondBattingLineup,
-        firstBattingLineup,
+        syncedSecond,
+        syncedFirst,
         mode,
       );
     const finalInn2 = isInningsComplete(startInn2, finalInn1.runs + 1)
@@ -354,7 +482,7 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
           2,
           secondBattingTeam,
           firstBattingTeam,
-          secondBattingLineup,
+          syncedSecond,
           finalInn1.runs + 1,
         );
     setInnings1(finalInn1);
@@ -371,7 +499,13 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
   };
 
   useEffect(() => {
-    if (speed === 'PAUSED' || matchResult || showSubModal || awaitingBowlerPick) {
+    if (
+      speed === 'PAUSED' ||
+      matchResult ||
+      showSubModal ||
+      awaitingBowlerPick ||
+      isInningsBreak
+    ) {
       return;
     }
     const intervalMs = speed === '5X' ? 140 : 750;
@@ -449,11 +583,12 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
     });
   };
 
+  const userTeamUsedImpact = impactUsedFranchiseIds.includes(userFranchiseId);
   const canTriggerUserSub =
     !matchResult &&
     userSide !== null &&
     userSubs.length > 0 &&
-    !(userSide === 'BATTING' && activeInnings.impactSubUsed);
+    !userTeamUsedImpact;
 
   const displayInnings =
     scorecardTab === 2 && innings2 ? innings2 : innings1;
@@ -468,11 +603,14 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
       b.out ||
       b.isImpactSubIn ||
       (scorecardTab === inningsNum &&
+        !b.subbedOut &&
         (idx === displayInnings.strikerIndex ||
           idx === displayInnings.nonStrikerIndex)),
   );
   const yetToBat = displayInnings.battingCard.filter(
-    (b) => !activeAndDismissedBatters.some((shown) => shown.playerId === b.playerId),
+    (b) =>
+      !b.subbedOut &&
+      !activeAndDismissedBatters.some((shown) => shown.playerId === b.playerId),
   );
   const bowlersUsed = displayInnings.bowlingCard.filter(
     (bw, idx) =>
@@ -519,7 +657,13 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
               <div className="flex items-center gap-1 rounded-lg border border-white/10 bg-[#0B1021] p-1">
                 <button
                   type="button"
-                  onClick={() => setSpeed('1X')}
+                  onClick={() => {
+                    if (isInningsBreak) {
+                      startSecondInnings(false);
+                    } else {
+                      setSpeed('1X');
+                    }
+                  }}
                   className={`rounded-md px-3 py-1.5 text-xs font-bold ${
                     speed === '1X'
                       ? 'bg-[#00E5FF] text-[#0B1021]'
@@ -530,7 +674,12 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setSpeed('5X')}
+                  onClick={() => {
+                    if (isInningsBreak) {
+                      startSecondInnings(false);
+                    }
+                    setSpeed('5X');
+                  }}
                   className={`rounded-md px-3 py-1.5 text-xs font-bold ${
                     speed === '5X'
                       ? 'bg-[#D4AF37] text-[#0B1021]'
@@ -585,14 +734,23 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
               </div>
             </div>
 
-            {activeInnings.impactSubUsed && (
+            {(activeInnings.impactSubUsed || activeInnings.bowlingImpactSubUsed) && (
               <div className="text-right">
                 <div className="inline-flex items-center gap-1 text-xs font-semibold text-[#D4AF37]">
                   <Zap className="h-3.5 w-3.5" />
                   <span>Impact Sub Active</span>
                 </div>
                 <div className="text-xs text-slate-300">
-                  {activeInnings.impactSubInName} in
+                  {[
+                    activeInnings.impactSubInName
+                      ? `${activeInnings.impactSubInName} (Bat)`
+                      : null,
+                    activeInnings.bowlingImpactSubInName
+                      ? `${activeInnings.bowlingImpactSubInName} (Bowl)`
+                      : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
                 </div>
               </div>
             )}
@@ -612,6 +770,43 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
             {equationBannerText}
           </div>
         </section>
+
+        {isInningsBreak && (
+          <section
+            aria-label="Innings Break"
+            className="flex flex-wrap items-center justify-between gap-4 rounded-xl border-2 border-[#00E5FF]/60 bg-[#16203D] px-6 py-4"
+          >
+            <div>
+              <div className="text-xs font-bold uppercase tracking-wider text-[#00E5FF]">
+                Innings Break · 1st Innings Complete
+              </div>
+              <div className="font-display text-2xl font-bold text-white">
+                {secondBattingTeam.name} require {innings1.runs + 1} runs in{' '}
+                {mode.oversPerInnings} overs
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-3">
+              {canTriggerUserSub && (
+                <button
+                  type="button"
+                  onClick={() => startSecondInnings(true)}
+                  className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-[#D4AF37] bg-[#0B1021] px-4 py-2 text-xs font-bold text-[#D4AF37] hover:bg-[#D4AF37] hover:text-[#0B1021]"
+                >
+                  <ArrowLeftRight className="h-4 w-4" />
+                  <span>Tactical Impact Sub</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => startSecondInnings(false)}
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-[#D4AF37] px-5 py-2 text-sm font-bold text-[#0B1021] hover:bg-[#E5C454]"
+              >
+                <Play className="h-4 w-4 fill-current" />
+                <span>Start 2nd Innings</span>
+              </button>
+            </div>
+          </section>
+        )}
 
         {matchResult && roastBanner && !roastBanner.dismissed && (
           <section
@@ -717,10 +912,10 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
               <div className="flex flex-wrap items-center gap-2">
                 {displayStripSlots.map((slot, idx) => (
                   <span
-                    key={idx}
+                    key={`${currentOverKey}-${idx}-${slot.filled ? slot.label : 'empty'}`}
                     className={`inline-flex h-10 min-w-[2.5rem] items-center justify-center rounded-lg border px-2 font-mono-num text-sm font-extrabold ${
                       slot.filled
-                        ? ballBadgeStyle(slot.label)
+                        ? `animate-ball-pop ${ballBadgeStyle(slot.label)}`
                         : 'border-dashed border-white/15 bg-[#0B1021]/60 text-slate-600'
                     }`}
                   >
@@ -1011,14 +1206,26 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
                   Select Next Bowler
                 </h2>
               </div>
-              <button
-                type="button"
-                onClick={handleAutoSelectBowler}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#D4AF37] px-4 py-2 text-xs font-bold text-[#0B1021] hover:bg-[#E5C454]"
-              >
-                <Sparkles className="h-3.5 w-3.5" />
-                <span>Auto-Select Bowler</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                {canTriggerUserSub && (
+                  <button
+                    type="button"
+                    onClick={openTacticalSubModal}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#D4AF37] bg-[#0B1021] px-3.5 py-2 text-xs font-bold text-[#D4AF37] hover:bg-[#D4AF37] hover:text-[#0B1021]"
+                  >
+                    <ArrowLeftRight className="h-3.5 w-3.5" />
+                    <span>Tactical Impact Sub</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleAutoSelectBowler}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#D4AF37] px-4 py-2 text-xs font-bold text-[#0B1021] hover:bg-[#E5C454]"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  <span>Auto-Select Bowler</span>
+                </button>
+              </div>
             </div>
 
             <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
@@ -1085,7 +1292,7 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
                 Tactical Impact Substitution ({userSide})
               </h2>
               <p className="text-xs text-slate-400">
-                Choose which Designated Substitute enters and which Starting Player exits. Season Captain [C], active overseas cap ({mode.maxOverseasPlaying}), and bowler quota ({mode.maxOversPerBowler} ov) are enforced.
+                1 Impact Sub per team per match. Season Captain [C] is locked; Designated WK requires a WK sub. Used bowlers ({mode.maxOversPerBowler} ov done) &amp; dismissed batters are eligible.
               </p>
             </div>
 
@@ -1118,42 +1325,97 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
 
               <div>
                 <label className="block text-xs font-semibold uppercase tracking-wider text-[#D4AF37] mb-2">
-                  2. Starting Player Replaced
+                  2. Active Player Replaced (Max {mode.maxOverseasPlaying} Overseas)
                 </label>
-                <div className="grid grid-cols-1 gap-2 max-h-44 overflow-y-auto">
-                  {(userSide === 'BATTING'
-                    ? activeInnings.battingCard.map((b) => ({
-                        id: b.playerId,
-                        isCapt: b.playerId === userTeam.captainId,
-                        label: `${b.name}${b.playerId === userTeam.captainId ? ' [C - Locked]' : ''} (${b.role}${b.isOverseas ? ', OVS' : ''}) — ${b.out ? 'Out' : `${b.runs} runs`}`,
-                      }))
-                    : activeInnings.bowlingCard
-                        .filter((bw) => !bw.isDesignatedWk && !bw.subbedOut)
-                        .map((bw) => ({
-                          id: bw.playerId,
-                          isCapt: bw.playerId === userTeam.captainId,
-                          label: `${bw.name}${bw.playerId === userTeam.captainId ? ' [C - Locked]' : ''} (${bw.isOverseas ? 'OVS, ' : ''}${formatOvers(bw.oversBalls)} ov, ${bw.wickets} wkts)`,
-                        }))
-                  ).map((item) => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      disabled={item.isCapt}
-                      onClick={() => {
-                        setSubOutId(item.id);
-                        setSubError(null);
-                      }}
-                      className={`rounded-lg border px-3.5 py-2 text-left text-xs ${
-                        item.isCapt
-                          ? 'border-white/5 bg-[#0B1021]/40 text-slate-500 cursor-not-allowed'
-                          : subOutId === item.id
-                            ? 'border-[#D4AF37] bg-[#16203D] text-white font-bold'
-                            : 'border-white/10 bg-[#0B1021] text-slate-300'
-                      }`}
-                    >
-                      {item.label}
-                    </button>
-                  ))}
+                <div className="grid grid-cols-1 gap-2 max-h-48 overflow-y-auto">
+                  {(() => {
+                    const selectedIncoming = userSubs.find((p) => p.id === subInId);
+                    const effectiveWkId =
+                      (userSide === 'BOWLING' ? activeInnings.designatedWkId : null) ??
+                      userLineup.designatedWkId;
+
+                    const items =
+                      userSide === 'BATTING'
+                        ? activeInnings.battingCard
+                            .filter((b) => !b.subbedOut)
+                            .map((b) => {
+                              const idx = activeInnings.battingCard.findIndex(
+                                (row) => row.playerId === b.playerId && !row.subbedOut,
+                              );
+                              const isCapt = b.playerId === userTeam.captainId;
+                              const isAtCrease =
+                                !b.out &&
+                                (idx === activeInnings.strikerIndex ||
+                                  idx === activeInnings.nonStrikerIndex);
+                              const isWkLocked =
+                                b.playerId === effectiveWkId &&
+                                selectedIncoming?.role !== 'WK';
+                              const disabled = isCapt || isAtCrease || isWkLocked;
+                              const tag = isCapt
+                                ? ' [C - Locked]'
+                                : isAtCrease
+                                  ? ' [At Crease - Locked]'
+                                  : isWkLocked
+                                    ? ' [WK - Needs WK Sub]'
+                                    : b.playerId === effectiveWkId
+                                      ? ' [WK · Eligible]'
+                                      : b.out
+                                        ? ` [Out (${b.runs} R) · Eligible]`
+                                        : ' · Eligible';
+                              return {
+                                id: b.playerId,
+                                disabled,
+                                label: `${b.name} (${b.role}${b.isOverseas ? ', OVS' : ''})${tag}`,
+                              };
+                            })
+                        : activeInnings.bowlingCard
+                            .filter((bw) => !bw.subbedOut)
+                            .map((bw) => {
+                              const isCapt = bw.playerId === userTeam.captainId;
+                              const isWk =
+                                bw.isDesignatedWk || bw.playerId === effectiveWkId;
+                              const isWkLocked =
+                                isWk && selectedIncoming?.role !== 'WK';
+                              const quotaDone =
+                                bw.oversBalls >= mode.maxOversPerBowler * 6;
+                              const disabled = isCapt || isWkLocked;
+                              const tag = isCapt
+                                ? ' [C - Locked]'
+                                : isWkLocked
+                                  ? ' [WK - Needs WK Sub]'
+                                  : isWk
+                                    ? ' [WK · Eligible]'
+                                    : quotaDone
+                                      ? ' [Overs Done · Eligible]'
+                                      : ' · Eligible';
+                              return {
+                                id: bw.playerId,
+                                disabled,
+                                label: `${bw.name} (${bw.isOverseas ? 'OVS, ' : ''}${formatOvers(bw.oversBalls)} ov, ${bw.wickets} wkts)${tag}`,
+                              };
+                            });
+
+                    return items.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        disabled={item.disabled}
+                        onClick={() => {
+                          setSubOutId(item.id);
+                          setSubError(null);
+                        }}
+                        className={`rounded-lg border px-3.5 py-2 text-left text-xs ${
+                          item.disabled
+                            ? 'border-white/5 bg-[#0B1021]/40 text-slate-500 cursor-not-allowed'
+                            : subOutId === item.id
+                              ? 'border-[#D4AF37] bg-[#16203D] text-white font-bold'
+                              : 'border-white/10 bg-[#0B1021] text-slate-300'
+                        }`}
+                      >
+                        {item.label}
+                      </button>
+                    ));
+                  })()}
                 </div>
               </div>
             </div>
@@ -1173,7 +1435,7 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
                 type="button"
                 onClick={() => {
                   setShowSubModal(false);
-                  setSpeed('1X');
+                  if (!awaitingBowlerPick) setSpeed('1X');
                 }}
                 className="rounded-lg border border-white/15 bg-[#0B1021] px-4 py-2 text-xs font-semibold text-slate-300"
               >

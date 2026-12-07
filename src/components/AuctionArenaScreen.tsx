@@ -135,6 +135,7 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
     roundKey: false,
     caps: {},
   });
+  const lastTimerResolvedLotRef = useRef<string | null>(null);
 
   if (
     currentPlayer &&
@@ -218,9 +219,7 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
         ...auction,
         currentBidCr: nextBidAmount,
         highestBidderId: userFranchise.id,
-        skippedByFranchiseIds: auction.skippedByFranchiseIds.filter(
-          (id) => id !== userFranchise.id,
-        ),
+        skippedByFranchiseIds: [],
         secondsRemaining: Math.max(
           auction.secondsRemaining,
           Math.min(5, mode.bidTimerSeconds),
@@ -272,6 +271,7 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
   const handleSelectDeck = (deckMode: AuctionDeckMode) => {
     soundFx.playBid();
     setBannerText(null);
+    lastTimerResolvedLotRef.current = null;
     onUpdateState(
       selectAuctionDeckMode(
         auction,
@@ -286,6 +286,9 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
 
   const handleTimerExpiredResolution = () => {
     if (!currentPlayer || auction.status !== 'BIDDING') return;
+    const lotKey = `${auction.activeSet}:${auction.isAcceleratedRound ? 'R' : 'M'}:${auction.currentIndex}:${currentPlayer.id}`;
+    if (lastTimerResolvedLotRef.current === lotKey) return;
+    lastTimerResolvedLotRef.current = lotKey;
     const { nextAuction, nextFranchises } = resolveCurrentLot(
       auction,
       franchises,
@@ -298,6 +301,7 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
   const handleBeginSetBidding = () => {
     soundFx.playBid();
     setBannerText(null);
+    lastTimerResolvedLotRef.current = null;
     onUpdateState(beginAuctionSet(auction), franchises);
   };
 
@@ -348,6 +352,7 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
           ...currAuction,
           currentBidCr: nextAmt,
           highestBidderId: winner.id,
+          skippedByFranchiseIds: [],
         };
       }
       const res = resolveCurrentLot(currAuction, currFranchises, mode);
@@ -357,6 +362,10 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
     soundFx.playSoldConfirm();
     onUpdateState(currAuction, currFranchises);
   };
+
+  useEffect(() => {
+    lastTimerResolvedLotRef.current = null;
+  }, [auction.activeSet, auction.currentIndex, auction.isAcceleratedRound]);
 
   useEffect(() => {
     if (auction.status !== 'BIDDING') return;
@@ -392,6 +401,7 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
             ...auction,
             currentBidCr: decision.bidAmountCr,
             highestBidderId: decision.botId,
+            skippedByFranchiseIds: [],
             secondsRemaining: Math.max(
               auction.secondsRemaining,
               Math.min(4, mode.bidTimerSeconds),
@@ -624,7 +634,7 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
                     Balanced Shuffle Deck
                   </h2>
                   <p className="text-sm text-slate-200 leading-relaxed">
-                    Dynamically scaled for {mode.label} ({config.totalTeams} teams) with {balancedSpec.wkCount} Wicketkeepers locked. Customize the non-WK role balance below before shuffling into one unified deck.
+                    Dynamically scaled for {mode.label} ({config.totalTeams} teams) with {balancedSpec.wkCount} Wicketkeepers locked. Customize the non-WK role balance below; unsold lots route exclusively to Unsold Recall with no standard sets overflow.
                   </p>
                 </div>
 
@@ -675,7 +685,7 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
               </h1>
               <p className="text-sm text-slate-300 mt-1">
                 {auction.activeSet === 'BALANCED_SHUFFLE' && auction.balancedDeckSpec
-                  ? `${auction.balancedDeckSpec.wkCount} WK · ${auction.balancedDeckSpec.batCount} BAT · ${auction.balancedDeckSpec.allCount} ALL · ${auction.balancedDeckSpec.paceCount} PACE · ${auction.balancedDeckSpec.spinCount} SPIN — shuffled into one unified deck.`
+                  ? `${auction.balancedDeckSpec.wkCount} WK · ${auction.balancedDeckSpec.batCount} BAT · ${auction.balancedDeckSpec.allCount} ALL · ${auction.balancedDeckSpec.paceCount} PACE · ${auction.balancedDeckSpec.spinCount} SPIN — exclusive shuffled deck (no standard sets follow).`
                   : `${activeSetInfo.subtitle} Players arrive in randomized order within this set.`}
               </p>
             </div>
@@ -1011,25 +1021,85 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
                   </div>
                 </div>
 
-                <div className="text-right min-w-[120px]">
-                  <div className="text-xs uppercase tracking-wider text-slate-400">
-                    Bid Timer
+                <div className="flex items-center gap-3">
+                  <div className="text-right">
+                    <div className="text-xs uppercase tracking-wider text-slate-400">
+                      Bid Timer
+                    </div>
+                    <div
+                      className={`text-xs font-semibold ${
+                        auction.secondsRemaining <= 3
+                          ? 'text-rose-400'
+                          : auction.secondsRemaining <= 5
+                            ? 'text-[#D4AF37]'
+                            : 'text-[#00E5FF]'
+                      }`}
+                    >
+                      {auction.secondsRemaining <= 3
+                        ? 'Going Once...'
+                        : auction.secondsRemaining <= 5
+                          ? 'Closing Soon'
+                          : 'Bidding Open'}
+                    </div>
                   </div>
                   <div
-                    className={`font-mono-num text-3xl font-bold ${
-                      auction.secondsRemaining <= 3
-                        ? 'text-rose-400'
-                        : 'text-[#D4AF37]'
-                    }`}
+                    className="relative inline-flex h-14 w-14 items-center justify-center shrink-0"
+                    aria-label={`Bid Timer ${auction.secondsRemaining}s`}
                   >
-                    {auction.secondsRemaining}s
+                    <svg className="h-14 w-14 -rotate-90" viewBox="0 0 56 56">
+                      <circle
+                        cx="28"
+                        cy="28"
+                        r="23"
+                        fill="none"
+                        stroke="#0B1021"
+                        strokeWidth="4.5"
+                      />
+                      <circle
+                        cx="28"
+                        cy="28"
+                        r="23"
+                        fill="none"
+                        stroke={
+                          auction.secondsRemaining <= 3
+                            ? '#F43F5E'
+                            : auction.secondsRemaining <= 5
+                              ? '#D4AF37'
+                              : '#00E5FF'
+                        }
+                        strokeWidth="4.5"
+                        strokeLinecap="round"
+                        strokeDasharray={2 * Math.PI * 23}
+                        strokeDashoffset={
+                          2 * Math.PI * 23 * (1 - timerPct / 100)
+                        }
+                        className="transition-[stroke-dashoffset,stroke] duration-300"
+                      />
+                    </svg>
+                    <span
+                      className={`absolute font-mono-num text-lg font-extrabold ${
+                        auction.secondsRemaining <= 3
+                          ? 'text-rose-400'
+                          : auction.secondsRemaining <= 5
+                            ? 'text-[#D4AF37]'
+                            : 'text-[#00E5FF]'
+                      }`}
+                    >
+                      {auction.secondsRemaining}s
+                    </span>
                   </div>
                 </div>
               </div>
 
               <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-[#0B1021]">
                 <div
-                  className="h-full bg-[#D4AF37] transition-transform duration-300 origin-left"
+                  className={`h-full transition-[transform,background-color] duration-300 origin-left ${
+                    auction.secondsRemaining <= 3
+                      ? 'bg-rose-500'
+                      : auction.secondsRemaining <= 5
+                        ? 'bg-[#D4AF37]'
+                        : 'bg-[#00E5FF]'
+                  }`}
                   style={{ transform: `scaleX(${timerPct / 100})` }}
                 />
               </div>
