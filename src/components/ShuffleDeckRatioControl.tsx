@@ -1,5 +1,5 @@
 import React, { useId, useMemo } from 'react';
-import { Lock, RotateCcw, Sliders } from 'lucide-react';
+import { Lock, Minus, Plus, RotateCcw, Sliders } from 'lucide-react';
 import { computeBalancedDeckSpec } from '../engine/playerLoader';
 import {
   BalancedShuffleDeckConfig,
@@ -7,6 +7,7 @@ import {
   DEFAULT_SHUFFLE_WEIGHTS,
   RoomConfig,
   ShuffleRatioMode,
+  resolveModeSpec,
 } from '../engine/types';
 
 interface ShuffleDeckRatioControlProps {
@@ -23,6 +24,13 @@ const ROLE_SLIDER_ROWS: Array<{
   accentColor: string;
   accentTextClass: string;
 }> = [
+  {
+    key: 'wk',
+    label: 'Extra WKs Weight',
+    shortLabel: 'WK',
+    accentColor: '#D4AF37',
+    accentTextClass: 'text-[#D4AF37]',
+  },
   {
     key: 'bat',
     label: 'Batters Weight',
@@ -60,13 +68,16 @@ export const ShuffleDeckRatioControl: React.FC<ShuffleDeckRatioControlProps> = (
   compact = false,
 }) => {
   const baseId = useId();
+  const modeSpec = useMemo(() => resolveModeSpec(config), [config]);
   const spec = useMemo(
     () => computeBalancedDeckSpec(config, deckConfig),
     [config, deckConfig],
   );
 
-  const nonWkSlots = Math.max(0, spec.deckSize - spec.wkCount);
+  const adjustableSlots = Math.max(0, spec.deckSize - spec.minWkFloor);
+  const wkWeight = deckConfig.weights.wk ?? 0;
   const weightSum =
+    wkWeight +
     deckConfig.weights.bat +
     deckConfig.weights.all +
     deckConfig.weights.pace +
@@ -98,6 +109,7 @@ export const ShuffleDeckRatioControl: React.FC<ShuffleDeckRatioControlProps> = (
   };
 
   const specRoleCount = (key: keyof BalancedShuffleRoleWeights): number => {
+    if (key === 'wk') return spec.wkCount;
     if (key === 'bat') return spec.batCount;
     if (key === 'all') return spec.allCount;
     if (key === 'pace') return spec.paceCount;
@@ -108,7 +120,9 @@ export const ShuffleDeckRatioControl: React.FC<ShuffleDeckRatioControlProps> = (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300">
         <div className="flex flex-wrap items-center gap-2 font-mono-num">
-          <span className="font-bold text-white">{spec.deckSize} Players Total</span>
+          <span className="font-bold text-white">
+            ({modeSpec.minSquadSize} × {config.totalTeams}) + 4 = {spec.deckSize} Players Total
+          </span>
           <span aria-hidden="true" className="text-slate-500">
             ·
           </span>
@@ -121,7 +135,9 @@ export const ShuffleDeckRatioControl: React.FC<ShuffleDeckRatioControlProps> = (
           <span aria-hidden="true" className="text-slate-500">
             ·
           </span>
-          <span className="text-slate-400">{nonWkSlots} Non-WK Slots</span>
+          <span className="text-slate-400">
+            {adjustableSlots} Flex Pool Slots
+          </span>
         </div>
       </div>
 
@@ -154,7 +170,7 @@ export const ShuffleDeckRatioControl: React.FC<ShuffleDeckRatioControlProps> = (
           }`}
         >
           <Sliders className="h-3.5 w-3.5 shrink-0" />
-          <span>Custom Role Ratio Sliders</span>
+          <span>Custom 5-Role Sliders</span>
         </button>
       </div>
 
@@ -164,7 +180,9 @@ export const ShuffleDeckRatioControl: React.FC<ShuffleDeckRatioControlProps> = (
           <div className="text-sm font-bold text-[#D4AF37] tabular-nums">
             {spec.wkCount}
           </div>
-          <div className="text-[11px] font-semibold text-slate-300">WK (Lock)</div>
+          <div className="text-[11px] font-semibold text-slate-300">
+            WK ({spec.minWkFloor}+)
+          </div>
         </div>
         <div className="rounded-lg border border-white/10 bg-[#0B1021] py-2 px-1">
           <div className="text-sm font-bold text-[#D4AF37] tabular-nums">
@@ -192,12 +210,12 @@ export const ShuffleDeckRatioControl: React.FC<ShuffleDeckRatioControlProps> = (
         </div>
       </div>
 
-      {/* Custom Sliders when CUSTOM_RATIOS active */}
+      {/* Custom Sliders & Steppers when CUSTOM_RATIOS active */}
       {deckConfig.ratioMode === 'CUSTOM_RATIOS' && (
         <div className="space-y-3 border-t border-white/10 pt-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs font-medium text-slate-300">
-              Adjust non-WK weights ({nonWkSlots} players across Batters, All-Rounders, Pace &amp; Spin)
+              Distribute {adjustableSlots} flex slots across WK, BAT, ALL, PACE &amp; SPIN ({spec.minWkFloor} WK floor stays locked)
             </span>
             <button
               type="button"
@@ -211,13 +229,18 @@ export const ShuffleDeckRatioControl: React.FC<ShuffleDeckRatioControlProps> = (
 
           <div
             className={`grid grid-cols-1 gap-3 ${
-              compact ? 'sm:grid-cols-2' : 'sm:grid-cols-2 lg:grid-cols-4'
+              compact ? 'sm:grid-cols-2 lg:grid-cols-3' : 'sm:grid-cols-2 lg:grid-cols-5'
             }`}
           >
             {ROLE_SLIDER_ROWS.map((row) => {
-              const weightVal = deckConfig.weights[row.key];
+              const weightVal =
+                row.key === 'wk' ? wkWeight : deckConfig.weights[row.key] ?? 0;
               const pct =
-                weightSum > 0 ? Math.round((weightVal / weightSum) * 100) : 25;
+                weightSum > 0
+                  ? Math.round((weightVal / weightSum) * 100)
+                  : row.key === 'wk'
+                    ? 0
+                    : 25;
               const allocated = specRoleCount(row.key);
               const inputId = `${baseId}-${row.key}`;
 
@@ -231,7 +254,7 @@ export const ShuffleDeckRatioControl: React.FC<ShuffleDeckRatioControlProps> = (
                       htmlFor={inputId}
                       className="font-semibold text-slate-200 whitespace-nowrap"
                     >
-                      {row.label}
+                      {row.shortLabel}
                     </label>
                     <span
                       className={`font-mono-num font-bold tabular-nums whitespace-nowrap ${row.accentTextClass}`}
@@ -241,6 +264,7 @@ export const ShuffleDeckRatioControl: React.FC<ShuffleDeckRatioControlProps> = (
                   </div>
                   <input
                     id={inputId}
+                    aria-label={row.label}
                     type="range"
                     min={0}
                     max={100}
@@ -250,6 +274,25 @@ export const ShuffleDeckRatioControl: React.FC<ShuffleDeckRatioControlProps> = (
                     style={{ accentColor: row.accentColor }}
                     className="w-full cursor-pointer"
                   />
+                  <div className="flex items-center justify-between gap-1 text-[11px] font-mono-num text-slate-400">
+                    <button
+                      type="button"
+                      aria-label={`Decrease ${row.label}`}
+                      onClick={() => updateWeight(row.key, weightVal - 5)}
+                      className="inline-flex h-6 w-6 items-center justify-center rounded border border-white/10 bg-[#111830] text-slate-200 hover:border-[#00E5FF]"
+                    >
+                      <Minus className="h-3 w-3" />
+                    </button>
+                    <span>w:{weightVal}</span>
+                    <button
+                      type="button"
+                      aria-label={`Increase ${row.label}`}
+                      onClick={() => updateWeight(row.key, weightVal + 5)}
+                      className="inline-flex h-6 w-6 items-center justify-center rounded border border-white/10 bg-[#111830] text-slate-200 hover:border-[#00E5FF]"
+                    >
+                      <Plus className="h-3 w-3" />
+                    </button>
+                  </div>
                 </div>
               );
             })}
@@ -265,3 +308,4 @@ export const ShuffleDeckRatioControl: React.FC<ShuffleDeckRatioControlProps> = (
     </div>
   );
 };
+

@@ -97,15 +97,15 @@ export function buildSetWiseAuctionPool(
   return orderedPool;
 }
 
-type NonWkBucketKey = 'bat' | 'pace' | 'all' | 'spin';
-const NON_WK_PRIORITY: NonWkBucketKey[] = ['bat', 'pace', 'all', 'spin'];
+type RoleBucketKey = 'wk' | 'bat' | 'pace' | 'all' | 'spin';
+const BUCKET_PRIORITY: RoleBucketKey[] = ['bat', 'pace', 'all', 'spin', 'wk'];
 
 /**
- * Computes exact mode-aware, team-scaled Balanced Shuffle Deck sizing & role distribution:
- * - Blitz (7/team): 35 players for 4 teams, or (7 * totalTeams) + 7; WK = totalTeams + 1.
- * - Standard (15/team): (16 * totalTeams) + 2; WK = totalTeams + 1 (+1 if totalTeams >= 6).
- * - Super Realistic (18-25/team): 100 players (<6 teams) or (20 * totalTeams) + 10 (6+ teams); WK = totalTeams + 2.
- * - Freestyle (Custom): ((customMaxSquadSize + 1) * totalTeams) + 2; WK = totalTeams + 1.
+ * Computes tight, high-scarcity Balanced Shuffle Deck sizing & 5-role distribution:
+ * - TotalDeckPlayers = (requiredSquadSizePerTeam * totalTeams) + 4
+ *   (e.g. Blitz 4 teams: 7*4+4 = 32; Standard 4 teams: 15*4+4 = 64; Super Realistic 4 teams: 18*4+4 = 76)
+ * - Minimum Wicketkeeper floor strictly locked at totalTeams + 1 (e.g. 5 WKs for 4 teams).
+ * - Remaining slots distribute across BAT, ALL, PACE, SPIN (plus optional extra WKs if wk weight > 0).
  */
 export function computeBalancedDeckSpec(
   config: RoomConfig,
@@ -115,52 +115,61 @@ export function computeBalancedDeckSpec(
   const modeSpec = resolveModeSpec(config);
   const totalTeams = config.totalTeams;
 
-  let rawDeckSize: number;
-  let minWkFloor: number;
+  const rawDeckSize = modeSpec.minSquadSize * totalTeams + 4;
+  const minWkFloor = totalTeams + 1;
 
-  if (config.mode === 'BLITZ') {
-    rawDeckSize = totalTeams <= 4 ? 35 : 7 * totalTeams + 7;
-    minWkFloor = totalTeams + 1;
-  } else if (config.mode === 'STANDARD') {
-    rawDeckSize = 16 * totalTeams + 2;
-    minWkFloor = totalTeams >= 6 ? totalTeams + 2 : totalTeams + 1;
-  } else if (config.mode === 'SUPER_REALISTIC') {
-    rawDeckSize = totalTeams >= 6 ? 20 * totalTeams + 10 : 100;
-    minWkFloor = totalTeams + 2;
-  } else {
-    rawDeckSize = (modeSpec.maxSquadSize + 1) * totalTeams + 2;
-    minWkFloor = totalTeams + 1;
-  }
-
-  const avail = {
+  const avail: Record<RoleBucketKey, number> = {
     wk: allPlayers.filter((p) => p.role === 'WK').length,
     bat: allPlayers.filter((p) => p.role === 'BAT').length,
     all: allPlayers.filter((p) => p.role === 'AR').length,
     pace: allPlayers.filter((p) => p.role === 'BOWL' && p.bowlingStyle === 'PACE').length,
     spin: allPlayers.filter((p) => p.role === 'BOWL' && p.bowlingStyle === 'SPIN').length,
   };
-  const totalNonWkAvail = avail.bat + avail.all + avail.pace + avail.spin;
-  const maxPossibleDeck = avail.wk + totalNonWkAvail;
-  const deckSize = Math.min(rawDeckSize, maxPossibleDeck);
-  const wkCount = Math.min(minWkFloor, avail.wk, deckSize);
-  let remaining = Math.max(0, deckSize - wkCount);
+  const totalMaxPossible = avail.wk + avail.bat + avail.all + avail.pace + avail.spin;
+  const deckSize = Math.min(rawDeckSize, totalMaxPossible);
+  const baseWkCount = Math.min(minWkFloor, avail.wk, deckSize);
+  let remaining = Math.max(0, deckSize - baseWkCount);
 
   const deckCfg = overrideDeckConfig ?? config.shuffleDeckConfig ?? DEFAULT_SHUFFLE_DECK_CONFIG;
-  const rawWeights =
+  const rawWeights: Record<RoleBucketKey, number> =
     deckCfg.ratioMode === 'CUSTOM_RATIOS'
       ? {
+          wk: Math.max(0, deckCfg.weights.wk ?? 0),
           bat: Math.max(0, deckCfg.weights.bat),
           all: Math.max(0, deckCfg.weights.all),
           pace: Math.max(0, deckCfg.weights.pace),
           spin: Math.max(0, deckCfg.weights.spin),
         }
-      : { ...DEFAULT_SHUFFLE_WEIGHTS };
+      : {
+          wk: 0,
+          bat: DEFAULT_SHUFFLE_WEIGHTS.bat,
+          all: DEFAULT_SHUFFLE_WEIGHTS.all,
+          pace: DEFAULT_SHUFFLE_WEIGHTS.pace,
+          spin: DEFAULT_SHUFFLE_WEIGHTS.spin,
+        };
 
-  const weightTotal = rawWeights.bat + rawWeights.all + rawWeights.pace + rawWeights.spin;
-  const effectiveWeights =
-    weightTotal > 0 ? rawWeights : { ...DEFAULT_SHUFFLE_WEIGHTS };
+  const nonWkSum = rawWeights.bat + rawWeights.all + rawWeights.pace + rawWeights.spin;
+  const effectiveWeights: Record<RoleBucketKey, number> =
+    nonWkSum + rawWeights.wk > 0
+      ? rawWeights
+      : {
+          wk: 0,
+          bat: DEFAULT_SHUFFLE_WEIGHTS.bat,
+          all: DEFAULT_SHUFFLE_WEIGHTS.all,
+          pace: DEFAULT_SHUFFLE_WEIGHTS.pace,
+          spin: DEFAULT_SHUFFLE_WEIGHTS.spin,
+        };
 
-  const counts: Record<NonWkBucketKey, number> = {
+  const extraAvail: Record<RoleBucketKey, number> = {
+    wk: Math.max(0, avail.wk - baseWkCount),
+    bat: avail.bat,
+    all: avail.all,
+    pace: avail.pace,
+    spin: avail.spin,
+  };
+
+  const counts: Record<RoleBucketKey, number> = {
+    wk: 0,
     bat: 0,
     all: 0,
     pace: 0,
@@ -170,13 +179,15 @@ export function computeBalancedDeckSpec(
   let guard = 0;
   while (remaining > 0 && guard < 12) {
     guard++;
-    const weightedEligible = NON_WK_PRIORITY.filter(
-      (k) => counts[k] < avail[k] && effectiveWeights[k] > 0,
+    const weightedEligible = BUCKET_PRIORITY.filter(
+      (k) => counts[k] < extraAvail[k] && effectiveWeights[k] > 0,
     );
     const active =
       weightedEligible.length > 0
         ? weightedEligible
-        : NON_WK_PRIORITY.filter((k) => counts[k] < avail[k]);
+        : BUCKET_PRIORITY.filter(
+            (k) => k !== 'wk' && counts[k] < extraAvail[k],
+          );
     if (active.length === 0) break;
 
     const useEqualFallback = weightedEligible.length === 0;
@@ -184,19 +195,19 @@ export function computeBalancedDeckSpec(
       ? active.length
       : active.reduce((acc, k) => acc + effectiveWeights[k], 0);
 
-    const remainders: Array<{ key: NonWkBucketKey; frac: number }> = [];
+    const remainders: Array<{ key: RoleBucketKey; frac: number }> = [];
     let assignedThisPass = 0;
 
     for (const k of active) {
       const w = useEqualFallback ? 1 : effectiveWeights[k];
       const exact = (remaining * w) / sumW;
-      const room = avail[k] - counts[k];
+      const room = extraAvail[k] - counts[k];
       const add = Math.min(room, Math.floor(exact));
       counts[k] += add;
       assignedThisPass += add;
       remainders.push({
         key: k,
-        frac: counts[k] < avail[k] ? exact - Math.floor(exact) : -1,
+        frac: counts[k] < extraAvail[k] ? exact - Math.floor(exact) : -1,
       });
     }
 
@@ -204,11 +215,11 @@ export function computeBalancedDeckSpec(
     remainders.sort(
       (a, b) =>
         b.frac - a.frac ||
-        NON_WK_PRIORITY.indexOf(a.key) - NON_WK_PRIORITY.indexOf(b.key),
+        BUCKET_PRIORITY.indexOf(a.key) - BUCKET_PRIORITY.indexOf(b.key),
     );
     for (const item of remainders) {
       if (leftover <= 0) break;
-      if (counts[item.key] < avail[item.key]) {
+      if (counts[item.key] < extraAvail[item.key]) {
         counts[item.key] += 1;
         leftover -= 1;
       }
@@ -219,7 +230,7 @@ export function computeBalancedDeckSpec(
 
   return {
     deckSize,
-    wkCount,
+    wkCount: baseWkCount + counts.wk,
     minWkFloor,
     batCount: counts.bat,
     allCount: counts.all,

@@ -154,7 +154,7 @@ export function validateBid(
     if (nonWkCount + remainingMaxAfterThis < requiredBowlers) {
       return {
         allowed: false,
-        reason: `Must keep slots for ${requiredBowlers} non-WK bowlers (3 ov max each)`,
+        reason: `Must keep slots for ${requiredBowlers} non-WK bowlers (${mode.maxOversPerBowler} ov max each)`,
       };
     }
   }
@@ -176,6 +176,111 @@ export function validateBid(
     };
   }
   return { allowed: true, reason: null };
+}
+
+export function getSafeMaxBidCr(
+  franchise: Franchise,
+  player: Player,
+  mode: GameModeSpec,
+): number {
+  if (franchise.squad.length >= mode.maxSquadSize) return 0;
+  if (player.isOverseas && getOverseasCount(franchise) >= mode.maxOverseasSquad) {
+    return 0;
+  }
+  const wkCount = getWicketkeeperCount(franchise);
+  const remainingMandatoryBeforeThis = Math.max(
+    0,
+    mode.minSquadSize - franchise.squad.length,
+  );
+  const remainingMaxBeforeThis = Math.max(
+    0,
+    mode.maxSquadSize - franchise.squad.length,
+  );
+  if (
+    wkCount === 0 &&
+    player.role !== 'WK' &&
+    (remainingMandatoryBeforeThis <= 1 || remainingMaxBeforeThis <= 1)
+  ) {
+    return 0;
+  }
+  if (player.role === 'WK') {
+    const requiredBowlers = getRequiredBowlersCount(mode);
+    const nonWkCount = getNonWkCount(franchise);
+    const remainingMaxAfterThis = Math.max(
+      0,
+      mode.maxSquadSize - (franchise.squad.length + 1),
+    );
+    if (nonWkCount + remainingMaxAfterThis < requiredBowlers) {
+      return 0;
+    }
+  }
+
+  const remainingMandatorySlotsAfterThis = Math.max(
+    0,
+    mode.minSquadSize - (franchise.squad.length + 1),
+  );
+  const reserveRequiredLakhs = remainingMandatorySlotsAfterThis * 20;
+  const safeMaxLakhs = Math.max(
+    0,
+    toLakhs(franchise.purseRemainingCr) - reserveRequiredLakhs,
+  );
+  return fromLakhs(safeMaxLakhs);
+}
+
+export function submitJumpBid(
+  auction: AuctionState,
+  franchises: Franchise[],
+  franchiseId: string,
+  targetBidCr: number,
+  mode: GameModeSpec,
+): { nextAuction: AuctionState; allowed: boolean; reason: string | null } {
+  if (auction.status !== 'BIDDING') {
+    return { nextAuction: auction, allowed: false, reason: 'Bidding is not active' };
+  }
+  const player = auction.pool[auction.currentIndex];
+  const franchise = franchises.find((f) => f.id === franchiseId);
+  if (!player || !franchise) {
+    return { nextAuction: auction, allowed: false, reason: 'Invalid player or franchise' };
+  }
+
+  const minLegalBid = getNextBidAmount(
+    auction.currentBidCr,
+    auction.highestBidderId,
+  );
+  const roundedTarget = roundCr(targetBidCr);
+  if (toLakhs(roundedTarget) < toLakhs(minLegalBid)) {
+    return {
+      nextAuction: auction,
+      allowed: false,
+      reason: `Bid must be at least ${formatCr(minLegalBid)}`,
+    };
+  }
+
+  const validation = validateBid(
+    franchise,
+    player,
+    roundedTarget,
+    auction.highestBidderId,
+    mode,
+  );
+  if (!validation.allowed) {
+    return { nextAuction: auction, allowed: false, reason: validation.reason };
+  }
+
+  return {
+    nextAuction: {
+      ...auction,
+      currentBidCr: roundedTarget,
+      highestBidderId: franchiseId,
+      skippedByFranchiseIds: [],
+      secondsRemaining: Math.max(
+        auction.secondsRemaining,
+        Math.min(5, mode.bidTimerSeconds),
+      ),
+    },
+    allowed: true,
+    reason: null,
+  };
 }
 
 export function getBasePlayers(): Player[] {

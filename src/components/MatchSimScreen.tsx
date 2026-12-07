@@ -18,10 +18,13 @@ import {
   applyInteractiveBowlingImpactSub,
   computeMatchManOfTheMatch,
   computeMatchResult,
+  computeTestMatchLiveStatus,
+  computeTestMatchResult,
   createInitialInnings,
   formatOvers,
   getBowlerEligibility,
   isInningsComplete,
+  isTestInnings3EndsMatch,
   pickAutoEligibleBowlerIndex,
   selectNextBowler,
   simulateFullInnings,
@@ -101,8 +104,9 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
   const firstBattingLineup = lineupMap[firstBattingTeam.id] ?? homeLineup;
   const secondBattingLineup = lineupMap[secondBattingTeam.id] ?? awayLineup;
 
-  const [inningsNum, setInningsNum] = useState<1 | 2>(1);
-  const [scorecardTab, setScorecardTab] = useState<1 | 2>(1);
+  const isTestMatch = Boolean(mode.isTestFormat || fixture.isTestMatch);
+  const [inningsNum, setInningsNum] = useState<1 | 2 | 3 | 4>(1);
+  const [scorecardTab, setScorecardTab] = useState<1 | 2 | 3 | 4>(1);
   const [innings1, setInnings1] = useState<InningsState>(() =>
     createInitialInnings(
       firstBattingTeam,
@@ -113,10 +117,13 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
     ),
   );
   const [innings2, setInnings2] = useState<InningsState | null>(null);
+  const [innings3, setInnings3] = useState<InningsState | null>(null);
+  const [innings4, setInnings4] = useState<InningsState | null>(null);
   const [speed, setSpeed] = useState<SimSpeed>('1X');
   const [pickedOverKey, setPickedOverKey] = useState<string | null>(null);
   const [matchResult, setMatchResult] = useState<{
     winnerId: string | null;
+    isDraw?: boolean;
     resultSummary: string;
     manOfTheMatch: ManOfTheMatchAward | null;
   } | null>(null);
@@ -133,20 +140,24 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
 
   const impactUsedFranchiseIds = useMemo(() => {
     const used = new Set<string>();
-    if (innings1.impactSubUsed) used.add(innings1.battingFranchiseId);
-    if (innings1.bowlingImpactSubUsed) used.add(innings1.bowlingFranchiseId);
-    if (innings2?.impactSubUsed) used.add(innings2.battingFranchiseId);
-    if (innings2?.bowlingImpactSubUsed) used.add(innings2.bowlingFranchiseId);
+    for (const inn of [innings1, innings2, innings3, innings4]) {
+      if (!inn) continue;
+      if (inn.impactSubUsed) used.add(inn.battingFranchiseId);
+      if (inn.bowlingImpactSubUsed) used.add(inn.bowlingFranchiseId);
+    }
     return Array.from(used);
-  }, [innings1, innings2]);
+  }, [innings1, innings2, innings3, innings4]);
 
   const triggerMatchResult = (
     res: {
       winnerId: string | null;
+      isDraw?: boolean;
       resultSummary: string;
     },
     finalInn1: InningsState,
     finalInn2: InningsState,
+    finalInn3: InningsState | null = null,
+    finalInn4: InningsState | null = null,
   ) => {
     const manOfTheMatch = computeMatchManOfTheMatch(
       firstBattingTeam,
@@ -154,30 +165,50 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
       finalInn1,
       finalInn2,
       res.winnerId,
+      finalInn3,
+      finalInn4,
     );
     setMatchResult({
       ...res,
       manOfTheMatch,
     });
     const outcome: 'WIN' | 'LOSS' =
-      res.winnerId === userFranchiseId ? 'WIN' : 'LOSS';
+      res.winnerId === userFranchiseId || res.isDraw ? 'WIN' : 'LOSS';
     setRoastBanner({
       outcome,
-      quote: pickRandomRoastQuote(outcome),
+      quote: res.isDraw
+        ? 'Honours even in a classic red-ball grind — 1 point apiece on the table.'
+        : pickRandomRoastQuote(outcome),
       dismissed: false,
     });
     setSpeed('PAUSED');
     soundFx.playChampionFanfare();
   };
 
-  const activeInnings = inningsNum === 1 ? innings1 : innings2!;
-  const battingTeam = inningsNum === 1 ? firstBattingTeam : secondBattingTeam;
-  const bowlingTeam = inningsNum === 1 ? secondBattingTeam : firstBattingTeam;
-  const battingLineup =
-    inningsNum === 1 ? firstBattingLineup : secondBattingLineup;
-  const bowlingLineup =
-    inningsNum === 1 ? secondBattingLineup : firstBattingLineup;
-  const target = inningsNum === 2 ? innings1.runs + 1 : null;
+  const activeInnings =
+    inningsNum === 1
+      ? innings1
+      : inningsNum === 2
+        ? innings2!
+        : inningsNum === 3
+          ? innings3!
+          : innings4!;
+  const isFirstTeamBatting = inningsNum === 1 || inningsNum === 3;
+  const battingTeam = isFirstTeamBatting ? firstBattingTeam : secondBattingTeam;
+  const bowlingTeam = isFirstTeamBatting ? secondBattingTeam : firstBattingTeam;
+  const battingLineup = isFirstTeamBatting
+    ? firstBattingLineup
+    : secondBattingLineup;
+  const bowlingLineup = isFirstTeamBatting
+    ? secondBattingLineup
+    : firstBattingLineup;
+  const target = isTestMatch
+    ? inningsNum === 4 && innings2 && innings3
+      ? innings1.runs + innings3.runs - innings2.runs + 1
+      : null
+    : inningsNum === 2
+      ? innings1.runs + 1
+      : null;
 
   const userSide: 'BATTING' | 'BOWLING' | null =
     battingTeam.id === userFranchiseId
@@ -192,11 +223,28 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
     .map((id) => userTeam.squad.find((s) => s.player.id === id)?.player)
     .filter((p): p is Player => Boolean(p));
 
-  const isInningsBreak =
+  const isBreakAfter1 =
     !matchResult &&
     inningsNum === 1 &&
     isInningsComplete(innings1, null) &&
     !innings2;
+  const isBreakAfter2 =
+    !matchResult &&
+    isTestMatch &&
+    inningsNum === 2 &&
+    Boolean(innings2) &&
+    isInningsComplete(innings2!, null) &&
+    !innings3;
+  const isBreakAfter3 =
+    !matchResult &&
+    isTestMatch &&
+    inningsNum === 3 &&
+    Boolean(innings2) &&
+    Boolean(innings3) &&
+    isInningsComplete(innings3!, null) &&
+    !isTestInnings3EndsMatch(innings1, innings2!, innings3!) &&
+    !innings4;
+  const isInningsBreak = isBreakAfter1 || isBreakAfter2 || isBreakAfter3;
 
   const currentOverKey = `${inningsNum}_${Math.floor(activeInnings.ballsBowled / 6)}`;
   const awaitingBowlerPick =
@@ -208,15 +256,16 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
     !isInningsComplete(activeInnings, target) &&
     pickedOverKey !== currentOverKey;
 
-  const startSecondInnings = (pauseForSub = false) => {
+  const startNextInnings = (pauseForSub = false) => {
+    const prevInn = activeInnings;
     const syncedSecond = syncLineupAfterImpactSub(
       secondBattingLineup,
-      innings1,
+      prevInn,
       secondBattingTeam,
     );
     const syncedFirst = syncLineupAfterImpactSub(
       firstBattingLineup,
-      innings1,
+      prevInn,
       firstBattingTeam,
     );
     setLineupMap((prev) => ({
@@ -224,28 +273,41 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
       [secondBattingTeam.id]: syncedSecond,
       [firstBattingTeam.id]: syncedFirst,
     }));
-    const nextInn2 = createInitialInnings(
-      secondBattingTeam,
-      firstBattingTeam,
-      syncedSecond,
-      syncedFirst,
+
+    const nextNum: 2 | 3 | 4 = isBreakAfter1 ? 2 : isBreakAfter2 ? 3 : 4;
+    const nextBatFirst = nextNum === 3;
+    const nextBatTeam = nextBatFirst ? firstBattingTeam : secondBattingTeam;
+    const nextBowlTeam = nextBatFirst ? secondBattingTeam : firstBattingTeam;
+    const nextBatLineup = nextBatFirst ? syncedFirst : syncedSecond;
+    const nextBowlLineup = nextBatFirst ? syncedSecond : syncedFirst;
+
+    const nextInn = createInitialInnings(
+      nextBatTeam,
+      nextBowlTeam,
+      nextBatLineup,
+      nextBowlLineup,
       mode,
     );
-    setInnings2(nextInn2);
-    setInningsNum(2);
-    setScorecardTab(2);
+
+    if (nextNum === 2) setInnings2(nextInn);
+    else if (nextNum === 3) setInnings3(nextInn);
+    else setInnings4(nextInn);
+
+    setInningsNum(nextNum);
+    setScorecardTab(nextNum);
     setPickedOverKey(null);
-    if (pauseForSub) {
+
+    if (pauseForSub && !impactUsedFranchiseIds.includes(userFranchiseId)) {
       setSpeed('PAUSED');
       const nextSide: 'BATTING' | 'BOWLING' | null =
-        secondBattingTeam.id === userFranchiseId
+        nextBatTeam.id === userFranchiseId
           ? 'BATTING'
-          : firstBattingTeam.id === userFranchiseId
+          : nextBowlTeam.id === userFranchiseId
             ? 'BOWLING'
             : null;
       if (nextSide) {
-        const nextTeam = nextSide === 'BATTING' ? secondBattingTeam : firstBattingTeam;
-        const nextTeamLineup = nextSide === 'BATTING' ? syncedSecond : syncedFirst;
+        const nextTeam = nextSide === 'BATTING' ? nextBatTeam : nextBowlTeam;
+        const nextTeamLineup = nextSide === 'BATTING' ? nextBatLineup : nextBowlLineup;
         const nextSubs = nextTeamLineup.namedSubIds
           .map((id) => nextTeam.squad.find((s) => s.player.id === id)?.player)
           .filter((p): p is Player => Boolean(p));
@@ -254,10 +316,10 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
         setSubInId(defaultIn);
         setSubError(null);
         if (nextSide === 'BATTING') {
-          const candidateOut = nextInn2.battingCard.find(
+          const candidateOut = nextInn.battingCard.find(
             (b, idx) =>
-              idx !== nextInn2.strikerIndex &&
-              idx !== nextInn2.nonStrikerIndex &&
+              idx !== nextInn.strikerIndex &&
+              idx !== nextInn.nonStrikerIndex &&
               !b.subbedOut &&
               b.playerId !== nextTeam.captainId &&
               (b.playerId !== nextTeamLineup.designatedWkId ||
@@ -265,11 +327,11 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
           );
           setSubOutId(candidateOut?.playerId ?? '');
         } else {
-          const candidateOut = nextInn2.bowlingCard.find(
+          const candidateOut = nextInn.bowlingCard.find(
             (b) =>
               !b.subbedOut &&
               b.playerId !== nextTeam.captainId &&
-              (!(b.isDesignatedWk || b.playerId === nextInn2.designatedWkId) ||
+              (!(b.isDesignatedWk || b.playerId === nextInn.designatedWkId) ||
                 defaultSubObj?.role === 'WK'),
           );
           setSubOutId(candidateOut?.playerId ?? '');
@@ -281,13 +343,16 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
     }
   };
 
+  const setActiveInningsState = (updated: InningsState) => {
+    if (inningsNum === 1) setInnings1(updated);
+    else if (inningsNum === 2) setInnings2(updated);
+    else if (inningsNum === 3) setInnings3(updated);
+    else setInnings4(updated);
+  };
+
   const handleSelectBowler = (bowlerId: string) => {
     const updated = selectNextBowler(activeInnings, bowlerId);
-    if (inningsNum === 1) {
-      setInnings1(updated);
-    } else {
-      setInnings2(updated);
-    }
+    setActiveInningsState(updated);
     setPickedOverKey(currentOverKey);
     soundFx.playBid();
   };
@@ -304,7 +369,7 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
 
   const openTacticalSubModal = () => {
     if (isInningsBreak) {
-      startSecondInnings(true);
+      startNextInnings(true);
       return;
     }
     setSpeed('PAUSED');
@@ -371,11 +436,7 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
         ? applyInteractiveBattingImpactSub(activeInnings, incoming, subOutId)
         : applyInteractiveBowlingImpactSub(activeInnings, incoming, subOutId);
 
-    if (inningsNum === 1) {
-      setInnings1(updatedInnings);
-    } else {
-      setInnings2(updatedInnings);
-    }
+    setActiveInningsState(updatedInnings);
 
     setLineupMap((prev) => {
       const curr = prev[userTeam.id] ?? userLineup;
@@ -400,6 +461,13 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
     setSpeed('1X');
   };
 
+  const playBallSfx = (next: InningsState) => {
+    const latest = next.events[0];
+    if (latest?.isWicket) soundFx.playWicket();
+    else if (latest?.isBoundarySix) soundFx.playBoundary(true);
+    else if (latest?.isBoundaryFour) soundFx.playBoundary(false);
+  };
+
   const advanceOneBall = () => {
     if (matchResult || showSubModal || awaitingBowlerPick) return;
     if (inningsNum === 1) {
@@ -417,23 +485,24 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
         Math.random,
         true,
       );
-      const latest = next.events[0];
-      if (latest?.isWicket) soundFx.playWicket();
-      else if (latest?.isBoundarySix) soundFx.playBoundary(true);
-      else if (latest?.isBoundaryFour) soundFx.playBoundary(false);
+      playBallSfx(next);
       setInnings1(next);
       if (isInningsComplete(next, null)) {
         setSpeed('PAUSED');
       }
-    } else if (innings2) {
+    } else if (inningsNum === 2 && innings2) {
       if (isInningsComplete(innings2, target)) {
-        const res = computeMatchResult(
-          firstBattingTeam,
-          secondBattingTeam,
-          innings1,
-          innings2,
-        );
-        triggerMatchResult(res, innings1, innings2);
+        if (isTestMatch) {
+          setSpeed('PAUSED');
+        } else {
+          const res = computeMatchResult(
+            firstBattingTeam,
+            secondBattingTeam,
+            innings1,
+            innings2,
+          );
+          triggerMatchResult(res, innings1, innings2);
+        }
         return;
       }
       const next = simulateNextBall(
@@ -446,19 +515,104 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
         Math.random,
         true,
       );
-      const latest = next.events[0];
-      if (latest?.isWicket) soundFx.playWicket();
-      else if (latest?.isBoundarySix) soundFx.playBoundary(true);
-      else if (latest?.isBoundaryFour) soundFx.playBoundary(false);
+      playBallSfx(next);
       setInnings2(next);
       if (isInningsComplete(next, target)) {
-        const res = computeMatchResult(
+        if (isTestMatch) {
+          setSpeed('PAUSED');
+        } else {
+          const res = computeMatchResult(
+            firstBattingTeam,
+            secondBattingTeam,
+            innings1,
+            next,
+          );
+          triggerMatchResult(res, innings1, next);
+        }
+      }
+    } else if (inningsNum === 3 && innings2 && innings3) {
+      if (isInningsComplete(innings3, null)) {
+        if (isTestInnings3EndsMatch(innings1, innings2, innings3)) {
+          const res = computeTestMatchResult(
+            firstBattingTeam,
+            secondBattingTeam,
+            innings1,
+            innings2,
+            innings3,
+            null,
+            fixture.stage !== 'LEAGUE',
+          );
+          triggerMatchResult(res, innings1, innings2, innings3, null);
+        } else {
+          setSpeed('PAUSED');
+        }
+        return;
+      }
+      const next = simulateNextBall(
+        innings3,
+        3,
+        firstBattingTeam,
+        secondBattingTeam,
+        firstBattingLineup,
+        null,
+        Math.random,
+        true,
+      );
+      playBallSfx(next);
+      setInnings3(next);
+      if (isInningsComplete(next, null)) {
+        if (isTestInnings3EndsMatch(innings1, innings2, next)) {
+          const res = computeTestMatchResult(
+            firstBattingTeam,
+            secondBattingTeam,
+            innings1,
+            innings2,
+            next,
+            null,
+            fixture.stage !== 'LEAGUE',
+          );
+          triggerMatchResult(res, innings1, innings2, next, null);
+        } else {
+          setSpeed('PAUSED');
+        }
+      }
+    } else if (inningsNum === 4 && innings2 && innings3 && innings4) {
+      if (isInningsComplete(innings4, target)) {
+        const res = computeTestMatchResult(
           firstBattingTeam,
           secondBattingTeam,
           innings1,
-          next,
+          innings2,
+          innings3,
+          innings4,
+          fixture.stage !== 'LEAGUE',
         );
-        triggerMatchResult(res, innings1, next);
+        triggerMatchResult(res, innings1, innings2, innings3, innings4);
+        return;
+      }
+      const next = simulateNextBall(
+        innings4,
+        4,
+        secondBattingTeam,
+        firstBattingTeam,
+        secondBattingLineup,
+        target,
+        Math.random,
+        true,
+      );
+      playBallSfx(next);
+      setInnings4(next);
+      if (isInningsComplete(next, target)) {
+        const res = computeTestMatchResult(
+          firstBattingTeam,
+          secondBattingTeam,
+          innings1,
+          innings2,
+          innings3,
+          next,
+          fixture.stage !== 'LEAGUE',
+        );
+        triggerMatchResult(res, innings1, innings2, innings3, next);
       }
     }
   };
@@ -493,7 +647,8 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
         syncedFirst,
         mode,
       );
-    const finalInn2 = isInningsComplete(startInn2, finalInn1.runs + 1)
+    const inn2Target = isTestMatch ? null : finalInn1.runs + 1;
+    const finalInn2 = isInningsComplete(startInn2, inn2Target)
       ? startInn2
       : simulateFullInnings(
           startInn2,
@@ -501,8 +656,75 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
           secondBattingTeam,
           firstBattingTeam,
           syncedSecond,
-          finalInn1.runs + 1,
+          inn2Target,
         );
+
+    if (isTestMatch) {
+      const startInn3 =
+        innings3 ??
+        createInitialInnings(
+          firstBattingTeam,
+          secondBattingTeam,
+          syncedFirst,
+          syncedSecond,
+          mode,
+        );
+      const finalInn3 = isInningsComplete(startInn3, null)
+        ? startInn3
+        : simulateFullInnings(
+            startInn3,
+            3,
+            firstBattingTeam,
+            secondBattingTeam,
+            syncedFirst,
+            null,
+          );
+
+      let finalInn4: InningsState | null = null;
+      if (!isTestInnings3EndsMatch(finalInn1, finalInn2, finalInn3)) {
+        const target4 = finalInn1.runs + finalInn3.runs - finalInn2.runs + 1;
+        const startInn4 =
+          innings4 ??
+          createInitialInnings(
+            secondBattingTeam,
+            firstBattingTeam,
+            syncedSecond,
+            syncedFirst,
+            mode,
+          );
+        finalInn4 = isInningsComplete(startInn4, target4)
+          ? startInn4
+          : simulateFullInnings(
+              startInn4,
+              4,
+              secondBattingTeam,
+              firstBattingTeam,
+              syncedSecond,
+              target4,
+            );
+      }
+
+      setInnings1(finalInn1);
+      setInnings2(finalInn2);
+      setInnings3(finalInn3);
+      setInnings4(finalInn4);
+      const finalTab: 3 | 4 = finalInn4 ? 4 : 3;
+      setInningsNum(finalTab);
+      setScorecardTab(finalTab);
+
+      const res = computeTestMatchResult(
+        firstBattingTeam,
+        secondBattingTeam,
+        finalInn1,
+        finalInn2,
+        finalInn3,
+        finalInn4,
+        fixture.stage !== 'LEAGUE',
+      );
+      triggerMatchResult(res, finalInn1, finalInn2, finalInn3, finalInn4);
+      return;
+    }
+
     setInnings1(finalInn1);
     setInnings2(finalInn2);
     setInningsNum(2);
@@ -551,11 +773,26 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
       ? ((runsNeeded / ballsLeft) * 6).toFixed(2)
       : '0.00';
 
+  const testStatus = isTestMatch
+    ? computeTestMatchLiveStatus(
+        firstBattingTeam,
+        secondBattingTeam,
+        innings1,
+        innings2,
+        innings3,
+        innings4,
+      )
+    : null;
+
   const equationBannerText = matchResult
     ? matchResult.resultSummary.toUpperCase()
-    : inningsNum === 2 && target !== null
-      ? `TARGET: ${target} • NEED ${runsNeeded} RUNS IN ${ballsLeft} BALLS (RRR: ${rrr})`
-      : `1ST INNINGS • ${activeInnings.runs}/${activeInnings.wickets} (${formatOvers(activeInnings.ballsBowled)} OV) • CRR: ${crr}`;
+    : isTestMatch && testStatus
+      ? inningsNum === 4 && target !== null
+        ? `4TH INNINGS CHASE · TARGET: ${target} • ${secondBattingTeam.shortCode} NEED ${runsNeeded} RUNS (${ballsLeft} BALLS LEFT)`
+        : `TEST FORMAT (${inningsNum}/4) · ${testStatus.statusText.toUpperCase()} · ${firstBattingTeam.shortCode} ${testStatus.firstTeamRuns} vs ${secondBattingTeam.shortCode} ${testStatus.secondTeamRuns}`
+      : inningsNum === 2 && target !== null
+        ? `TARGET: ${target} • NEED ${runsNeeded} RUNS IN ${ballsLeft} BALLS (RRR: ${rrr})`
+        : `1ST INNINGS • ${activeInnings.runs}/${activeInnings.wickets} (${formatOvers(activeInnings.ballsBowled)} OV) • CRR: ${crr}`;
 
   // Current Over Strip: show balls of the active over (or final completed over if match ended on exact .0)
   const endedOnExactOverBoundary =
@@ -593,12 +830,16 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
     if (!matchResult || !innings2) return;
     onMatchComplete({
       ...fixture,
+      isTestMatch,
       completed: true,
+      isDraw: Boolean(matchResult.isDraw),
       winnerId: matchResult.winnerId,
       resultSummary: matchResult.resultSummary,
       manOfTheMatch: matchResult.manOfTheMatch,
       innings1,
       innings2,
+      innings3,
+      innings4,
     });
   };
 
@@ -610,11 +851,20 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
     !userTeamUsedImpact;
 
   const displayInnings =
-    scorecardTab === 2 && innings2 ? innings2 : innings1;
-  const displayBattingTeam =
-    scorecardTab === 2 && innings2 ? secondBattingTeam : firstBattingTeam;
-  const displayBowlingTeam =
-    scorecardTab === 2 && innings2 ? firstBattingTeam : secondBattingTeam;
+    scorecardTab === 4 && innings4
+      ? innings4
+      : scorecardTab === 3 && innings3
+        ? innings3
+        : scorecardTab === 2 && innings2
+          ? innings2
+          : innings1;
+  const displayFirstBatting = scorecardTab === 1 || scorecardTab === 3;
+  const displayBattingTeam = displayFirstBatting
+    ? firstBattingTeam
+    : secondBattingTeam;
+  const displayBowlingTeam = displayFirstBatting
+    ? secondBattingTeam
+    : firstBattingTeam;
 
   const activeAndDismissedBatters = displayInnings.battingCard.filter(
     (b, idx) =>
@@ -654,7 +904,7 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
         <header className="rounded-xl border border-white/10 bg-[#111830] p-6">
           <div className="flex flex-wrap items-center justify-between gap-4 mb-4">
             <div className="text-xs font-semibold uppercase tracking-wider text-[#00E5FF]">
-              {fixture.label} · Innings {inningsNum} of 2 ·{' '}
+              {fixture.label} · {isTestMatch ? 'Test Format · ' : ''}Innings {inningsNum} of {isTestMatch ? 4 : 2} ·{' '}
               {firstBattingTeam.shortCode} vs {secondBattingTeam.shortCode} ({mode.oversPerInnings} Ov · Max {mode.maxOversPerBowler} Ov/Bowler)
               {tossWinnerTeam && fixture.tossDecision
                 ? ` · Toss: ${tossWinnerTeam.shortCode} elected ${fixture.tossDecision}`
@@ -678,7 +928,7 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
                   type="button"
                   onClick={() => {
                     if (isInningsBreak) {
-                      startSecondInnings(false);
+                      startNextInnings(false);
                     } else {
                       setSpeed('1X');
                     }
@@ -695,7 +945,7 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
                   type="button"
                   onClick={() => {
                     if (isInningsBreak) {
-                      startSecondInnings(false);
+                      startNextInnings(false);
                     }
                     setSpeed('5X');
                   }}
@@ -797,18 +1047,25 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
           >
             <div>
               <div className="text-xs font-bold uppercase tracking-wider text-[#00E5FF]">
-                Innings Break · 1st Innings Complete
+                Innings Break · {isBreakAfter1 ? '1st' : isBreakAfter2 ? '2nd' : '3rd'} Innings Complete
               </div>
               <div className="font-display text-2xl font-bold text-white">
-                {secondBattingTeam.name} require {innings1.runs + 1} runs in{' '}
-                {mode.oversPerInnings} overs
+                {isBreakAfter1 && !isTestMatch
+                  ? `${secondBattingTeam.name} require ${innings1.runs + 1} runs in ${mode.oversPerInnings} overs`
+                  : isBreakAfter1 && isTestMatch
+                    ? `${secondBattingTeam.name} 1st Innings up next (${firstBattingTeam.shortCode} ${innings1.runs}/${innings1.wickets})`
+                    : isBreakAfter2 && testStatus
+                      ? `${firstBattingTeam.name} 2nd Innings · ${testStatus.statusText}`
+                      : testStatus && testStatus.fourthInningsTarget !== null
+                        ? `${secondBattingTeam.name} require ${testStatus.fourthInningsTarget} runs in 4th Innings`
+                        : `${secondBattingTeam.name} 2nd Innings up next`}
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-3">
               {canTriggerUserSub && (
                 <button
                   type="button"
-                  onClick={() => startSecondInnings(true)}
+                  onClick={() => startNextInnings(true)}
                   className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-[#D4AF37] bg-[#0B1021] px-4 py-2 text-xs font-bold text-[#D4AF37] hover:bg-[#D4AF37] hover:text-[#0B1021]"
                 >
                   <ArrowLeftRight className="h-4 w-4" />
@@ -817,11 +1074,13 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
               )}
               <button
                 type="button"
-                onClick={() => startSecondInnings(false)}
+                onClick={() => startNextInnings(false)}
                 className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-[#D4AF37] px-5 py-2 text-sm font-bold text-[#0B1021] hover:bg-[#E5C454]"
               >
                 <Play className="h-4 w-4 fill-current" />
-                <span>Start 2nd Innings</span>
+                <span>
+                  Start {isBreakAfter1 ? '2nd' : isBreakAfter2 ? '3rd' : '4th'} Innings
+                </span>
               </button>
             </div>
           </section>
@@ -1092,7 +1351,7 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
         {/* Full Live Scorecard Directly Beneath */}
         <section aria-label="Live Scorecard" className="space-y-5">
           {innings2 && (
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={() => setScorecardTab(1)}
@@ -1102,7 +1361,7 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
                     : 'border border-white/10 bg-[#111830] text-slate-300'
                 }`}
               >
-                1st Innings · {firstBattingTeam.shortCode} ({innings1.runs}/{innings1.wickets})
+                1st Inn · {firstBattingTeam.shortCode} ({innings1.runs}/{innings1.wickets})
               </button>
               <button
                 type="button"
@@ -1113,8 +1372,34 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
                     : 'border border-white/10 bg-[#111830] text-slate-300'
                 }`}
               >
-                2nd Innings · {secondBattingTeam.shortCode} ({innings2.runs}/{innings2.wickets})
+                2nd Inn · {secondBattingTeam.shortCode} ({innings2.runs}/{innings2.wickets})
               </button>
+              {innings3 && (
+                <button
+                  type="button"
+                  onClick={() => setScorecardTab(3)}
+                  className={`rounded-lg px-4 py-2 text-xs font-bold ${
+                    scorecardTab === 3
+                      ? 'bg-[#00E5FF] text-[#0B1021]'
+                      : 'border border-white/10 bg-[#111830] text-slate-300'
+                  }`}
+                >
+                  3rd Inn · {firstBattingTeam.shortCode} ({innings3.runs}/{innings3.wickets})
+                </button>
+              )}
+              {innings4 && (
+                <button
+                  type="button"
+                  onClick={() => setScorecardTab(4)}
+                  className={`rounded-lg px-4 py-2 text-xs font-bold ${
+                    scorecardTab === 4
+                      ? 'bg-[#D4AF37] text-[#0B1021]'
+                      : 'border border-white/10 bg-[#111830] text-slate-300'
+                  }`}
+                >
+                  4th Inn · {secondBattingTeam.shortCode} ({innings4.runs}/{innings4.wickets})
+                </button>
+              )}
             </div>
           )}
 

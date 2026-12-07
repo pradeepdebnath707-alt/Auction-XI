@@ -3,8 +3,10 @@ import {
   calculateMatchImpactBreakdown,
   computeMatchManOfTheMatch,
   computeMatchResult,
+  computeTestMatchResult,
   createInitialInnings,
   decideBotToss,
+  isTestInnings3EndsMatch,
   simulateFullInnings,
   syncLineupAfterImpactSub,
 } from './matchSimulator';
@@ -26,6 +28,7 @@ import {
 export function generateLeagueSchedule(
   franchises: Franchise[],
   matchesPerTeam: number,
+  isTestMatch = false,
 ): MatchFixture[] {
   const n = franchises.length;
   if (n < 2) return [];
@@ -51,6 +54,7 @@ export function generateLeagueSchedule(
         label: `Match ${matchNum}`,
         homeFranchiseId: home.id,
         awayFranchiseId: away.id,
+        isTestMatch,
         completed: false,
         winnerId: null,
         resultSummary: null,
@@ -110,8 +114,11 @@ export function calculatePointsTable(
       }
     };
 
-    applyInnings(fx.innings1);
-    applyInnings(fx.innings2);
+    for (const inn of [fx.innings1, fx.innings2, fx.innings3, fx.innings4]) {
+      if (inn) {
+        applyInnings(inn);
+      }
+    }
 
     const homeRow = rows.get(fx.homeFranchiseId);
     const awayRow = rows.get(fx.awayFranchiseId);
@@ -130,6 +137,16 @@ export function calculatePointsTable(
         awayRow.points += 2;
       }
       if (homeRow) homeRow.lost += 1;
+    } else {
+      // Drawn Test Match or Tied match awards 1 point each
+      if (homeRow) {
+        homeRow.tied += 1;
+        homeRow.points += 1;
+      }
+      if (awayRow) {
+        awayRow.tied += 1;
+        awayRow.points += 1;
+      }
     }
   }
 
@@ -167,6 +184,7 @@ export function advancePlayoffBracket(
   const q1 = next.find((f) => f.stage === 'QUALIFIER_1');
   const elim = next.find((f) => f.stage === 'ELIMINATOR');
 
+  const isTest = Boolean(_mode.isTestFormat);
   if (!q1 && !elim && pointsTable.length >= 4) {
     next.push(
       {
@@ -175,6 +193,7 @@ export function advancePlayoffBracket(
         label: 'Qualifier 1',
         homeFranchiseId: pointsTable[0].franchiseId,
         awayFranchiseId: pointsTable[1].franchiseId,
+        isTestMatch: isTest,
         completed: false,
         winnerId: null,
         resultSummary: null,
@@ -187,6 +206,7 @@ export function advancePlayoffBracket(
         label: 'Eliminator',
         homeFranchiseId: pointsTable[2].franchiseId,
         awayFranchiseId: pointsTable[3].franchiseId,
+        isTestMatch: isTest,
         completed: false,
         winnerId: null,
         resultSummary: null,
@@ -207,6 +227,7 @@ export function advancePlayoffBracket(
       label: 'Qualifier 2',
       homeFranchiseId: q1Loser,
       awayFranchiseId: elim.winnerId,
+      isTestMatch: isTest,
       completed: false,
       winnerId: null,
       resultSummary: null,
@@ -224,6 +245,7 @@ export function advancePlayoffBracket(
       label: 'Grand Final',
       homeFranchiseId: q1.winnerId,
       awayFranchiseId: q2.winnerId,
+      isTestMatch: isTest,
       completed: false,
       winnerId: null,
       resultSummary: null,
@@ -288,6 +310,8 @@ export function simulateFixtureInstant(
     firstTeam,
   );
 
+  const isTest = Boolean(mode.isTestFormat || fixture.isTestMatch);
+
   const inn2Init = createInitialInnings(
     secondTeam,
     firstTeam,
@@ -301,9 +325,85 @@ export function simulateFixtureInstant(
     secondTeam,
     firstTeam,
     syncedSecondLineup,
-    inn1.runs + 1,
+    isTest ? null : inn1.runs + 1,
     rng,
   );
+
+  if (isTest) {
+    const inn3Init = createInitialInnings(
+      firstTeam,
+      secondTeam,
+      syncedFirstLineup,
+      syncedSecondLineup,
+      mode,
+    );
+    const inn3 = simulateFullInnings(
+      inn3Init,
+      3,
+      firstTeam,
+      secondTeam,
+      syncedFirstLineup,
+      null,
+      rng,
+    );
+
+    let inn4: InningsState | null = null;
+    if (!isTestInnings3EndsMatch(inn1, inn2, inn3)) {
+      const target4 = inn1.runs + inn3.runs - inn2.runs + 1;
+      const inn4Init = createInitialInnings(
+        secondTeam,
+        firstTeam,
+        syncedSecondLineup,
+        syncedFirstLineup,
+        mode,
+      );
+      inn4 = simulateFullInnings(
+        inn4Init,
+        4,
+        secondTeam,
+        firstTeam,
+        syncedSecondLineup,
+        target4,
+        rng,
+      );
+    }
+
+    const res = computeTestMatchResult(
+      firstTeam,
+      secondTeam,
+      inn1,
+      inn2,
+      inn3,
+      inn4,
+      fixture.stage !== 'LEAGUE',
+    );
+    const manOfTheMatch = computeMatchManOfTheMatch(
+      firstTeam,
+      secondTeam,
+      inn1,
+      inn2,
+      res.winnerId,
+      inn3,
+      inn4,
+    );
+    return {
+      ...fixture,
+      isTestMatch: true,
+      tossWinnerId: tossWinner.id,
+      tossDecision,
+      firstInningsTeamId: firstTeam.id,
+      secondInningsTeamId: secondTeam.id,
+      completed: true,
+      isDraw: res.isDraw,
+      winnerId: res.winnerId,
+      resultSummary: res.resultSummary,
+      manOfTheMatch,
+      innings1: inn1,
+      innings2: inn2,
+      innings3: inn3,
+      innings4: inn4,
+    };
+  }
 
   const res = computeMatchResult(firstTeam, secondTeam, inn1, inn2);
   const manOfTheMatch = computeMatchManOfTheMatch(
@@ -393,6 +493,8 @@ export function computeTournamentLeaderboards(
         fx.innings1,
         fx.innings2,
         fx.winnerId,
+        fx.innings3 ?? null,
+        fx.innings4 ?? null,
       );
       for (const bd of matchBreakdowns) {
         impactPtsMap.set(
@@ -412,6 +514,8 @@ export function computeTournamentLeaderboards(
             fx.innings1!,
             fx.innings2!,
             fx.winnerId,
+            fx.innings3 ?? null,
+            fx.innings4 ?? null,
           );
         })();
       if (potm) {
@@ -424,7 +528,7 @@ export function computeTournamentLeaderboards(
       );
     }
 
-    for (const inn of [fx.innings1, fx.innings2]) {
+    for (const inn of [fx.innings1, fx.innings2, fx.innings3, fx.innings4]) {
       if (!inn) continue;
       const batFranchiseName = getFranchiseName(inn.battingFranchiseId);
       const batFranchiseShort = getFranchiseShort(inn.battingFranchiseId);

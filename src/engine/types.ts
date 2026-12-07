@@ -9,6 +9,7 @@ export type AuctionDeckMode = 'SET_WISE' | 'BALANCED_SHUFFLE';
 export type ShuffleRatioMode = 'AUTO_BALANCED' | 'CUSTOM_RATIOS';
 
 export interface BalancedShuffleRoleWeights {
+  wk?: number;
   bat: number;
   all: number;
   pace: number;
@@ -16,6 +17,7 @@ export interface BalancedShuffleRoleWeights {
 }
 
 export const DEFAULT_SHUFFLE_WEIGHTS: BalancedShuffleRoleWeights = {
+  wk: 0,
   bat: 25,
   all: 25,
   pace: 25,
@@ -276,6 +278,7 @@ export interface FreestyleRules {
   oversPerInnings: number;
   maxOversPerBowler: number;
   matchesPerTeam: number;
+  isTestFormat?: boolean;
 }
 
 export const DEFAULT_FREESTYLE_RULES: FreestyleRules = {
@@ -288,6 +291,20 @@ export const DEFAULT_FREESTYLE_RULES: FreestyleRules = {
   oversPerInnings: 20,
   maxOversPerBowler: 3,
   matchesPerTeam: 7,
+  isTestFormat: false,
+};
+
+export const DEFAULT_TEST_FORMAT_RULES: FreestyleRules = {
+  purseCr: 120,
+  minSquadSize: 15,
+  maxSquadSize: 25,
+  playingCount: 11,
+  maxOverseasSquad: 6,
+  maxOverseasPlaying: 4,
+  oversPerInnings: 100,
+  maxOversPerBowler: 20,
+  matchesPerTeam: 3,
+  isTestFormat: true,
 };
 
 export interface GameModeSpec {
@@ -302,6 +319,7 @@ export interface GameModeSpec {
   maxOverseasPlaying: number;
   oversPerInnings: number;
   maxOversPerBowler: number;
+  isTestFormat?: boolean;
   bidTimerSeconds: number;
   acceleratedTimerSeconds: number;
   minMatchesPerTeam: number;
@@ -403,21 +421,29 @@ export function resolveModeSpec(config: RoomConfig): GameModeSpec {
   const purseCr = clampInt(r.purseCr, 10, 250);
   const minSquadSize = clampInt(r.minSquadSize, 5, 30);
   const maxSquadSize = clampInt(r.maxSquadSize, minSquadSize, 30);
-  const playingCount = clampInt(r.playingCount, 5, Math.min(11, minSquadSize));
+  const playingCount = clampInt(r.playingCount, 5, Math.min(15, minSquadSize));
   const maxOverseasSquad = clampInt(r.maxOverseasSquad, 0, maxSquadSize);
   const maxOverseasPlaying = clampInt(
     r.maxOverseasPlaying,
     0,
     Math.min(playingCount, maxOverseasSquad),
   );
-  const oversPerInnings = clampInt(r.oversPerInnings, 5, 20);
-  const maxOversPerBowler = clampInt(r.maxOversPerBowler, 1, oversPerInnings);
+  const isTestFormat = Boolean(r.isTestFormat);
+  const oversPerInnings = clampInt(r.oversPerInnings, 5, 100);
+  const defaultBowlerCap =
+    oversPerInnings > 20 ? Math.ceil(oversPerInnings / 5) : r.maxOversPerBowler;
+  const maxOversPerBowler = clampInt(
+    r.maxOversPerBowler > 0 ? r.maxOversPerBowler : defaultBowlerCap,
+    1,
+    oversPerInnings,
+  );
   const matchesPerTeam = clampInt(r.matchesPerTeam ?? config.matchesPerTeam, 1, 14);
   const maxNamedSubs = Math.min(4, Math.max(0, maxSquadSize - playingCount));
+  const formatTag = isTestFormat ? 'Test (2 Inn/Team) · ' : '';
 
   return {
     id: 'FREESTYLE',
-    label: 'Freestyle Mode',
+    label: isTestFormat ? 'Freestyle Test Format' : 'Freestyle Mode',
     minSquadSize,
     maxSquadSize,
     playingCount,
@@ -427,12 +453,13 @@ export function resolveModeSpec(config: RoomConfig): GameModeSpec {
     maxOverseasPlaying,
     oversPerInnings,
     maxOversPerBowler,
+    isTestFormat,
     bidTimerSeconds: 12,
     acceleratedTimerSeconds: 6,
     minMatchesPerTeam: 1,
     maxMatchesPerTeam: 14,
     hasFullPlayoffs: true,
-    formatSummary: `${minSquadSize}–${maxSquadSize} Squad (${playingCount} Lineup) · ${oversPerInnings} Ov (Max ${maxOversPerBowler}/bowler) · ${maxOverseasSquad}/${maxOverseasPlaying} OVS · ${matchesPerTeam} Matches`,
+    formatSummary: `${formatTag}${minSquadSize}–${maxSquadSize} Squad (${playingCount} Lineup) · ${oversPerInnings} Ov (Max ${maxOversPerBowler}/bowler) · ${maxOverseasSquad}/${maxOverseasPlaying} OVS · ${matchesPerTeam} Matches`,
   };
 }
 
@@ -538,7 +565,7 @@ export interface BowlingLine {
 }
 
 export interface BallOutcomeEvent {
-  innings: 1 | 2;
+  innings: 1 | 2 | 3 | 4;
   overNumber: number;
   ballInOver: number;
   runs: number;
@@ -629,16 +656,20 @@ export interface MatchFixture {
   label: string;
   homeFranchiseId: string;
   awayFranchiseId: string;
+  isTestMatch?: boolean;
   tossWinnerId?: string | null;
   tossDecision?: 'BAT' | 'BOWL' | null;
   firstInningsTeamId?: string | null;
   secondInningsTeamId?: string | null;
   completed: boolean;
+  isDraw?: boolean;
   winnerId: string | null;
   resultSummary: string | null;
   manOfTheMatch?: ManOfTheMatchAward | null;
   innings1: InningsState | null;
   innings2: InningsState | null;
+  innings3?: InningsState | null;
+  innings4?: InningsState | null;
 }
 
 export interface PointsRow {

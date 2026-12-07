@@ -179,6 +179,7 @@ export const TournamentHubScreen: React.FC<TournamentHubScreenProps> = ({
                     <th className="py-2 px-2 text-right">P</th>
                     <th className="py-2 px-2 text-right">W</th>
                     <th className="py-2 px-2 text-right">L</th>
+                    <th className="py-2 px-2 text-right">D</th>
                     <th className="py-2 px-2 text-right">PTS</th>
                     <th className="py-2 pl-2 text-right">NRR</th>
                   </tr>
@@ -218,6 +219,9 @@ export const TournamentHubScreen: React.FC<TournamentHubScreenProps> = ({
                         </td>
                         <td className="py-2.5 px-2 text-right font-mono-num">
                           {row.lost}
+                        </td>
+                        <td className="py-2.5 px-2 text-right font-mono-num">
+                          {row.tied}
                         </td>
                         <td className="py-2.5 px-2 text-right font-mono-num font-bold text-[#D4AF37]">
                           {row.points}

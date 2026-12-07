@@ -6,6 +6,7 @@ import {
   BalancedShuffleDeckConfig,
   DEFAULT_FREESTYLE_RULES,
   DEFAULT_SHUFFLE_DECK_CONFIG,
+  DEFAULT_TEST_FORMAT_RULES,
   EraPool,
   FreestyleRules,
   GAME_MODES,
@@ -74,13 +75,19 @@ export const HostSetupScreen: React.FC<HostSetupScreenProps> = ({
       const next: FreestyleRules = { ...prev, ...patch };
       next.purseCr = Math.max(10, Math.min(250, Math.round(next.purseCr)));
       next.minSquadSize = Math.max(5, Math.min(30, Math.round(next.minSquadSize)));
+      if (patch.playingCount !== undefined) {
+        next.playingCount = Math.max(5, Math.min(15, Math.round(next.playingCount)));
+        if (next.playingCount > next.minSquadSize) {
+          next.minSquadSize = next.playingCount;
+        }
+      }
       next.maxSquadSize = Math.max(
         next.minSquadSize,
         Math.min(30, Math.round(next.maxSquadSize)),
       );
       next.playingCount = Math.max(
         5,
-        Math.min(11, next.minSquadSize, Math.round(next.playingCount)),
+        Math.min(15, next.minSquadSize, Math.round(next.playingCount)),
       );
       next.maxOverseasSquad = Math.max(
         0,
@@ -96,8 +103,24 @@ export const HostSetupScreen: React.FC<HostSetupScreenProps> = ({
       );
       next.oversPerInnings = Math.max(
         5,
-        Math.min(20, Math.round(next.oversPerInnings)),
+        Math.min(100, Math.round(next.oversPerInnings)),
       );
+      if (
+        patch.oversPerInnings !== undefined &&
+        patch.maxOversPerBowler === undefined
+      ) {
+        if (next.oversPerInnings > 20) {
+          const minBowlerCap = Math.ceil(
+            next.oversPerInnings / Math.max(1, next.playingCount - 1),
+          );
+          next.maxOversPerBowler = Math.min(
+            next.oversPerInnings,
+            Math.max(Math.ceil(next.oversPerInnings / 5), minBowlerCap),
+          );
+        } else if (prev.oversPerInnings > 20) {
+          next.maxOversPerBowler = Math.min(3, next.oversPerInnings);
+        }
+      }
       next.maxOversPerBowler = Math.max(
         1,
         Math.min(next.oversPerInnings, Math.round(next.maxOversPerBowler)),
@@ -488,17 +511,36 @@ export const HostSetupScreen: React.FC<HostSetupScreenProps> = ({
                         Freestyle Custom Rules Panel
                       </h3>
                       <p className="text-xs text-slate-300">
-                        Configure custom Purse, Squad Bounds, Dual Overseas Caps, Overs/Bowler Quota, and League Matches feeding Top-4 Playoffs.
+                        Configure Purse, Squad Bounds (5–30), Playing Lineup (5–15), Overs (5–100), or launch Test Format (2 Inn/Team).
                       </p>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setFreestyle(DEFAULT_FREESTYLE_RULES)}
-                    className="rounded-lg border border-white/15 bg-[#0B1021] px-3 py-1.5 text-xs font-semibold text-slate-300 hover:border-[#00E5FF] hover:text-white"
-                  >
-                    Reset Defaults
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setError(null);
+                        setFreestyle(DEFAULT_TEST_FORMAT_RULES);
+                      }}
+                      className={`rounded-lg border px-3 py-1.5 text-xs font-bold transition-colors ${
+                        freestyle.isTestFormat
+                          ? 'border-[#D4AF37] bg-[#D4AF37] text-[#0B1021]'
+                          : 'border-[#D4AF37]/60 bg-[#0B1021] text-[#D4AF37] hover:bg-[#D4AF37] hover:text-[#0B1021]'
+                      }`}
+                    >
+                      Test Format Preset (100 Ov · 2 Inn)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setError(null);
+                        setFreestyle(DEFAULT_FREESTYLE_RULES);
+                      }}
+                      className="rounded-lg border border-white/15 bg-[#0B1021] px-3 py-1.5 text-xs font-semibold text-slate-300 hover:border-[#00E5FF] hover:text-white"
+                    >
+                      Reset Defaults
+                    </button>
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
@@ -589,14 +631,14 @@ export const HostSetupScreen: React.FC<HostSetupScreenProps> = ({
                     </div>
                   </div>
 
-                  {/* 2B. Playing Lineup Size */}
+                  {/* 2B. Playing Lineup Size (5-15 Players) */}
                   <div className="rounded-lg border border-white/10 bg-[#0B1021] p-4 space-y-2.5">
                     <div className="flex items-center justify-between">
                       <label
                         htmlFor="fs-playing"
                         className="text-xs font-bold uppercase tracking-wider text-slate-300"
                       >
-                        2B. Playing Lineup (5–11)
+                        2B. Playing Lineup (5–15)
                       </label>
                       <span className="font-mono-num text-sm font-bold text-[#00E5FF]">
                         {freestyle.playingCount} Players
@@ -606,7 +648,7 @@ export const HostSetupScreen: React.FC<HostSetupScreenProps> = ({
                       id="fs-playing"
                       type="range"
                       min={5}
-                      max={Math.min(11, freestyle.minSquadSize)}
+                      max={15}
                       value={freestyle.playingCount}
                       onChange={(e) =>
                         updateFreestyle({ playingCount: Number(e.target.value) })
@@ -615,7 +657,11 @@ export const HostSetupScreen: React.FC<HostSetupScreenProps> = ({
                     />
                     <div className="flex items-center justify-between text-[11px] text-slate-400">
                       <span>5 Min</span>
-                      <span>Up to {Math.min(11, freestyle.minSquadSize)} Max</span>
+                      <span>
+                        {freestyle.playingCount > 11
+                          ? `Expanded XI (${freestyle.playingCount})`
+                          : 'Up to 15 Max'}
+                      </span>
                     </div>
                   </div>
 
@@ -681,11 +727,11 @@ export const HostSetupScreen: React.FC<HostSetupScreenProps> = ({
                     </div>
                   </div>
 
-                  {/* 4. Match Overs & Bowler Cap */}
+                  {/* 4. Match Overs (5-100) & Bowler Cap */}
                   <div className="rounded-lg border border-white/10 bg-[#0B1021] p-4 space-y-2.5">
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-bold uppercase tracking-wider text-slate-300">
-                        4. Overs &amp; Bowler Cap
+                        4. Overs (5–100) &amp; Cap
                       </span>
                       <span className="font-mono-num text-xs font-bold text-[#00E5FF]">
                         {freestyle.oversPerInnings} Ov · Max {freestyle.maxOversPerBowler}/bwl
@@ -697,13 +743,13 @@ export const HostSetupScreen: React.FC<HostSetupScreenProps> = ({
                           htmlFor="fs-overs"
                           className="block text-[11px] text-slate-400 mb-1"
                         >
-                          Overs (5–20)
+                          Overs (5–100)
                         </label>
                         <input
                           id="fs-overs"
                           type="number"
                           min={5}
-                          max={20}
+                          max={100}
                           value={freestyle.oversPerInnings}
                           onChange={(e) =>
                             updateFreestyle({
@@ -735,19 +781,35 @@ export const HostSetupScreen: React.FC<HostSetupScreenProps> = ({
                         />
                       </div>
                     </div>
+                    <div className="flex items-center justify-between gap-1.5 pt-1">
+                      {[20, 50, 100].map((ov) => (
+                        <button
+                          key={ov}
+                          type="button"
+                          onClick={() => updateFreestyle({ oversPerInnings: ov })}
+                          className={`flex-1 rounded border py-1 font-mono-num text-[11px] font-bold transition-colors ${
+                            freestyle.oversPerInnings === ov
+                              ? 'border-[#00E5FF] bg-[#00E5FF]/15 text-[#00E5FF]'
+                              : 'border-white/10 bg-[#111830] text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          {ov} Ov
+                        </button>
+                      ))}
+                    </div>
                   </div>
 
-                  {/* 5. League Matches per Team */}
+                  {/* 5. League Matches & 2-Innings Test Format Toggle */}
                   <div className="rounded-lg border border-white/10 bg-[#0B1021] p-4 space-y-2.5">
                     <div className="flex items-center justify-between">
                       <label
                         htmlFor="fs-matches"
                         className="text-xs font-bold uppercase tracking-wider text-slate-300"
                       >
-                        5. League Matches / Team
+                        5. League Matches &amp; Innings
                       </label>
                       <span className="font-mono-num text-sm font-bold text-[#D4AF37]">
-                        {freestyle.matchesPerTeam} + Top-4 Playoffs
+                        {freestyle.matchesPerTeam} + Playoffs
                       </span>
                     </div>
                     <input
@@ -761,9 +823,26 @@ export const HostSetupScreen: React.FC<HostSetupScreenProps> = ({
                       }
                       className="w-full accent-[#D4AF37]"
                     />
-                    <div className="flex items-center justify-between text-[11px] text-slate-400">
-                      <span>1 Match</span>
-                      <span>14 Matches Max</span>
+                    <div className="flex items-center justify-between gap-2 pt-0.5">
+                      <span className="text-[11px] text-slate-300 font-semibold">
+                        2 Innings / Team (Test)
+                      </span>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={Boolean(freestyle.isTestFormat)}
+                        aria-label="Enable 2 Innings Test Format"
+                        onClick={() =>
+                          updateFreestyle({ isTestFormat: !freestyle.isTestFormat })
+                        }
+                        className={`rounded-md border px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                          freestyle.isTestFormat
+                            ? 'border-[#D4AF37] bg-[#D4AF37] text-[#0B1021]'
+                            : 'border-white/15 bg-[#111830] text-slate-300 hover:border-[#00E5FF]'
+                        }`}
+                      >
+                        {freestyle.isTestFormat ? 'ON (4 Inn)' : 'OFF (2 Inn)'}
+                      </button>
                     </div>
                   </div>
                 </div>

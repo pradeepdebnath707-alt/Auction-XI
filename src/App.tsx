@@ -222,9 +222,11 @@ export default function App() {
     captainedFranchises: Franchise[],
   ) => {
     if (!session.config) return;
+    const modeSpec = resolveModeSpec(session.config);
     const schedule = generateLeagueSchedule(
       captainedFranchises,
       session.config.matchesPerTeam,
+      Boolean(modeSpec.isTestFormat),
     );
     setSession((prev) => ({
       ...prev,

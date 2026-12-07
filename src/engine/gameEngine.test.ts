@@ -14,9 +14,11 @@ import {
   getBidIncrement,
   getNextBidAmount,
   getRequiredBowlersCount,
+  getSafeMaxBidCr,
   resolveCurrentLot,
   selectAuctionDeckMode,
   subCr,
+  submitJumpBid,
   switchFranchiseSelection,
   toLakhs,
   toggleHumanSkip,
@@ -41,9 +43,12 @@ import {
   autoSelectLineup,
   calculateMatchImpactBreakdown,
   computeMatchManOfTheMatch,
+  computeTestMatchLiveStatus,
+  computeTestMatchResult,
   createInitialInnings,
   decideBotToss,
   getBowlerEligibility,
+  isTestInnings3EndsMatch,
   simulateFullInnings,
   simulateNextBall,
   syncLineupAfterImpactSub,
@@ -66,6 +71,7 @@ import {
 import {
   ALL_ERAS,
   AUCTION_SET_ORDER,
+  DEFAULT_TEST_FORMAT_RULES,
   GAME_MODES,
   OFFICIAL_IPL_FRANCHISES,
   RoomConfig,
@@ -813,7 +819,7 @@ test('Freestyle Mode resolves custom purse, squad size, dual overseas caps, over
   }
 });
 
-test('Dynamic Balanced Shuffle Deck scales across all 4 modes and team counts with locked WK floors', () => {
+test('Tight (SquadSize * TotalTeams) + 4 Balanced Shuffle Deck scales across all 4 modes with locked WK floors', () => {
   const mkConfig = (
     mode: RoomConfig['mode'],
     totalTeams: RoomConfig['totalTeams'],
@@ -832,57 +838,57 @@ test('Dynamic Balanced Shuffle Deck scales across all 4 modes and team counts wi
     customRules,
   });
 
-  // 1. Blitz Mode: 35 players for 4 teams (5 WK, 8 BAT, 7 ALL, 8 PACE, 7 SPIN); >4 teams = (7*teams)+7
+  // 1. Blitz Mode (7/team): (7 * 4) + 4 = 32 players (5 WK floor, 7 BAT, 7 ALL, 7 PACE, 6 SPIN)
   const blitz4Spec = computeBalancedDeckSpec(mkConfig('BLITZ', 4));
   assert.deepEqual(blitz4Spec, {
-    deckSize: 35,
+    deckSize: 32,
     wkCount: 5,
     minWkFloor: 5,
-    batCount: 8,
+    batCount: 7,
     allCount: 7,
-    paceCount: 8,
-    spinCount: 7,
+    paceCount: 7,
+    spinCount: 6,
   });
   const blitz6Spec = computeBalancedDeckSpec(mkConfig('BLITZ', 6));
-  assert.equal(blitz6Spec.deckSize, 49);
+  assert.equal(blitz6Spec.deckSize, 46);
   assert.equal(blitz6Spec.wkCount, 7);
   const blitz10Spec = computeBalancedDeckSpec(mkConfig('BLITZ', 10));
-  assert.equal(blitz10Spec.deckSize, 77);
+  assert.equal(blitz10Spec.deckSize, 74);
   assert.equal(blitz10Spec.wkCount, 11);
 
-  // 2. Standard Mode: (16 * teams) + 2; WK = teams + 1 (+1 if teams >= 6)
+  // 2. Standard Mode (15/team): (15 * teams) + 4; WK floor = teams + 1
   const std4 = computeBalancedDeckSpec(mkConfig('STANDARD', 4));
-  assert.equal(std4.deckSize, 66);
+  assert.equal(std4.deckSize, 64);
   assert.equal(std4.wkCount, 5);
   const std6 = computeBalancedDeckSpec(mkConfig('STANDARD', 6));
-  assert.equal(std6.deckSize, 98);
-  assert.equal(std6.wkCount, 8);
+  assert.equal(std6.deckSize, 94);
+  assert.equal(std6.wkCount, 7);
   const std8 = computeBalancedDeckSpec(mkConfig('STANDARD', 8));
-  assert.equal(std8.deckSize, 130);
-  assert.equal(std8.wkCount, 10);
+  assert.equal(std8.deckSize, 124);
+  assert.equal(std8.wkCount, 9);
   const std10 = computeBalancedDeckSpec(mkConfig('STANDARD', 10));
-  assert.equal(std10.deckSize, 162);
-  assert.equal(std10.wkCount, 12);
+  assert.equal(std10.deckSize, 154);
+  assert.equal(std10.wkCount, 11);
 
-  // 3. Super Realistic Mode: 100 (<6 teams) or (20 * teams) + 10 (6+ teams); WK = teams + 2
+  // 3. Super Realistic Mode (18/team): (18 * teams) + 4; WK floor = teams + 1
   const sr4 = computeBalancedDeckSpec(mkConfig('SUPER_REALISTIC', 4));
-  assert.equal(sr4.deckSize, 100);
-  assert.equal(sr4.wkCount, 6);
+  assert.equal(sr4.deckSize, 76);
+  assert.equal(sr4.wkCount, 5);
   const sr6 = computeBalancedDeckSpec(mkConfig('SUPER_REALISTIC', 6));
-  assert.equal(sr6.deckSize, 130);
-  assert.equal(sr6.wkCount, 8);
+  assert.equal(sr6.deckSize, 112);
+  assert.equal(sr6.wkCount, 7);
   const sr8 = computeBalancedDeckSpec(mkConfig('SUPER_REALISTIC', 8));
-  assert.equal(sr8.deckSize, 170);
-  assert.equal(sr8.wkCount, 10);
+  assert.equal(sr8.deckSize, 148);
+  assert.equal(sr8.wkCount, 9);
   const sr10 = computeBalancedDeckSpec(mkConfig('SUPER_REALISTIC', 10));
-  assert.equal(sr10.deckSize, 210);
-  assert.equal(sr10.wkCount, 12);
+  assert.equal(sr10.deckSize, 184);
+  assert.equal(sr10.wkCount, 11);
   assert.equal(
     sr10.wkCount + sr10.batCount + sr10.allCount + sr10.paceCount + sr10.spinCount,
-    210,
+    184,
   );
 
-  // 4. Freestyle Mode: ((customMaxSquadSize + 1) * teams) + 2; WK = teams + 1
+  // 4. Freestyle Mode: (minSquadSize * teams) + 4; WK floor = teams + 1
   const fs6 = computeBalancedDeckSpec(
     mkConfig('FREESTYLE', 6, {
       purseCr: 120,
@@ -896,29 +902,29 @@ test('Dynamic Balanced Shuffle Deck scales across all 4 modes and team counts wi
       matchesPerTeam: 4,
     }),
   );
-  assert.equal(fs6.deckSize, (14 + 1) * 6 + 2); // 92
+  assert.equal(fs6.deckSize, 10 * 6 + 4); // 64
   assert.equal(fs6.wkCount, 7);
 
   // Build actual decks for both Blitz 4 and Super Realistic 10 (verifying water-filling & zero duplicates)
   const blitzResult = buildDynamicBalancedDeck(mkConfig('BLITZ', 4), undefined, () => 0.42);
-  assert.equal(blitzResult.deck.length, 35);
-  assert.equal(new Set(blitzResult.deck.map((p) => p.id)).size, 35);
+  assert.equal(blitzResult.deck.length, 32);
+  assert.equal(new Set(blitzResult.deck.map((p) => p.id)).size, 32);
   assert.equal(blitzResult.deck.filter((p) => p.role === 'WK').length, 5);
-  assert.equal(blitzResult.deck.filter((p) => p.role === 'BAT').length, 8);
+  assert.equal(blitzResult.deck.filter((p) => p.role === 'BAT').length, 7);
   assert.equal(blitzResult.deck.filter((p) => p.role === 'AR').length, 7);
   assert.equal(
     blitzResult.deck.filter((p) => p.role === 'BOWL' && p.bowlingStyle === 'PACE').length,
-    8,
+    7,
   );
   assert.equal(
     blitzResult.deck.filter((p) => p.role === 'BOWL' && p.bowlingStyle === 'SPIN').length,
-    7,
+    6,
   );
 
   const sr10Result = buildDynamicBalancedDeck(mkConfig('SUPER_REALISTIC', 10), undefined, () => 0.31);
-  assert.equal(sr10Result.deck.length, 210);
-  assert.equal(new Set(sr10Result.deck.map((p) => p.id)).size, 210);
-  assert.equal(sr10Result.deck.filter((p) => p.role === 'WK').length, 12);
+  assert.equal(sr10Result.deck.length, 184);
+  assert.equal(new Set(sr10Result.deck.map((p) => p.id)).size, 184);
+  assert.equal(sr10Result.deck.filter((p) => p.role === 'WK').length, 11);
 
   // Select BALANCED_SHUFFLE in AuctionState -> enters SET_PREVIEW & routes exclusively to UNSOLD_RECALL or COMPLETE (never standard sets)
   const blitzConfig = mkConfig('BLITZ', 4);
@@ -930,15 +936,15 @@ test('Dynamic Balanced Shuffle Deck scales across all 4 modes and team counts wi
   );
   assert.equal(deckState.status, 'SET_PREVIEW');
   assert.equal(deckState.activeSet, 'BALANCED_SHUFFLE');
-  assert.equal(deckState.pool.length, 35);
+  assert.equal(deckState.pool.length, 32);
   assert.equal(deckState.deferredSetPlayers.length, 0);
   assert.equal(deckState.balancedDeckSpec?.wkCount, 5);
 
   const started = beginAuctionSet(deckState);
   const atLast = {
     ...started,
-    currentIndex: 34,
-    currentBidCr: started.pool[34].basePriceCr,
+    currentIndex: 31,
+    currentBidCr: started.pool[31].basePriceCr,
   };
   const franchises = createInitialFranchises(blitzConfig);
   const finishedDeck = resolveCurrentLot(atLast, franchises, resolveModeSpec(blitzConfig));
@@ -947,7 +953,7 @@ test('Dynamic Balanced Shuffle Deck scales across all 4 modes and team counts wi
   assert.equal(finishedDeck.nextAuction.isAcceleratedRound, true);
 });
 
-test('Custom Role Ratio Sliders redistribute non-WK counts accurately while keeping WK floor locked', () => {
+test('5-role Custom Ratio Sliders support WK extra allocation above floor and fall back cleanly on zero sum', () => {
   const blitzConfig: RoomConfig = {
     roomId: '1009',
     roomPin: '1234',
@@ -965,32 +971,49 @@ test('Custom Role Ratio Sliders redistribute non-WK counts accurately while keep
     blitzConfig,
     {
       ratioMode: 'CUSTOM_RATIOS',
-      weights: { bat: 80, all: 10, pace: 10, spin: 0 },
+      weights: { wk: 0, bat: 80, all: 10, pace: 10, spin: 0 },
     },
     () => 0.25,
   );
-  assert.equal(batHeavyDeck.spec.deckSize, 35);
+  assert.equal(batHeavyDeck.spec.deckSize, 32);
   assert.equal(batHeavyDeck.spec.wkCount, 5);
-  assert.equal(batHeavyDeck.spec.batCount, 24);
+  assert.equal(batHeavyDeck.spec.batCount, 21);
   assert.equal(batHeavyDeck.spec.allCount, 3);
   assert.equal(batHeavyDeck.spec.paceCount, 3);
   assert.equal(batHeavyDeck.spec.spinCount, 0);
   assert.equal(batHeavyDeck.deck.filter((p) => p.role === 'WK').length, 5);
-  assert.equal(batHeavyDeck.deck.filter((p) => p.role === 'BAT').length, 24);
+  assert.equal(batHeavyDeck.deck.filter((p) => p.role === 'BAT').length, 21);
 
-  // Zero-sum custom weights fall back cleanly to equal balanced allocation
+  // Positive wk weight allocates extra WKs strictly on top of locked minWkFloor (5)
+  const wkBoostedSpec = computeBalancedDeckSpec(blitzConfig, {
+    ratioMode: 'CUSTOM_RATIOS',
+    weights: { wk: 20, bat: 40, all: 20, pace: 10, spin: 10 },
+  });
+  assert.equal(wkBoostedSpec.deckSize, 32);
+  assert.equal(wkBoostedSpec.minWkFloor, 5);
+  assert.equal(wkBoostedSpec.wkCount, 10);
+  assert.equal(
+    wkBoostedSpec.wkCount +
+      wkBoostedSpec.batCount +
+      wkBoostedSpec.allCount +
+      wkBoostedSpec.paceCount +
+      wkBoostedSpec.spinCount,
+    32,
+  );
+
+  // Zero-sum custom weights fall back cleanly to equal balanced allocation with locked WK floor
   const zeroWeightSpec = computeBalancedDeckSpec(blitzConfig, {
     ratioMode: 'CUSTOM_RATIOS',
-    weights: { bat: 0, all: 0, pace: 0, spin: 0 },
+    weights: { wk: 0, bat: 0, all: 0, pace: 0, spin: 0 },
   });
   assert.deepEqual(zeroWeightSpec, {
-    deckSize: 35,
+    deckSize: 32,
     wkCount: 5,
     minWkFloor: 5,
-    batCount: 8,
+    batCount: 7,
     allCount: 7,
-    paceCount: 8,
-    spinCount: 7,
+    paceCount: 7,
+    spinCount: 6,
   });
 });
 
@@ -1426,5 +1449,173 @@ test('Hybrid Multiplayer Join Code parser and RoomId/PIN isolation validate conn
   client.disconnect();
   host.closeAndWipe();
 });
+
+test('Expanded Freestyle supports 5-100 overs, 5-15 playing lineup, Test Format preset, and 4-innings Draw / Win by Innings logic', () => {
+  const custom100Spec = resolveModeSpec({
+    roomId: '7001',
+    roomPin: '1234',
+    hostFranchiseName: 'Mumbai Indians',
+    totalTeams: 4,
+    botAllowance: 3,
+    mode: 'FREESTYLE',
+    selectedEras: ALL_ERAS,
+    matchesPerTeam: 3,
+    leagueRounds: 1,
+    rtmEnabled: false,
+    customRules: {
+      purseCr: 150,
+      minSquadSize: 15,
+      maxSquadSize: 22,
+      playingCount: 15,
+      maxOverseasSquad: 6,
+      maxOverseasPlaying: 5,
+      oversPerInnings: 100,
+      maxOversPerBowler: 0, // triggers auto proportional ceil(100/5) = 20
+      matchesPerTeam: 3,
+      isTestFormat: true,
+    },
+  });
+  assert.equal(custom100Spec.playingCount, 15);
+  assert.equal(custom100Spec.oversPerInnings, 100);
+  assert.equal(custom100Spec.maxOversPerBowler, 20);
+  assert.equal(custom100Spec.isTestFormat, true);
+
+  const testSpec = resolveModeSpec({
+    roomId: '7002',
+    roomPin: '1234',
+    hostFranchiseName: 'Chennai Super Kings',
+    totalTeams: 4,
+    botAllowance: 3,
+    mode: 'FREESTYLE',
+    selectedEras: ALL_ERAS,
+    matchesPerTeam: 3,
+    leagueRounds: 1,
+    rtmEnabled: false,
+    customRules: { ...DEFAULT_TEST_FORMAT_RULES },
+  });
+  assert.equal(testSpec.oversPerInnings, 100);
+  assert.equal(testSpec.maxOversPerBowler, 20);
+  assert.equal(testSpec.startingPurseCr, 120);
+  assert.equal(testSpec.isTestFormat, true);
+
+  const players = getBasePlayers();
+  const [teamA, teamB] = createInitialFranchises({
+    roomId: '7003',
+    roomPin: '1234',
+    hostFranchiseName: 'Mumbai Indians',
+    totalTeams: 4,
+    botAllowance: 3,
+    mode: 'FREESTYLE',
+    selectedEras: ALL_ERAS,
+    matchesPerTeam: 2,
+    leagueRounds: 1,
+    rtmEnabled: false,
+    customRules: { ...DEFAULT_TEST_FORMAT_RULES, oversPerInnings: 50, maxOversPerBowler: 10 },
+  });
+  const aFull = { ...teamA, squad: players.slice(0, 15).map((p) => ({ player: p, boughtPriceCr: 1 })) };
+  const bFull = { ...teamB, squad: players.slice(15, 30).map((p) => ({ player: p, boughtPriceCr: 1 })) };
+  const aLin = autoSelectLineup(aFull, testSpec);
+  const bLin = autoSelectLineup(bFull, testSpec);
+
+  // Case 1: Win by an Innings (Inn1 = 120, Inn2 = 300, Inn3 all out for 110 -> 230 < 300)
+  const inn1 = { ...createInitialInnings(aFull, bFull, aLin, bLin, testSpec), runs: 120, wickets: 10, ballsBowled: 180 };
+  const inn2 = { ...createInitialInnings(bFull, aFull, bLin, aLin, testSpec), runs: 300, wickets: 10, ballsBowled: 400 };
+  const inn3AllOut = { ...createInitialInnings(aFull, bFull, aLin, bLin, testSpec), runs: 110, wickets: 10, ballsBowled: 150 };
+  assert.equal(isTestInnings3EndsMatch(inn1, inn2, inn3AllOut), true);
+  const inningsWin = computeTestMatchResult(aFull, bFull, inn1, inn2, inn3AllOut, null, false);
+  assert.equal(inningsWin.winnerId, bFull.id);
+  assert.equal(inningsWin.isDraw, false);
+  assert.match(inningsWin.resultSummary, /won by an innings and 70 runs/i);
+
+  // Case 2: Match Draw (4th innings overs exhausted while trailing target) awards 1 pt each in League Points Table
+  const inn3Lead = { ...createInitialInnings(aFull, bFull, aLin, bLin, testSpec), runs: 250, wickets: 8, ballsBowled: 600 };
+  const status = computeTestMatchLiveStatus(aFull, bFull, inn1, inn2, inn3Lead, null);
+  assert.equal(status.firstTeamRuns, 370);
+  assert.equal(status.fourthInningsTarget, 71);
+  const inn4Draw = { ...createInitialInnings(bFull, aFull, bLin, aLin, testSpec), runs: 62, wickets: 6, ballsBowled: 600 };
+  const drawOutcome = computeTestMatchResult(aFull, bFull, inn1, inn2, inn3Lead, inn4Draw, false);
+  assert.equal(drawOutcome.winnerId, null);
+  assert.equal(drawOutcome.isDraw, true);
+
+  const table = calculatePointsTable(
+    [aFull, bFull],
+    [
+      {
+        id: 'test_draw_1',
+        stage: 'LEAGUE',
+        label: 'Test 1',
+        homeFranchiseId: aFull.id,
+        awayFranchiseId: bFull.id,
+        isTestMatch: true,
+        isDraw: true,
+        completed: true,
+        winnerId: null,
+        resultSummary: drawOutcome.resultSummary,
+        innings1: inn1,
+        innings2: inn2,
+        innings3: inn3Lead,
+        innings4: inn4Draw,
+      },
+    ],
+  );
+  assert.equal(table[0].tied, 1);
+  assert.equal(table[0].points, 1);
+  assert.equal(table[1].tied, 1);
+  assert.equal(table[1].points, 1);
+
+  // 4-innings impact aggregation sums runs across both innings
+  inn1.battingCard[0] = { ...inn1.battingCard[0], runs: 60, balls: 50, fours: 8, sixes: 1 };
+  inn3Lead.battingCard[0] = { ...inn3Lead.battingCard[0], runs: 55, balls: 45, fours: 6, sixes: 1 };
+  const testBreakdown = calculateMatchImpactBreakdown(inn1, inn2, null, inn3Lead, inn4Draw);
+  const aggBat = testBreakdown.find((b) => b.playerId === inn1.battingCard[0].playerId)!;
+  assert.equal(aggBat.runs, 115);
+  assert.equal(aggBat.fours, 14);
+  assert.equal(aggBat.sixes, 2);
+});
+
+test('Instant Jump-Bid enforces Safe Max purse reserve, WK slot lock, minimum bid floor, and clears human skips', () => {
+  const config: RoomConfig = {
+    roomId: '7777',
+    roomPin: '1234',
+    hostFranchiseName: 'Mumbai Indians',
+    totalTeams: 4,
+    botAllowance: 3,
+    mode: 'BLITZ', // purse = 20 Cr, minSquad = 7
+    selectedEras: ALL_ERAS,
+    matchesPerTeam: 2,
+    leagueRounds: 1,
+    rtmEnabled: false,
+  };
+  const mode = resolveModeSpec(config);
+  const franchises = createInitialFranchises(config);
+  const host = franchises[0];
+  let auction = beginAuctionSet(
+    selectAuctionDeckMode(createInitialAuctionState(config), config, 'BALANCED_SHUFFLE', () => 0.35),
+  );
+  const player = auction.pool[0];
+
+  // Empty squad (0/7): must reserve 6 * 0.20 = 1.20 Cr -> Safe Max = 18.80 Cr
+  const safeMax = getSafeMaxBidCr(host, player, mode);
+  assert.equal(safeMax, 18.8);
+
+  // Mark host as having skipped -> valid jump bid of +5 Cr clears skippedByFranchiseIds
+  auction = { ...auction, skippedByFranchiseIds: [host.id], currentBidCr: 1.0, highestBidderId: franchises[1].id };
+  const legalJump = submitJumpBid(auction, franchises, host.id, 6.0, mode);
+  assert.equal(legalJump.allowed, true);
+  assert.equal(legalJump.nextAuction.currentBidCr, 6.0);
+  assert.equal(legalJump.nextAuction.highestBidderId, host.id);
+  assert.deepEqual(legalJump.nextAuction.skippedByFranchiseIds, []);
+
+  // Exceeding Safe Max (> 18.80 Cr) is rejected
+  const tooHigh = submitJumpBid(auction, franchises, host.id, 19.5, mode);
+  assert.equal(tooHigh.allowed, false);
+  assert.match(tooHigh.reason ?? '', /Must keep/i);
+
+  // Jump lower than minimum next legal increment (1.0 + 0.25 = 1.25 Cr) is rejected
+  const tooLow = submitJumpBid(auction, franchises, host.id, 1.1, mode);
+  assert.equal(tooLow.allowed, false);
+  assert.match(tooLow.reason ?? '', /at least/i);
+});
+
 
 

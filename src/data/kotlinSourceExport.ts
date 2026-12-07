@@ -106,13 +106,57 @@ kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", versi
 </adaptive-icon>`,
   },
   {
+    path: 'gradle.properties',
+    category: '1. Gradle & Manifest',
+    content: `# Project-wide Gradle & AndroidX packaging settings
+org.gradle.jvmargs=-Xmx3072m -Dfile.encoding=UTF-8
+org.gradle.parallel=true
+org.gradle.caching=true
+org.gradle.configuration-cache=true
+android.useAndroidX=true
+android.nonTransitiveRClass=true
+kotlin.code.style=official`,
+  },
+  {
+    path: 'app/proguard-rules.pro',
+    category: '1. Gradle & Manifest',
+    content: `# Keep Kotlinx Serialization generated serializers & Ktor WebSocket frames
+-keepattributes *Annotation*,InnerClasses,Signature
+-keepclassmembers class kotlinx.serialization.json.** { *; }
+-keepclassmembers class com.ipl.auctionsim.model.** { *; }
+-keepclassmembers class com.ipl.auctionsim.network.** { *; }
+-dontwarn io.ktor.**
+-dontwarn org.slf4j.**`,
+  },
+  {
+    path: '.gitignore',
+    category: '1. Gradle & Manifest',
+    content: `.gradle/
+/local.properties
+/.idea/
+/build/
+/app/build/
+/keystore.properties
+/keystore/*.jks
+/apk/*.apk`,
+  },
+  {
     path: 'app/build.gradle.kts',
     category: '1. Gradle & Manifest',
-    content: `plugins {
+    content: `import java.util.Properties
+
+plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
+}
+
+val keystorePropsFile = rootProject.file("keystore.properties")
+val keystoreProps = Properties().apply {
+    if (keystorePropsFile.exists()) {
+        keystorePropsFile.inputStream().use { load(it) }
+    }
 }
 
 android {
@@ -127,17 +171,44 @@ android {
     }
     signingConfigs {
         create("release") {
-            storeFile = file(System.getenv("RELEASE_KEYSTORE_PATH") ?: "keystore/release.jks")
-            storePassword = System.getenv("RELEASE_KEYSTORE_PASSWORD") ?: ""
-            keyAlias = System.getenv("RELEASE_KEY_ALIAS") ?: ""
-            keyPassword = System.getenv("RELEASE_KEY_PASSWORD") ?: ""
+            val storePath = System.getenv("RELEASE_KEYSTORE_PATH")
+                ?: keystoreProps.getProperty("storeFile")
+            if (!storePath.isNullOrBlank() && rootProject.file(storePath).exists()) {
+                storeFile = rootProject.file(storePath)
+                storePassword = System.getenv("RELEASE_KEYSTORE_PASSWORD")
+                    ?: keystoreProps.getProperty("storePassword", "")
+                keyAlias = System.getenv("RELEASE_KEY_ALIAS")
+                    ?: keystoreProps.getProperty("keyAlias", "")
+                keyPassword = System.getenv("RELEASE_KEY_PASSWORD")
+                    ?: keystoreProps.getProperty("keyPassword", "")
+            } else {
+                initWith(getByName("debug"))
+            }
         }
     }
     buildTypes {
+        debug {
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-debug"
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfig = signingConfigs.getByName("release")
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
+        }
+    }
+    packaging {
+        resources {
+            excludes += setOf(
+                "META-INF/AL2.0",
+                "META-INF/LGPL2.1",
+                "META-INF/INDEX.LIST",
+                "META-INF/io.netty.versions.properties"
+            )
         }
     }
     buildFeatures { compose = true }
@@ -146,6 +217,32 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
+}
+
+val rootApkDir = rootProject.layout.projectDirectory.dir("apk")
+
+val copyDebugApkToRoot = tasks.register<Copy>("copyDebugApkToRoot") {
+    from(layout.buildDirectory.dir("outputs/apk/debug")) {
+        include("*.apk")
+        rename { "IPL-Auction-Simulator.apk" }
+    }
+    into(rootApkDir)
+}
+
+val copyReleaseApkToRoot = tasks.register<Copy>("copyReleaseApkToRoot") {
+    from(layout.buildDirectory.dir("outputs/apk/release")) {
+        include("*.apk")
+        rename { "IPL-Auction-Simulator-Release.apk" }
+    }
+    into(rootApkDir)
+}
+
+tasks.matching { it.name == "assembleDebug" }.configureEach {
+    finalizedBy(copyDebugApkToRoot)
+}
+
+tasks.matching { it.name == "assembleRelease" }.configureEach {
+    finalizedBy(copyReleaseApkToRoot)
 }
 
 dependencies {
@@ -185,6 +282,7 @@ enum class ShuffleRatioMode { AUTO_BALANCED, CUSTOM_RATIOS }
 
 @Serializable
 data class BalancedShuffleRoleWeights(
+    val wk: Int = 0,
     val bat: Int = 25,
     val all: Int = 25,
     val pace: Int = 25,
@@ -298,12 +396,9 @@ object PlayerLoader {
     ): BalancedDeckSpec {
         val spec = config.effectiveSpec()
         val teams = config.totalTeams
-        val (rawDeckSize, minWkFloor) = when (config.mode) {
-            GameMode.BLITZ -> (if (teams <= 4) 35 else 7 * teams + 7) to (teams + 1)
-            GameMode.STANDARD -> (16 * teams + 2) to (if (teams >= 6) teams + 2 else teams + 1)
-            GameMode.SUPER_REALISTIC -> (if (teams >= 6) 20 * teams + 10 else 100) to (teams + 2)
-            GameMode.FREESTYLE -> ((spec.maxSquad + 1) * teams + 2) to (teams + 1)
-        }
+        // Tight high-scarcity deck size: (minSquadSize * totalTeams) + 4; WK floor strictly totalTeams + 1
+        val rawDeckSize = (spec.minSquad * teams) + 4
+        val minWkFloor = teams + 1
         val avail = mutableMapOf(
             "wk" to allPlayers.count { it.role == PlayerRole.WK },
             "bat" to allPlayers.count { it.role == PlayerRole.BAT },
@@ -313,29 +408,37 @@ object PlayerLoader {
         )
         val totalMax = avail.values.sum()
         val deckSize = rawDeckSize.coerceAtMost(totalMax)
-        val wkCount = minOf(minWkFloor, avail["wk"] ?: 0, deckSize)
-        var remaining = maxOf(0, deckSize - wkCount)
+        val baseWkCount = minOf(minWkFloor, avail["wk"] ?: 0, deckSize)
+        var remaining = maxOf(0, deckSize - baseWkCount)
 
         val deckCfg = overrideDeckConfig ?: config.shuffleDeckConfig
         val rawWeights = if (deckCfg.ratioMode == ShuffleRatioMode.CUSTOM_RATIOS) {
             mapOf(
+                "wk" to maxOf(0, deckCfg.weights.wk),
                 "bat" to maxOf(0, deckCfg.weights.bat),
                 "all" to maxOf(0, deckCfg.weights.all),
                 "pace" to maxOf(0, deckCfg.weights.pace),
                 "spin" to maxOf(0, deckCfg.weights.spin)
             )
         } else {
-            mapOf("bat" to 25, "all" to 25, "pace" to 25, "spin" to 25)
+            mapOf("wk" to 0, "bat" to 25, "all" to 25, "pace" to 25, "spin" to 25)
         }
-        val weights = if (rawWeights.values.sum() > 0) rawWeights else mapOf("bat" to 25, "all" to 25, "pace" to 25, "spin" to 25)
-        val priority = listOf("bat", "pace", "all", "spin")
-        val counts = mutableMapOf("bat" to 0, "all" to 0, "pace" to 0, "spin" to 0)
+        val weights = if (rawWeights.values.sum() > 0) rawWeights else mapOf("wk" to 0, "bat" to 25, "all" to 25, "pace" to 25, "spin" to 25)
+        val extraAvail = mapOf(
+            "wk" to maxOf(0, (avail["wk"] ?: 0) - baseWkCount),
+            "bat" to (avail["bat"] ?: 0),
+            "all" to (avail["all"] ?: 0),
+            "pace" to (avail["pace"] ?: 0),
+            "spin" to (avail["spin"] ?: 0)
+        )
+        val priority = listOf("bat", "pace", "all", "spin", "wk")
+        val counts = mutableMapOf("wk" to 0, "bat" to 0, "all" to 0, "pace" to 0, "spin" to 0)
 
         var guard = 0
         while (remaining > 0 && guard < 12) {
             guard++
-            val weighted = priority.filter { (counts[it] ?: 0) < (avail[it] ?: 0) && (weights[it] ?: 0) > 0 }
-            val active = weighted.ifEmpty { priority.filter { (counts[it] ?: 0) < (avail[it] ?: 0) } }
+            val weighted = priority.filter { (counts[it] ?: 0) < (extraAvail[it] ?: 0) && (weights[it] ?: 0) > 0 }
+            val active = weighted.ifEmpty { priority.filter { it != "wk" && (counts[it] ?: 0) < (extraAvail[it] ?: 0) } }
             if (active.isEmpty()) break
             val useEqual = weighted.isEmpty()
             val sumW = if (useEqual) active.size.toDouble() else active.sumOf { weights[it] ?: 0 }.toDouble()
@@ -344,17 +447,17 @@ object PlayerLoader {
             for (k in active) {
                 val w = if (useEqual) 1.0 else (weights[k] ?: 0).toDouble()
                 val exact = (remaining * w) / sumW
-                val room = (avail[k] ?: 0) - (counts[k] ?: 0)
+                val room = (extraAvail[k] ?: 0) - (counts[k] ?: 0)
                 val add = minOf(room, exact.toInt())
                 counts[k] = (counts[k] ?: 0) + add
                 assigned += add
-                val frac = if ((counts[k] ?: 0) < (avail[k] ?: 0)) exact - exact.toInt() else -1.0
+                val frac = if ((counts[k] ?: 0) < (extraAvail[k] ?: 0)) exact - exact.toInt() else -1.0
                 remainders += k to frac
             }
             var leftover = remaining - assigned
             remainders.sortedWith(compareByDescending<Pair<String, Double>> { it.second }.thenBy { priority.indexOf(it.first) })
                 .forEach { (k, _) ->
-                    if (leftover > 0 && (counts[k] ?: 0) < (avail[k] ?: 0)) {
+                    if (leftover > 0 && (counts[k] ?: 0) < (extraAvail[k] ?: 0)) {
                         counts[k] = (counts[k] ?: 0) + 1
                         leftover--
                     }
@@ -364,7 +467,7 @@ object PlayerLoader {
 
         return BalancedDeckSpec(
             deckSize = deckSize,
-            wkCount = wkCount,
+            wkCount = baseWkCount + (counts["wk"] ?: 0),
             minWkFloor = minWkFloor,
             batCount = counts["bat"] ?: 0,
             allCount = counts["all"] ?: 0,
@@ -440,16 +543,32 @@ enum class OfficialIplFranchise(
 
 @Serializable
 data class FreestyleRules(
-    val purseCr: Double = 90.0,
-    val minSquadSize: Int = 12,
-    val maxSquadSize: Int = 18,
+    val purseCr: Double = 100.0,
+    val minSquadSize: Int = 15,
+    val maxSquadSize: Int = 22,
     val playingCount: Int = 11,
     val maxOverseasSquad: Int = 6,
     val maxOverseasPlaying: Int = 4,
     val oversPerInnings: Int = 20,
     val maxOversPerBowler: Int = 3,
-    val matchesPerTeam: Int = 4
-)
+    val matchesPerTeam: Int = 7,
+    val isTestFormat: Boolean = false
+) {
+    companion object {
+        val TEST_FORMAT_PRESET = FreestyleRules(
+            purseCr = 120.0,
+            minSquadSize = 15,
+            maxSquadSize = 25,
+            playingCount = 11,
+            maxOverseasSquad = 6,
+            maxOverseasPlaying = 4,
+            oversPerInnings = 100,
+            maxOversPerBowler = 20,
+            matchesPerTeam = 3,
+            isTestFormat = true
+        )
+    }
+}
 
 data class EffectiveModeSpec(
     val label: String,
@@ -462,6 +581,7 @@ data class EffectiveModeSpec(
     val maxOverseasXI: Int,
     val oversPerInnings: Int,
     val maxOversPerBowler: Int,
+    val isTestFormat: Boolean = false,
     val bidTimerSec: Int,
     val acceleratedTimerSec: Int,
     val minMatchesPerTeam: Int,
@@ -536,19 +656,22 @@ data class RoomConfig(
         val r = customRules ?: FreestyleRules()
         val maxSquad = r.maxSquadSize.coerceIn(5, 30)
         val minSquad = r.minSquadSize.coerceIn(5, maxSquad)
-        val playing = r.playingCount.coerceIn(5, minSquad.coerceAtMost(11))
-        val overs = r.oversPerInnings.coerceIn(5, 20)
+        val playing = r.playingCount.coerceIn(5, minOf(15, minSquad))
+        val overs = r.oversPerInnings.coerceIn(5, 100)
+        val defaultBowlerCap = if (overs > 20) kotlin.math.ceil(overs / 5.0).toInt() else r.maxOversPerBowler
+        val bowlerCap = (if (r.maxOversPerBowler > 0) r.maxOversPerBowler else defaultBowlerCap).coerceIn(1, overs)
         return EffectiveModeSpec(
-            label = mode.label,
+            label = if (r.isTestFormat) "Freestyle Test Format" else mode.label,
             minSquad = minSquad,
             maxSquad = maxSquad,
             playingCount = playing,
             maxNamedSubs = (maxSquad - playing).coerceIn(0, 4),
             startingPurseCr = r.purseCr.coerceIn(10.0, 250.0),
             maxOverseasSquad = r.maxOverseasSquad.coerceIn(0, maxSquad),
-            maxOverseasXI = r.maxOverseasPlaying.coerceIn(0, playing),
+            maxOverseasXI = r.maxOverseasPlaying.coerceIn(0, minOf(playing, r.maxOverseasSquad.coerceIn(0, maxSquad))),
             oversPerInnings = overs,
-            maxOversPerBowler = r.maxOversPerBowler.coerceIn(1, overs),
+            maxOversPerBowler = bowlerCap,
+            isTestFormat = r.isTestFormat,
             bidTimerSec = 12,
             acceleratedTimerSec = 6,
             minMatchesPerTeam = 1,
@@ -677,6 +800,7 @@ data class PointsRow(
     val franchiseName: String,
     val played: Int = 0,
     val won: Int = 0,
+    val drawn: Int = 0,
     val lost: Int = 0,
     val points: Int = 0,
     val nrr: Double = 0.0
@@ -1271,6 +1395,35 @@ object AuctionEngine {
     fun requiredBowlersCount(spec: EffectiveModeSpec): Int =
         kotlin.math.ceil(spec.oversPerInnings.toDouble() / spec.maxOversPerBowler).toInt()
 
+    fun getSafeMaxBidCr(franchise: Franchise, player: Player, spec: EffectiveModeSpec): Double {
+        if (franchise.squad.size >= spec.maxSquad) return 0.0
+        if (player.isOverseas && franchise.overseasCount >= spec.maxOverseasSquad) return 0.0
+        if (!franchise.hasWicketkeeper && player.role != PlayerRole.WK && (spec.minSquad - franchise.squad.size) <= 1) return 0.0
+        if (player.role == PlayerRole.WK) {
+            val nonWkCount = franchise.squad.count { it.player.role != PlayerRole.WK }
+            val remainingAfter = max(0, spec.maxSquad - (franchise.squad.size + 1))
+            if (nonWkCount + remainingAfter < requiredBowlersCount(spec)) return 0.0
+        }
+        val reserveLakhs = max(0, spec.minSquad - (franchise.squad.size + 1)) * 20
+        return fromLakhs(max(0, toLakhs(franchise.purseRemainingCr) - reserveLakhs))
+    }
+
+    fun submitJumpBid(
+        franchise: Franchise,
+        player: Player,
+        currentBidCr: Double,
+        leaderId: String?,
+        targetBidCr: Double,
+        spec: EffectiveModeSpec
+    ): Result<Double> {
+        val minLegal = getNextBid(currentBidCr, leaderId)
+        val rounded = roundCr(targetBidCr)
+        if (toLakhs(rounded) < toLakhs(minLegal)) {
+            return Result.failure(IllegalArgumentException("Bid must be at least ₹\${minLegal} Cr"))
+        }
+        return validateBid(franchise, player, rounded, leaderId, spec).map { rounded }
+    }
+
     fun validateBid(franchise: Franchise, player: Player, nextBid: Double, leaderId: String?, spec: EffectiveModeSpec): Result<Unit> {
         if (leaderId == franchise.id) return Result.failure(IllegalStateException("Highest bidder"))
         if (franchise.squad.size >= spec.maxSquad) return Result.failure(IllegalStateException("Squad full"))
@@ -1282,7 +1435,7 @@ object AuctionEngine {
             val nonWkCount = franchise.squad.count { it.player.role != PlayerRole.WK }
             val remainingAfter = max(0, spec.maxSquad - (franchise.squad.size + 1))
             if (nonWkCount + remainingAfter < requiredBowlersCount(spec)) {
-                return Result.failure(IllegalStateException("Reserve slots for non-WK bowlers"))
+                return Result.failure(IllegalStateException("Must keep slots for \${requiredBowlersCount(spec)} non-WK bowlers (\${spec.maxOversPerBowler} ov max each)"))
             }
         }
         val reserveLakhs = max(0, spec.minSquad - (franchise.squad.size + 1)) * 20
@@ -1410,6 +1563,80 @@ object TournamentScheduler {
 
     fun effectiveNrrBalls(innings: InningsState): Int =
         if (innings.wickets >= innings.maxWickets) innings.maxOvers * 6 else innings.ballsBowled
+
+    data class TestLiveStatus(
+        val firstTeamRuns: Int,
+        val secondTeamRuns: Int,
+        val statusText: String,
+        val fourthInningsTarget: Int?
+    )
+
+    fun computeTestLiveStatus(
+        inn1: InningsState,
+        inn2: InningsState?,
+        inn3: InningsState?,
+        inn4: InningsState?,
+        firstTeamCode: String,
+        secondTeamCode: String
+    ): TestLiveStatus {
+        val firstTotal = inn1.runs + (inn3?.runs ?: 0)
+        val secondTotal = (inn2?.runs ?: 0) + (inn4?.runs ?: 0)
+        val status = when {
+            inn2 == null -> "\$firstTeamCode 1st Innings"
+            firstTotal > secondTotal -> "\$firstTeamCode lead by \${firstTotal - secondTotal} runs"
+            secondTotal > firstTotal -> "\$secondTeamCode lead by \${secondTotal - firstTotal} runs"
+            else -> "Scores level"
+        }
+        val target = if (inn2 != null && inn3 != null && firstTotal >= inn2.runs) {
+            firstTotal - inn2.runs + 1
+        } else null
+        return TestLiveStatus(firstTotal, secondTotal, status, target)
+    }
+
+    fun isTestInnings3EndsMatch(inn1: InningsState, inn2: InningsState, inn3: InningsState): Boolean {
+        val inn3Done = inn3.wickets >= inn3.maxWickets || inn3.ballsBowled >= inn3.maxOvers * 6
+        return inn3Done && (inn1.runs + inn3.runs) < inn2.runs
+    }
+
+    fun computeTestMatchOutcome(
+        firstTeamId: String,
+        secondTeamId: String,
+        inn1: InningsState,
+        inn2: InningsState,
+        inn3: InningsState,
+        inn4: InningsState?,
+        isKnockout: Boolean = false
+    ): Triple<String?, Boolean, String> {
+        val firstTotal = inn1.runs + inn3.runs
+        val secondTotal = inn2.runs + (inn4?.runs ?: 0)
+        if (inn4 == null && firstTotal < inn2.runs) {
+            return if (inn3.wickets >= inn3.maxWickets) {
+                Triple(secondTeamId, false, "Won by an innings and \${inn2.runs - firstTotal} runs")
+            } else if (isKnockout) {
+                Triple(secondTeamId, false, "Match Drawn (advances on 1st-innings lead)")
+            } else {
+                Triple(null, true, "Match Drawn (1 pt each)")
+            }
+        }
+        if (inn4 != null && secondTotal > firstTotal) {
+            return Triple(secondTeamId, false, "Won by \${maxOf(1, inn4.maxWickets - inn4.wickets)} wickets")
+        }
+        if (inn4 != null && inn4.wickets >= inn4.maxWickets) {
+            return if (firstTotal > secondTotal) {
+                Triple(firstTeamId, false, "Won by \${firstTotal - secondTotal} runs")
+            } else if (isKnockout) {
+                Triple(firstTeamId, false, "Test Tied (advances on tiebreak)")
+            } else {
+                Triple(null, true, "Test Tied / Drawn (1 pt each)")
+            }
+        }
+        return if (isKnockout) {
+            val advId = if (firstTotal >= secondTotal) firstTeamId else secondTeamId
+            Triple(advId, false, "Match Drawn (advances)")
+        } else {
+            Triple(null, true, "Match Drawn (1 pt each)")
+        }
+    }
 }
 
 object InteractiveBowlingAndToss {

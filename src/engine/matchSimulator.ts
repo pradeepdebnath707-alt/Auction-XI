@@ -763,7 +763,7 @@ export function syncLineupAfterImpactSub(
 
 export function simulateNextBall(
   innings: InningsState,
-  inningsNumber: 1 | 2,
+  inningsNumber: 1 | 2 | 3 | 4,
   battingFranchise: Franchise,
   bowlingFranchise: Franchise,
   battingLineup: MatchLineup,
@@ -1108,7 +1108,7 @@ export function simulateNextBall(
 
 export function simulateFullInnings(
   innings: InningsState,
-  inningsNumber: 1 | 2,
+  inningsNumber: 1 | 2 | 3 | 4,
   battingFranchise: Franchise,
   bowlingFranchise: Franchise,
   battingLineup: MatchLineup,
@@ -1163,6 +1163,173 @@ export function computeMatchResult(
   };
 }
 
+export interface TestMatchLiveStatus {
+  firstTeamRuns: number;
+  secondTeamRuns: number;
+  leadTeamId: string | null;
+  leadMargin: number;
+  statusText: string;
+  fourthInningsTarget: number | null;
+}
+
+export function computeTestMatchLiveStatus(
+  firstTeam: Franchise,
+  secondTeam: Franchise,
+  innings1: InningsState,
+  innings2?: InningsState | null,
+  innings3?: InningsState | null,
+  innings4?: InningsState | null,
+): TestMatchLiveStatus {
+  const firstTeamRuns = innings1.runs + (innings3?.runs ?? 0);
+  const secondTeamRuns = (innings2?.runs ?? 0) + (innings4?.runs ?? 0);
+  const diff = firstTeamRuns - secondTeamRuns;
+
+  let leadTeamId: string | null = null;
+  let leadMargin = 0;
+  let statusText = `${firstTeam.shortCode} ${innings1.runs}/${innings1.wickets}`;
+
+  if (!innings2) {
+    statusText = `${firstTeam.shortCode} 1st Inn: ${innings1.runs}/${innings1.wickets}`;
+  } else if (diff > 0) {
+    leadTeamId = firstTeam.id;
+    leadMargin = diff;
+    statusText = `${firstTeam.shortCode} lead by ${diff} run${diff === 1 ? '' : 's'}`;
+  } else if (diff < 0) {
+    leadTeamId = secondTeam.id;
+    leadMargin = Math.abs(diff);
+    statusText = `${secondTeam.shortCode} lead by ${leadMargin} run${leadMargin === 1 ? '' : 's'}`;
+  } else {
+    statusText = 'Scores level';
+  }
+
+  const fourthInningsTarget =
+    innings2 && innings3 && firstTeamRuns >= innings2.runs
+      ? firstTeamRuns - innings2.runs + 1
+      : null;
+
+  return {
+    firstTeamRuns,
+    secondTeamRuns,
+    leadTeamId,
+    leadMargin,
+    statusText,
+    fourthInningsTarget,
+  };
+}
+
+export function isTestInnings3EndsMatch(
+  innings1: InningsState,
+  innings2: InningsState,
+  innings3: InningsState,
+): boolean {
+  if (!isInningsComplete(innings3, null)) return false;
+  return innings1.runs + innings3.runs < innings2.runs;
+}
+
+export function computeTestMatchResult(
+  home: Franchise,
+  away: Franchise,
+  innings1: InningsState,
+  innings2: InningsState,
+  innings3: InningsState,
+  innings4: InningsState | null,
+  isKnockout = false,
+): { winnerId: string | null; isDraw: boolean; resultSummary: string } {
+  const firstTeam = innings1.battingFranchiseId === home.id ? home : away;
+  const secondTeam = innings2.battingFranchiseId === home.id ? home : away;
+
+  const firstTotal = innings1.runs + innings3.runs;
+  const secondTotal = innings2.runs + (innings4?.runs ?? 0);
+
+  // Ended after Innings 3 (Team A still behind Team B's 1st innings total)
+  if (!innings4) {
+    if (firstTotal < innings2.runs) {
+      if (innings3.wickets >= innings3.maxWickets) {
+        const margin = innings2.runs - firstTotal;
+        return {
+          winnerId: secondTeam.id,
+          isDraw: false,
+          resultSummary: `${secondTeam.name} won by an innings and ${margin} run${margin > 1 ? 's' : ''}`,
+        };
+      }
+      if (isKnockout) {
+        return {
+          winnerId: secondTeam.id,
+          isDraw: false,
+          resultSummary: `Match Drawn (${secondTeam.shortCode} advances on 1st-innings lead)`,
+        };
+      }
+      return {
+        winnerId: null,
+        isDraw: true,
+        resultSummary: `Match Drawn (${secondTeam.shortCode} led by ${innings2.runs - firstTotal})`,
+      };
+    }
+  }
+
+  // Completed or overs exhausted in Innings 4
+  if (innings4 && secondTotal > firstTotal) {
+    const wicketsRemaining = Math.max(
+      1,
+      innings4.maxWickets - innings4.wickets,
+    );
+    return {
+      winnerId: secondTeam.id,
+      isDraw: false,
+      resultSummary: `${secondTeam.name} won by ${wicketsRemaining} wicket${wicketsRemaining > 1 ? 's' : ''}`,
+    };
+  }
+
+  if (innings4 && innings4.wickets >= innings4.maxWickets) {
+    if (firstTotal > secondTotal) {
+      const margin = firstTotal - secondTotal;
+      return {
+        winnerId: firstTeam.id,
+        isDraw: false,
+        resultSummary: `${firstTeam.name} won by ${margin} run${margin > 1 ? 's' : ''}`,
+      };
+    }
+    if (isKnockout) {
+      return {
+        winnerId: firstTeam.id,
+        isDraw: false,
+        resultSummary: `Test Match Tied (${firstTeam.shortCode} advances on tiebreak)`,
+      };
+    }
+    return {
+      winnerId: null,
+      isDraw: true,
+      resultSummary: 'Test Match Tied / Drawn (1 pt each)',
+    };
+  }
+
+  // Overs expired in Innings 4 without chasing target or taking all wickets
+  if (isKnockout) {
+    const advTeam =
+      firstTotal > secondTotal
+        ? firstTeam
+        : secondTotal > firstTotal
+          ? secondTeam
+          : home;
+    return {
+      winnerId: advTeam.id,
+      isDraw: false,
+      resultSummary: `Match Drawn (${advTeam.shortCode} advances)`,
+    };
+  }
+
+  const target = Math.max(1, firstTotal - innings2.runs + 1);
+  const runsNeeded = Math.max(0, target - (innings4?.runs ?? 0));
+  return {
+    winnerId: null,
+    isDraw: true,
+    resultSummary:
+      runsNeeded > 0
+        ? `Match Drawn (${secondTeam.shortCode} needed ${runsNeeded} run${runsNeeded === 1 ? '' : 's'})`
+        : 'Match Drawn (1 pt each)',
+  };
+}
+
 export interface PlayerMatchImpactBreakdown {
   playerId: string;
   playerName: string;
@@ -1186,6 +1353,8 @@ export function calculateMatchImpactBreakdown(
   innings1: InningsState,
   innings2: InningsState,
   winnerId: string | null,
+  innings3: InningsState | null = null,
+  innings4: InningsState | null = null,
 ): PlayerMatchImpactBreakdown[] {
   const byPlayer = new Map<
     string,
@@ -1206,7 +1375,10 @@ export function calculateMatchImpactBreakdown(
     }
   >();
 
-  for (const inn of [innings1, innings2]) {
+  const allInnings = [innings1, innings2, innings3, innings4].filter(
+    (inn): inn is InningsState => Boolean(inn),
+  );
+  for (const inn of allInnings) {
     for (const b of inn.battingCard) {
       const prev = byPlayer.get(b.playerId) ?? {
         playerId: b.playerId,
@@ -1307,8 +1479,16 @@ export function computeMatchManOfTheMatch(
   innings1: InningsState,
   innings2: InningsState,
   winnerId: string | null,
+  innings3: InningsState | null = null,
+  innings4: InningsState | null = null,
 ): ManOfTheMatchAward | null {
-  const breakdown = calculateMatchImpactBreakdown(innings1, innings2, winnerId);
+  const breakdown = calculateMatchImpactBreakdown(
+    innings1,
+    innings2,
+    winnerId,
+    innings3,
+    innings4,
+  );
   if (breakdown.length === 0) return null;
 
   breakdown.sort(
