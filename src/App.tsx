@@ -5,14 +5,11 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { AuctionArenaScreen } from './components/AuctionArenaScreen';
+import { BootLoadingScreen } from './components/BootLoadingScreen';
 import { CaptainSelectScreen } from './components/CaptainSelectScreen';
 import { ChampionScreen } from './components/ChampionScreen';
 import { HomeScreen } from './components/HomeScreen';
-import { HostSetupScreen } from './components/HostSetupScreen';
-import { JoinRoomScreen } from './components/JoinRoomScreen';
-import { KotlinSourceModal } from './components/KotlinSourceModal';
 import { LineupScreen } from './components/LineupScreen';
-import { LobbyScreen } from './components/LobbyScreen';
 import { MatchSimScreen } from './components/MatchSimScreen';
 import { TossResultPayload, TossScreen } from './components/TossScreen';
 import { TournamentHubScreen } from './components/TournamentHubScreen';
@@ -20,7 +17,7 @@ import {
   assignAllBotCaptains,
   createInitialAuctionState,
   createInitialFranchises,
-  switchFranchiseSelection,
+  selectAuctionDeckMode,
 } from './engine/auctionEngine';
 import { autoSelectLineup } from './engine/matchSimulator';
 import {
@@ -32,21 +29,22 @@ import {
 } from './engine/tournamentScheduler';
 import {
   ALL_ERAS,
+  AuctionDeckMode,
   AuctionState,
   Franchise,
   MatchFixture,
   MatchLineup,
-  OfficialFranchise,
   RoomConfig,
   ScreenRoute,
-  TransportMode,
   resolveModeSpec,
 } from './engine/types';
+import { subscribeWipeAllData } from './utils/leagueHistory';
+import { soundEngine } from './utils/soundEngine';
 import { soundFx } from './utils/soundFx';
 
 interface SessionState {
+  seasonId: string;
   route: ScreenRoute;
-  selectedTransport: TransportMode;
   config: RoomConfig | null;
   franchises: Franchise[];
   userFranchiseId: string;
@@ -57,23 +55,29 @@ interface SessionState {
   activeAwayLineup: MatchLineup | null;
 }
 
-const INITIAL_SESSION: SessionState = {
-  route: 'HOME',
-  selectedTransport: 'WIFI_HOTSPOT',
-  config: null,
-  franchises: [],
-  userFranchiseId: 'team_host',
-  auction: null,
-  fixtures: [],
-  activeFixtureId: null,
-  activeHomeLineup: null,
-  activeAwayLineup: null,
-};
+function makeSeasonId(): string {
+  return `season_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function createInitialSession(): SessionState {
+  return {
+    seasonId: makeSeasonId(),
+    route: 'HOME',
+    config: null,
+    franchises: [],
+    userFranchiseId: 'team_host',
+    auction: null,
+    fixtures: [],
+    activeFixtureId: null,
+    activeHomeLineup: null,
+    activeAwayLineup: null,
+  };
+}
 
 function createAutostartSession(): SessionState {
   const cfg: RoomConfig = {
-    roomId: '7420',
-    roomPin: '1234',
+    roomId: 'OFFLINE',
+    roomPin: '0000',
     hostFranchiseName: 'Mumbai Indians',
     totalTeams: 4,
     botAllowance: 3,
@@ -84,12 +88,16 @@ function createAutostartSession(): SessionState {
     rtmEnabled: false,
   };
   return {
+    seasonId: makeSeasonId(),
     route: 'AUCTION',
-    selectedTransport: 'WIFI_HOTSPOT',
     config: cfg,
     franchises: createInitialFranchises(cfg),
     userFranchiseId: 'team_host',
-    auction: createInitialAuctionState(cfg),
+    auction: selectAuctionDeckMode(
+      createInitialAuctionState(cfg),
+      cfg,
+      'SET_WISE',
+    ),
     fixtures: [],
     activeFixtureId: null,
     activeHomeLineup: null,
@@ -98,25 +106,37 @@ function createAutostartSession(): SessionState {
 }
 
 export default function App() {
+  const isAutostart =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('autostart') === '1';
+
+  const [showBoot, setShowBoot] = useState<boolean>(() => !isAutostart);
   const [session, setSession] = useState<SessionState>(() => {
-    if (
-      typeof window !== 'undefined' &&
-      new URLSearchParams(window.location.search).get('autostart') === '1'
-    ) {
+    if (isAutostart) {
       return createAutostartSession();
     }
-    return INITIAL_SESSION;
+    return createInitialSession();
   });
 
-  const [muted, setMuted] = useState<boolean>(false);
-  const [showKotlinModal, setShowKotlinModal] = useState<boolean>(false);
+  const [muted, setMuted] = useState<boolean>(() => soundEngine.muted);
+
+  useEffect(() => {
+    return soundEngine.subscribe(() => {
+      setMuted(soundEngine.muted);
+    });
+  }, []);
+
+  useEffect(() => {
+    return subscribeWipeAllData(() => {
+      setSession(createInitialSession());
+    });
+  }, []);
 
   const toggleMute = () => {
-    setMuted((prev) => {
-      const next = !prev;
-      soundFx.muted = next;
-      return next;
-    });
+    const next = !soundEngine.muted;
+    soundEngine.muted = next;
+    setMuted(next);
+    if (!next) soundEngine.playButtonTouch();
   };
 
   useEffect(() => {
@@ -150,64 +170,32 @@ export default function App() {
     [session.franchises, session.fixtures],
   );
 
-  const handleCreateRoom = (cfg: RoomConfig) => {
+  const handleStartOfflineAuction = (
+    cfg: RoomConfig,
+    deckMode: AuctionDeckMode,
+  ) => {
     const franchises = createInitialFranchises(cfg);
-    setSession((prev) => ({
-      route: 'LOBBY',
-      selectedTransport: cfg.transportMode ?? prev.selectedTransport,
+    const baseAuction = createInitialAuctionState(cfg);
+    const configuredAuction = selectAuctionDeckMode(
+      baseAuction,
+      cfg,
+      deckMode,
+      Math.random,
+      deckMode === 'BALANCED_SHUFFLE' ? cfg.shuffleDeckConfig : undefined,
+    );
+    soundEngine.playScreenSlide();
+    setSession({
+      seasonId: makeSeasonId(),
+      route: 'AUCTION',
       config: cfg,
       franchises,
       userFranchiseId: 'team_host',
-      auction: null,
+      auction: configuredAuction,
       fixtures: [],
       activeFixtureId: null,
       activeHomeLineup: null,
       activeAwayLineup: null,
-    }));
-  };
-
-  const handleJoinRoom = (cfg: RoomConfig, guestName: string) => {
-    const franchises = createInitialFranchises(cfg, [{ name: guestName }]);
-    setSession((prev) => ({
-      route: 'LOBBY',
-      selectedTransport: cfg.transportMode ?? prev.selectedTransport,
-      config: cfg,
-      franchises,
-      userFranchiseId: 'team_guest_1',
-      auction: null,
-      fixtures: [],
-      activeFixtureId: null,
-      activeHomeLineup: null,
-      activeAwayLineup: null,
-    }));
-  };
-
-  const handleSwitchFranchiseInLobby = (official: OfficialFranchise) => {
-    setSession((prev) => {
-      const updatedFranchises = switchFranchiseSelection(
-        prev.franchises,
-        prev.userFranchiseId,
-        official,
-      );
-      const nextConfig =
-        prev.config && prev.userFranchiseId === 'team_host'
-          ? { ...prev.config, hostFranchiseName: official.name }
-          : prev.config;
-      return {
-        ...prev,
-        config: nextConfig,
-        franchises: updatedFranchises,
-      };
     });
-  };
-
-  const handleStartAuction = () => {
-    if (!session.config) return;
-    setSession((prev) => ({
-      ...prev,
-      route: 'AUCTION',
-      auction: createInitialAuctionState(prev.config!),
-    }));
   };
 
   const handleProceedToCaptainSelect = (finalFranchises: Franchise[]) => {
@@ -368,59 +356,25 @@ export default function App() {
     });
   };
 
-  const handleWipeMemoryAndClose = () => {
-    setSession(INITIAL_SESSION);
+  const handleReturnToSetup = () => {
+    setSession(createInitialSession());
   };
 
   const activeFixture = session.fixtures.find(
     (f) => f.id === session.activeFixtureId,
   );
+  const userFranchise = session.franchises.find(
+    (f) => f.id === session.userFranchiseId,
+  );
+
+  if (showBoot) {
+    return <BootLoadingScreen onComplete={() => setShowBoot(false)} />;
+  }
 
   return (
     <>
       {session.route === 'HOME' && (
-        <HomeScreen
-          muted={muted}
-          selectedTransport={session.selectedTransport}
-          onSelectTransport={(mode) =>
-            setSession((prev) => ({ ...prev, selectedTransport: mode }))
-          }
-          onToggleMute={toggleMute}
-          onHostRoom={() =>
-            setSession((prev) => ({ ...prev, route: 'HOST_SETUP' }))
-          }
-          onJoinRoom={() =>
-            setSession((prev) => ({ ...prev, route: 'JOIN_ROOM' }))
-          }
-          onOpenKotlinSource={() => setShowKotlinModal(true)}
-        />
-      )}
-
-      {session.route === 'HOST_SETUP' && (
-        <HostSetupScreen
-          initialTransport={session.selectedTransport}
-          onBack={() => setSession(INITIAL_SESSION)}
-          onCreateRoom={handleCreateRoom}
-        />
-      )}
-
-      {session.route === 'JOIN_ROOM' && (
-        <JoinRoomScreen
-          initialTransport={session.selectedTransport}
-          onBack={() => setSession(INITIAL_SESSION)}
-          onJoinSuccess={handleJoinRoom}
-        />
-      )}
-
-      {session.route === 'LOBBY' && session.config && (
-        <LobbyScreen
-          config={session.config}
-          franchises={session.franchises}
-          userFranchiseId={session.userFranchiseId}
-          onSwitchFranchise={handleSwitchFranchiseInLobby}
-          onLeaveRoom={handleWipeMemoryAndClose}
-          onStartAuction={handleStartAuction}
-        />
+        <HomeScreen onStartOfflineAuction={handleStartOfflineAuction} />
       )}
 
       {session.route === 'AUCTION' && session.config && session.auction && (
@@ -457,6 +411,7 @@ export default function App() {
           fixtures={session.fixtures}
           pointsTable={pointsTable}
           userFranchiseId={session.userFranchiseId}
+          auctionSoldLog={session.auction?.soldLog ?? []}
           onPlayMatch={handlePlayMatch}
           onSimSingleFixture={handleSimSingleFixture}
           onSimAllRemaining={handleSimAllRemaining}
@@ -548,6 +503,7 @@ export default function App() {
         })()}
 
       {session.route === 'CHAMPION' &&
+        session.config &&
         (() => {
           const finalFx = session.fixtures.find((f) => f.stage === 'FINAL');
           const champion =
@@ -560,20 +516,21 @@ export default function App() {
           if (!champion) return null;
           return (
             <ChampionScreen
+              seasonId={session.seasonId}
+              config={session.config}
               champion={champion}
+              franchises={session.franchises}
+              fixtures={session.fixtures}
               finalFixture={finalFx}
               orangeCap={boards.orangeCapList[0] ?? null}
               purpleCap={boards.purpleCapList[0] ?? null}
               mvpLeader={boards.mvpLeaderboard[0] ?? null}
               pointsTable={pointsTable}
-              onWipeMemoryAndClose={handleWipeMemoryAndClose}
+              userFranchiseShortCode={userFranchise?.shortCode ?? 'USER'}
+              onReturnToSetup={handleReturnToSetup}
             />
           );
         })()}
-
-      {showKotlinModal && (
-        <KotlinSourceModal onClose={() => setShowKotlinModal(false)} />
-      )}
     </>
   );
 }

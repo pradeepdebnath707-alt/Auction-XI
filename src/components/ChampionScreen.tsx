@@ -1,165 +1,270 @@
-import React from 'react';
-import { Award, Flame, Power, Trophy } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Home, Trophy } from 'lucide-react';
 import {
   Franchise,
   MatchFixture,
   OrangeCapRow,
   PointsRow,
   PurpleCapRow,
+  RoomConfig,
   SquadPlayerTournamentStat,
+  resolveModeSpec,
 } from '../engine/types';
+import {
+  buildSavedSeasonRecord,
+  loadLeagueHistory,
+  saveLeagueSeasonToHistory,
+  SavedLeagueSeason,
+} from '../utils/leagueHistory';
+import { soundEngine } from '../utils/soundEngine';
+import { TopHudBar } from './GameHudChrome';
+import { HistoryDrawer } from './HistoryDrawer';
+import { CapBadgeSvg } from './StadiumIcons';
 
 interface ChampionScreenProps {
+  seasonId: string;
+  config: RoomConfig;
   champion: Franchise;
+  franchises: Franchise[];
+  fixtures: MatchFixture[];
   finalFixture: MatchFixture | undefined;
   orangeCap: OrangeCapRow | null;
   purpleCap: PurpleCapRow | null;
   mvpLeader?: SquadPlayerTournamentStat | null;
   pointsTable: PointsRow[];
-  onWipeMemoryAndClose: () => void;
+  userFranchiseShortCode: string;
+  onReturnToSetup: () => void;
 }
 
 export const ChampionScreen: React.FC<ChampionScreenProps> = ({
+  seasonId,
+  config,
   champion,
+  franchises,
+  fixtures,
   finalFixture,
   orangeCap,
   purpleCap,
   mvpLeader,
   pointsTable,
-  onWipeMemoryAndClose,
+  userFranchiseShortCode,
+  onReturnToSetup,
 }) => {
+  const savedSeasonRef = useRef<string | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [savedSeasons, setSavedSeasons] = useState<SavedLeagueSeason[]>(() =>
+    loadLeagueHistory(),
+  );
+
+  useEffect(() => {
+    soundEngine.playChampionFanfare();
+    if (savedSeasonRef.current === seasonId) return;
+    savedSeasonRef.current = seasonId;
+
+    const modeSpec = resolveModeSpec(config);
+    const record = buildSavedSeasonRecord({
+      seasonId,
+      modeLabel: modeSpec.label,
+      totalTeams: config.totalTeams,
+      userFranchiseShortCode,
+      champion,
+      franchises,
+      fixtures,
+      pointsTable,
+      orangeCap,
+      purpleCap,
+      mvpLeader: mvpLeader ?? null,
+    });
+    const updated = saveLeagueSeasonToHistory(record);
+    setSavedSeasons(updated);
+  }, [
+    seasonId,
+    config,
+    userFranchiseShortCode,
+    champion,
+    franchises,
+    fixtures,
+    pointsTable,
+    orangeCap,
+    purpleCap,
+    mvpLeader,
+  ]);
+
   return (
-    <main className="min-h-screen bg-[#0B1021] text-slate-100 px-6 py-10 sm:px-10">
-      <div className="mx-auto max-w-[1040px] space-y-8">
-        <section className="grid grid-cols-1 items-center gap-8 rounded-2xl border border-[#D4AF37]/50 bg-[#111830] p-8 md:grid-cols-12">
-          <div className="md:col-span-4 flex justify-center">
-            <img
-              src="/src/assets/images/trophy_crest_art_1796498720655.jpg"
-              alt="IPL Championship Trophy"
-              referrerPolicy="no-referrer"
-              className="h-60 w-60 rounded-xl object-cover border border-[#D4AF37]/30"
-            />
-          </div>
+    <main className="h-[100dvh] overflow-hidden flex flex-col justify-between stadium-canvas text-slate-100">
+      <TopHudBar
+        roomBadge="Season Grand Finale"
+        franchiseShortCode={champion.shortCode}
+        franchiseAccentHex={champion.accentHex}
+      />
 
-          <div className="md:col-span-8 space-y-4">
-            <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-[#D4AF37]">
-              <Trophy className="h-4 w-4" />
-              <span>Tournament Champions</span>
-            </div>
-            <h1 className="font-display text-5xl font-extrabold text-white">
-              {champion.name}
-            </h1>
-            {finalFixture?.resultSummary && (
-              <p className="text-base text-slate-300">
-                Grand Final: {finalFixture.resultSummary}
-              </p>
-            )}
-
-            <div className="grid grid-cols-1 gap-4 pt-2 sm:grid-cols-3">
-              <div className="rounded-xl border border-orange-500/30 bg-[#0B1021] p-4">
-                <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-orange-400 mb-1">
-                  <Flame className="h-4 w-4" />
-                  <span>Orange Cap</span>
-                </div>
-                {orangeCap ? (
-                  <>
-                    <div className="text-base font-bold text-white">
-                      {orangeCap.playerName}
-                    </div>
-                    <div className="text-xs text-slate-400">
-                      {orangeCap.franchiseShortCode} ·{' '}
-                      <span className="font-mono-num font-bold text-orange-300">
-                        {orangeCap.runs} Runs (SR {orangeCap.strikeRate.toFixed(1)})
-                      </span>
-                    </div>
-                  </>
-                ) : (
-                  <div className="text-xs text-slate-500">N/A</div>
-                )}
-              </div>
-
-              <div className="rounded-xl border border-purple-500/30 bg-[#0B1021] p-4">
-                <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-purple-400 mb-1">
-                  <Award className="h-4 w-4" />
-                  <span>Purple Cap</span>
-                </div>
-                {purpleCap ? (
-                  <>
-                    <div className="text-base font-bold text-white">
-                      {purpleCap.playerName}
-                    </div>
-                    <div className="text-xs text-slate-400">
-                      {purpleCap.franchiseShortCode} ·{' '}
-                      <span className="font-mono-num font-bold text-purple-300">
-                        {purpleCap.wickets} Wkts (Econ {purpleCap.economy.toFixed(2)})
-                      </span>
-                    </div>
-                  </>
-                ) : (
-                  <div className="text-xs text-slate-500">N/A</div>
-                )}
-              </div>
-
-              <div className="rounded-xl border border-[#D4AF37]/40 bg-[#0B1021] p-4">
-                <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#D4AF37] mb-1">
-                  <Trophy className="h-4 w-4" />
-                  <span>Tournament MVP</span>
-                </div>
-                {mvpLeader ? (
-                  <>
-                    <div className="text-base font-bold text-white">
-                      {mvpLeader.playerName}
-                    </div>
-                    <div className="text-xs text-slate-400">
-                      {mvpLeader.franchiseShortCode} ·{' '}
-                      <span className="font-mono-num font-bold text-[#00E5FF]">
-                        {mvpLeader.mvpPoints.toFixed(1)} Pts · {mvpLeader.mvpAwardsCount} POTM
-                      </span>
-                    </div>
-                  </>
-                ) : (
-                  <div className="text-xs text-slate-500">N/A</div>
-                )}
+      <div className="flex-1 min-h-0 overflow-y-auto neu-scroll px-4 py-5 sm:px-8">
+        <div className="mx-auto max-w-[1060px] space-y-6">
+          <section className="neu-card-gold grid grid-cols-1 items-center gap-6 p-6 sm:p-8 md:grid-cols-12">
+            <div className="md:col-span-4 flex justify-center">
+              <div className="relative flex items-center justify-center p-2">
+                <div
+                  aria-hidden="true"
+                  className="absolute inset-2 rounded-full bg-[#F5B82E]/20 blur-2xl"
+                />
+                <img
+                  src="/src/assets/images/trophy_crest_art_1796498720655.jpg"
+                  alt="IPL Championship Trophy"
+                  referrerPolicy="no-referrer"
+                  className="relative z-10 h-56 w-56 rounded-2xl object-cover border-2 border-[#F5B82E]/50 ring-1 ring-[#F5B82E]/30 shadow-[0_0_32px_rgba(245,184,46,0.25)]"
+                />
               </div>
             </div>
-          </div>
-        </section>
 
-        <section className="rounded-xl border border-white/10 bg-[#111830] p-6">
-          <h2 className="text-base font-bold text-white mb-4">
-            Final Standings Snapshot
-          </h2>
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
-            {pointsTable.map((row, idx) => (
-              <div
-                key={row.franchiseId}
-                className="rounded-lg border border-white/10 bg-[#0B1021] px-4 py-3"
-              >
-                <div className="text-xs text-slate-400">Rank #{idx + 1}</div>
-                <div className="text-sm font-bold text-white">
-                  {row.franchiseName}
+            <div className="md:col-span-8 space-y-4">
+              <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-[#F5B82E]">
+                <Trophy className="h-4 w-4" />
+                <span>Tournament Champions · Saved to History</span>
+              </div>
+              <h1 className="font-display text-4xl sm:text-6xl font-extrabold gold-metallic-text">
+                {champion.name}
+              </h1>
+              {finalFixture?.resultSummary && (
+                <p className="text-sm sm:text-base text-slate-200">
+                  Grand Final: {finalFixture.resultSummary}
+                </p>
+              )}
+
+              <div className="grid grid-cols-1 gap-3 pt-1 sm:grid-cols-3">
+                <div className="neu-inset p-4 flex items-start gap-3">
+                  <CapBadgeSvg variant="ORANGE" className="h-9 w-9 shrink-0" />
+                  <div className="min-w-0">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-orange-400">
+                      Orange Cap
+                    </div>
+                    {orangeCap ? (
+                      <>
+                        <div className="text-sm font-bold text-white truncate">
+                          {orangeCap.playerName}
+                        </div>
+                        <div className="text-[11px] text-slate-400 font-mono-num">
+                          {orangeCap.franchiseShortCode} ·{' '}
+                          <span className="font-bold text-orange-300">
+                            {orangeCap.runs} Runs (SR {orangeCap.strikeRate.toFixed(1)})
+                          </span>
+                        </div>
+                      </>
+                    ) : (
+                      <div className="text-xs text-slate-500">N/A</div>
+                    )}
+                  </div>
                 </div>
-                <div className="mt-1 font-mono-num text-xs text-[#D4AF37]">
-                  {row.points} PTS · NRR{' '}
-                  {row.nrr >= 0 ? `+${row.nrr.toFixed(3)}` : row.nrr.toFixed(3)}
+
+                <div className="neu-inset p-4 flex items-start gap-3">
+                  <CapBadgeSvg variant="PURPLE" className="h-9 w-9 shrink-0" />
+                  <div className="min-w-0">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-purple-400">
+                      Purple Cap
+                    </div>
+                    {purpleCap ? (
+                      <>
+                        <div className="text-sm font-bold text-white truncate">
+                          {purpleCap.playerName}
+                        </div>
+                        <div className="text-[11px] text-slate-400 font-mono-num">
+                          {purpleCap.franchiseShortCode} ·{' '}
+                          <span className="font-bold text-purple-300">
+                            {purpleCap.wickets} Wkts (Econ {purpleCap.economy.toFixed(2)})
+                          </span>
+                        </div>
+                      </>
+                    ) : (
+                      <div className="text-xs text-slate-500">N/A</div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="neu-inset p-4 flex items-start gap-3">
+                  <CapBadgeSvg variant="GOLD" className="h-9 w-9 shrink-0" />
+                  <div className="min-w-0">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-[#F5B82E]">
+                      Tournament MVP
+                    </div>
+                    {mvpLeader ? (
+                      <>
+                        <div className="text-sm font-bold text-white truncate">
+                          {mvpLeader.playerName}
+                        </div>
+                        <div className="text-[11px] text-slate-400 font-mono-num">
+                          {mvpLeader.franchiseShortCode} ·{' '}
+                          <span className="font-bold text-[#00E5FF]">
+                            {mvpLeader.mvpPoints.toFixed(1)} Pts · {mvpLeader.mvpAwardsCount} POTM
+                          </span>
+                        </div>
+                      </>
+                    ) : (
+                      <div className="text-xs text-slate-500">N/A</div>
+                    )}
+                  </div>
                 </div>
               </div>
-            ))}
-          </div>
-        </section>
+            </div>
+          </section>
 
-        <div className="flex justify-center pt-2">
+          <section className="neu-card p-5">
+            <h2 className="text-sm font-bold text-white mb-3">
+              Final Standings Snapshot
+            </h2>
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+              {pointsTable.map((row, idx) => (
+                <div key={row.franchiseId} className="neu-inset px-4 py-3">
+                  <div className="text-[11px] text-slate-400">Rank #{idx + 1}</div>
+                  <div className="text-sm font-bold text-white truncate">
+                    {row.franchiseName}
+                  </div>
+                  <div className="mt-1 font-mono-num text-xs text-[#F5B82E]">
+                    {row.points} PTS · NRR{' '}
+                    {row.nrr >= 0 ? `+${row.nrr.toFixed(3)}` : row.nrr.toFixed(3)}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        </div>
+      </div>
+
+      {/* Pinned Footer CTA */}
+      <footer className="shrink-0 border-t border-white/[0.08] bg-[#0B1020]/95 backdrop-blur-md px-4 py-3 sm:px-8">
+        <div className="mx-auto max-w-[1060px] flex flex-wrap items-center justify-center gap-3">
           <button
             type="button"
             data-start="true"
-            onClick={onWipeMemoryAndClose}
-            className="inline-flex min-h-[52px] items-center gap-2.5 rounded-lg bg-rose-600 px-8 py-3 text-sm font-bold text-white transition-colors hover:bg-rose-500 focus-visible:outline-2 focus-visible:outline-[#00E5FF]"
+            onClick={() => {
+              soundEngine.playButtonTouch();
+              onReturnToSetup();
+            }}
+            className="gold-metallic-btn neu-press inline-flex min-h-[48px] items-center gap-2 rounded-xl px-7 py-2.5 text-sm font-extrabold shadow-lg focus-visible:outline-2 focus-visible:outline-[#00E5FF]"
           >
-            <Power className="h-4 w-4" />
-            <span>Close Room &amp; Wipe Memory</span>
+            <Home className="h-4 w-4" />
+            <span>Return to Setup</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              soundEngine.playButtonTouch();
+              setSavedSeasons(loadLeagueHistory());
+              setHistoryOpen(true);
+            }}
+            className="neu-card neu-press inline-flex min-h-[48px] items-center gap-2 rounded-xl border border-white/15 px-6 py-2.5 text-sm font-bold text-[#00E5FF] hover:border-[#00E5FF]/50 focus-visible:outline-2 focus-visible:outline-[#00E5FF]"
+          >
+            <Trophy className="h-4 w-4" />
+            <span>League History</span>
           </button>
         </div>
-      </div>
+      </footer>
+
+      {historyOpen && (
+        <HistoryDrawer
+          seasons={savedSeasons}
+          onClose={() => setHistoryOpen(false)}
+        />
+      )}
     </main>
   );
 };

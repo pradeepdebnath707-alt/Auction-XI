@@ -9,6 +9,7 @@ import {
   ShuffleRatioMode,
   resolveModeSpec,
 } from '../engine/types';
+import { soundEngine } from '../utils/soundEngine';
 
 interface ShuffleDeckRatioControlProps {
   config: RoomConfig;
@@ -28,22 +29,22 @@ const ROLE_SLIDER_ROWS: Array<{
     key: 'wk',
     label: 'Extra WKs Weight',
     shortLabel: 'WK',
-    accentColor: '#D4AF37',
-    accentTextClass: 'text-[#D4AF37]',
+    accentColor: '#F5B82E',
+    accentTextClass: 'text-[#F5B82E]',
   },
   {
     key: 'bat',
     label: 'Batters Weight',
     shortLabel: 'BAT',
-    accentColor: '#D4AF37',
-    accentTextClass: 'text-[#D4AF37]',
+    accentColor: '#F5B82E',
+    accentTextClass: 'text-[#F5B82E]',
   },
   {
     key: 'all',
     label: 'All-Rounders Weight',
     shortLabel: 'ALL',
-    accentColor: '#D4AF37',
-    accentTextClass: 'text-[#D4AF37]',
+    accentColor: '#34D399',
+    accentTextClass: 'text-emerald-400',
   },
   {
     key: 'pace',
@@ -56,8 +57,8 @@ const ROLE_SLIDER_ROWS: Array<{
     key: 'spin',
     label: 'Spinners Weight',
     shortLabel: 'SPIN',
-    accentColor: '#00E5FF',
-    accentTextClass: 'text-[#00E5FF]',
+    accentColor: '#A855F7',
+    accentTextClass: 'text-purple-400',
   },
 ];
 
@@ -84,6 +85,7 @@ export const ShuffleDeckRatioControl: React.FC<ShuffleDeckRatioControlProps> = (
     deckConfig.weights.spin;
 
   const setRatioMode = (ratioMode: ShuffleRatioMode) => {
+    soundEngine.playButtonTouch();
     onChange({
       ...deckConfig,
       ratioMode,
@@ -102,6 +104,7 @@ export const ShuffleDeckRatioControl: React.FC<ShuffleDeckRatioControlProps> = (
   };
 
   const resetEqualWeights = () => {
+    soundEngine.playButtonTouch();
     onChange({
       ...deckConfig,
       weights: { ...DEFAULT_SHUFFLE_WEIGHTS },
@@ -126,7 +129,7 @@ export const ShuffleDeckRatioControl: React.FC<ShuffleDeckRatioControlProps> = (
           <span aria-hidden="true" className="text-slate-500">
             ·
           </span>
-          <span className="inline-flex items-center gap-1 text-[#D4AF37] font-semibold">
+          <span className="inline-flex items-center gap-1 text-[#F5B82E] font-semibold">
             <Lock className="h-3 w-3 shrink-0" />
             <span>
               WK Floor Locked: {spec.wkCount} (min {spec.minWkFloor})
@@ -145,15 +148,15 @@ export const ShuffleDeckRatioControl: React.FC<ShuffleDeckRatioControlProps> = (
       <div
         role="group"
         aria-label="Deck Role Proportion Mode"
-        className="flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#0B1021] p-1"
+        className="neu-inset flex items-center gap-1.5 p-1.5"
       >
         <button
           type="button"
           aria-pressed={deckConfig.ratioMode === 'AUTO_BALANCED'}
           onClick={() => setRatioMode('AUTO_BALANCED')}
-          className={`flex-1 min-h-[40px] rounded-md px-3 py-2 text-xs font-bold whitespace-nowrap transition-colors ${
+          className={`neu-press flex-1 min-h-[38px] rounded-lg px-3 py-2 text-xs font-bold whitespace-nowrap ${
             deckConfig.ratioMode === 'AUTO_BALANCED'
-              ? 'bg-[#D4AF37] text-[#0B1021]'
+              ? 'gold-metallic-btn'
               : 'text-slate-300 hover:text-white'
           }`}
         >
@@ -163,9 +166,9 @@ export const ShuffleDeckRatioControl: React.FC<ShuffleDeckRatioControlProps> = (
           type="button"
           aria-pressed={deckConfig.ratioMode === 'CUSTOM_RATIOS'}
           onClick={() => setRatioMode('CUSTOM_RATIOS')}
-          className={`flex-1 min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-2 text-xs font-bold whitespace-nowrap transition-colors ${
+          className={`neu-press flex-1 min-h-[38px] inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-bold whitespace-nowrap ${
             deckConfig.ratioMode === 'CUSTOM_RATIOS'
-              ? 'bg-[#00E5FF] text-[#0B1021]'
+              ? 'bg-[#00E5FF] text-[#090D1A] shadow-[0_4px_14px_rgba(0,229,255,0.28)]'
               : 'text-slate-300 hover:text-white'
           }`}
         >
@@ -176,34 +179,34 @@ export const ShuffleDeckRatioControl: React.FC<ShuffleDeckRatioControlProps> = (
 
       {/* Live 5-Role Breakdown */}
       <div className="grid grid-cols-5 gap-2 text-center font-mono-num text-xs">
-        <div className="rounded-lg border border-[#D4AF37]/40 bg-[#0B1021] py-2 px-1">
-          <div className="text-sm font-bold text-[#D4AF37] tabular-nums">
+        <div className="neu-inset border border-[#F5B82E]/35 py-2 px-1">
+          <div className="text-sm font-bold text-[#F5B82E] tabular-nums">
             {spec.wkCount}
           </div>
           <div className="text-[11px] font-semibold text-slate-300">
             WK ({spec.minWkFloor}+)
           </div>
         </div>
-        <div className="rounded-lg border border-white/10 bg-[#0B1021] py-2 px-1">
-          <div className="text-sm font-bold text-[#D4AF37] tabular-nums">
+        <div className="neu-inset py-2 px-1">
+          <div className="text-sm font-bold text-[#F5B82E] tabular-nums">
             {spec.batCount}
           </div>
           <div className="text-[11px] text-slate-400">BAT</div>
         </div>
-        <div className="rounded-lg border border-white/10 bg-[#0B1021] py-2 px-1">
-          <div className="text-sm font-bold text-[#D4AF37] tabular-nums">
+        <div className="neu-inset py-2 px-1">
+          <div className="text-sm font-bold text-emerald-400 tabular-nums">
             {spec.allCount}
           </div>
           <div className="text-[11px] text-slate-400">ALL</div>
         </div>
-        <div className="rounded-lg border border-white/10 bg-[#0B1021] py-2 px-1">
+        <div className="neu-inset py-2 px-1">
           <div className="text-sm font-bold text-[#00E5FF] tabular-nums">
             {spec.paceCount}
           </div>
           <div className="text-[11px] text-slate-400">PACE</div>
         </div>
-        <div className="rounded-lg border border-white/10 bg-[#0B1021] py-2 px-1">
-          <div className="text-sm font-bold text-[#00E5FF] tabular-nums">
+        <div className="neu-inset py-2 px-1">
+          <div className="text-sm font-bold text-purple-400 tabular-nums">
             {spec.spinCount}
           </div>
           <div className="text-[11px] text-slate-400">SPIN</div>
@@ -212,7 +215,7 @@ export const ShuffleDeckRatioControl: React.FC<ShuffleDeckRatioControlProps> = (
 
       {/* Custom Sliders & Steppers when CUSTOM_RATIOS active */}
       {deckConfig.ratioMode === 'CUSTOM_RATIOS' && (
-        <div className="space-y-3 border-t border-white/10 pt-3">
+        <div className="space-y-3 border-t border-white/[0.08] pt-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs font-medium text-slate-300">
               Distribute {adjustableSlots} flex slots across WK, BAT, ALL, PACE &amp; SPIN ({spec.minWkFloor} WK floor stays locked)
@@ -220,7 +223,7 @@ export const ShuffleDeckRatioControl: React.FC<ShuffleDeckRatioControlProps> = (
             <button
               type="button"
               onClick={resetEqualWeights}
-              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-md border border-white/15 bg-[#0B1021] px-3 py-1.5 text-xs font-semibold text-slate-300 hover:border-[#00E5FF] hover:text-white"
+              className="neu-pill neu-press inline-flex min-h-[34px] items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-300 hover:border-[#00E5FF] hover:text-white"
             >
               <RotateCcw className="h-3 w-3" />
               <span>Reset Equal</span>
@@ -245,10 +248,7 @@ export const ShuffleDeckRatioControl: React.FC<ShuffleDeckRatioControlProps> = (
               const inputId = `${baseId}-${row.key}`;
 
               return (
-                <div
-                  key={row.key}
-                  className="rounded-lg border border-white/10 bg-[#0B1021] p-3 space-y-2"
-                >
+                <div key={row.key} className="neu-inset p-3 space-y-2">
                   <div className="flex items-center justify-between gap-2 text-xs">
                     <label
                       htmlFor={inputId}
@@ -278,8 +278,11 @@ export const ShuffleDeckRatioControl: React.FC<ShuffleDeckRatioControlProps> = (
                     <button
                       type="button"
                       aria-label={`Decrease ${row.label}`}
-                      onClick={() => updateWeight(row.key, weightVal - 5)}
-                      className="inline-flex h-6 w-6 items-center justify-center rounded border border-white/10 bg-[#111830] text-slate-200 hover:border-[#00E5FF]"
+                      onClick={() => {
+                        soundEngine.playButtonTouch();
+                        updateWeight(row.key, weightVal - 5);
+                      }}
+                      className="neu-card neu-press inline-flex h-6 w-6 items-center justify-center rounded-md text-slate-200 hover:border-[#00E5FF]"
                     >
                       <Minus className="h-3 w-3" />
                     </button>
@@ -287,8 +290,11 @@ export const ShuffleDeckRatioControl: React.FC<ShuffleDeckRatioControlProps> = (
                     <button
                       type="button"
                       aria-label={`Increase ${row.label}`}
-                      onClick={() => updateWeight(row.key, weightVal + 5)}
-                      className="inline-flex h-6 w-6 items-center justify-center rounded border border-white/10 bg-[#111830] text-slate-200 hover:border-[#00E5FF]"
+                      onClick={() => {
+                        soundEngine.playButtonTouch();
+                        updateWeight(row.key, weightVal + 5);
+                      }}
+                      className="neu-card neu-press inline-flex h-6 w-6 items-center justify-center rounded-md text-slate-200 hover:border-[#00E5FF]"
                     >
                       <Plus className="h-3 w-3" />
                     </button>

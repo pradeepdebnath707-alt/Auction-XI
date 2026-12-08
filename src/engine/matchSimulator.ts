@@ -1,5 +1,10 @@
 import { getRequiredBowlersCount } from './auctionEngine';
 import {
+  EnginePlayerInput,
+  MatchDeliveryContext,
+  resolveDelivery,
+} from './ballResolutionEngine';
+import {
   BallOutcomeEvent,
   BattingLine,
   BowlingLine,
@@ -860,23 +865,7 @@ export function simulateNextBall(
   const batter = getPlayerById(battingFranchise, strikerLine.playerId);
   const bowler = getPlayerById(bowlingFranchise, bowlerLine.playerId);
 
-  const bHit = batter?.hiddenEngine.hittingRate ?? 0.65;
-  const bBound = batter?.hiddenEngine.boundaryBias ?? 0.6;
-  const wAcc = bowler?.hiddenEngine.wicketAccuracy ?? 0.65;
   const eCtrl = bowler?.hiddenEngine.economyControl ?? 0.65;
-
-  const fieldAvg =
-    bowlingFranchise.squad.reduce(
-      (acc, s) => acc + s.player.hiddenEngine.fieldingImpact,
-      0,
-    ) / Math.max(1, bowlingFranchise.squad.length);
-
-  const overIndex = Math.floor(next.ballsBowled / 6);
-  const powerplayEnd = Math.max(2, Math.floor(next.maxOvers * 0.3));
-  const deathStart = Math.max(powerplayEnd + 1, Math.floor(next.maxOvers * 0.75));
-  const isPowerplay = overIndex < powerplayEnd;
-  const isDeath = overIndex >= deathStart;
-  const phaseAggression = isDeath ? 1.24 : isPowerplay ? 1.12 : 0.96;
 
   // Occasional Wide delivery (does not count as a legal ball)
   const wideProb = Math.max(0.012, 0.036 - eCtrl * 0.02);
@@ -912,30 +901,69 @@ export function simulateNextBall(
     return next;
   }
 
-  const wicketProb = Math.min(
-    0.095,
-    Math.max(
-      0.018,
-      (0.032 + wAcc * 0.028 + fieldAvg * 0.008 - bHit * 0.024) *
-        (isDeath ? 1.25 : 1.0),
-    ),
-  );
+  let consecutiveWickets = 0;
+  for (const ev of next.events) {
+    if (ev.isExtra) continue;
+    if (ev.isWicket) consecutiveWickets++;
+    else break;
+  }
 
-  const boundaryProb = Math.min(
-    0.34,
-    Math.max(
-      0.1,
-      (0.12 + bHit * 0.13 + bBound * 0.09 - eCtrl * 0.09) * phaseAggression,
-    ),
-  );
+  let consecutiveSixes = 0;
+  for (const ev of next.events) {
+    if (ev.isExtra || ev.batterName !== strikerLine.name) continue;
+    if (ev.isBoundarySix) consecutiveSixes++;
+    else break;
+  }
 
-  const sixShare = Math.min(0.55, Math.max(0.22, bBound * 0.55));
-  const dotProb = Math.min(
-    0.42,
-    Math.max(0.15, 0.32 + eCtrl * 0.11 - bHit * 0.11),
-  );
+  let partnershipRuns = 0;
+  for (const ev of next.events) {
+    if (ev.isWicket) break;
+    partnershipRuns += ev.runs;
+  }
+
+  const ballsRemaining = Math.max(1, next.maxOvers * 6 - next.ballsBowled);
+  const requiredRunRate =
+    targetRuns !== null
+      ? Math.max(0, targetRuns - next.runs) / (ballsRemaining / 6)
+      : 0;
+
+  const matchContext: MatchDeliveryContext = {
+    overNumber: Math.floor(next.ballsBowled / 6) + 1,
+    ballInOver: (next.ballsBowled % 6) + 1,
+    maxOvers: next.maxOvers,
+    inningsNumber,
+    slot: next.strikerIndex + 1,
+    ballsFaced: strikerLine.balls,
+    teamWickets: next.wickets,
+    requiredRunRate,
+    partnershipRuns,
+    dotsInCurrentOver: next.currentOverBalls.filter((b) => b === '0').length,
+    consecutiveWickets,
+    consecutiveSixes,
+    pitchType: 'BALANCED',
+  };
+
+  const resolvedStriker: EnginePlayerInput = batter ?? {
+    id: strikerLine.playerId,
+    name: strikerLine.name,
+    role: strikerLine.role,
+    publicStats: { matches: 20, runs: 300, strikeRate: 120 },
+  };
+  const resolvedBowler: EnginePlayerInput = bowler ?? {
+    id: bowlerLine.playerId,
+    name: bowlerLine.name,
+    role: bowlerLine.role,
+    publicStats: { matches: 20, wickets: 15, economy: 8.5 },
+  };
 
   const adjRoll = Math.max(0, (roll - wideProb) / (1 - wideProb));
+  const resolution = resolveDelivery(
+    resolvedStriker,
+    resolvedBowler,
+    matchContext,
+    () => adjRoll,
+  );
+
   let runs = 0;
   let isWicket = false;
   let isFour = false;
@@ -943,7 +971,7 @@ export function simulateNextBall(
   let ballSymbol = '0';
   let commentary = '';
 
-  if (adjRoll < wicketProb) {
+  if (resolution.outcome === 'W') {
     isWicket = true;
     ballSymbol = 'W';
     const activeFielders = next.bowlingCard.filter((bw) => !bw.subbedOut);
@@ -981,33 +1009,32 @@ export function simulateNextBall(
     bowlerLine.wickets += 1;
     next.wickets += 1;
     commentary = `OUT! ${bowlerLine.name} strikes! ${strikerLine.name} departs for ${strikerLine.runs} (${strikerLine.balls}).`;
-  } else if (adjRoll < wicketProb + boundaryProb) {
-    if (rng() < sixShare) {
-      runs = 6;
-      isSix = true;
-      ballSymbol = '6';
-      strikerLine.sixes += 1;
-      bowlerLine.sixesConceded = (bowlerLine.sixesConceded ?? 0) + 1;
-      commentary = `MAXIMUM! ${strikerLine.name} launches ${bowlerLine.name} deep into the stands for 6!`;
-    } else {
-      runs = 4;
-      isFour = true;
-      ballSymbol = '4';
-      strikerLine.fours += 1;
-      bowlerLine.foursConceded = (bowlerLine.foursConceded ?? 0) + 1;
-      commentary = `FOUR! Crisp timing from ${strikerLine.name}, pierces the gap off ${bowlerLine.name}.`;
-    }
-    strikerLine.runs += runs;
+  } else if (resolution.outcome === '6') {
+    runs = 6;
+    isSix = true;
+    ballSymbol = '6';
+    strikerLine.sixes += 1;
+    strikerLine.runs += 6;
     strikerLine.balls += 1;
-  } else if (adjRoll < wicketProb + boundaryProb + dotProb) {
+    bowlerLine.sixesConceded = (bowlerLine.sixesConceded ?? 0) + 1;
+    commentary = `MAXIMUM! ${strikerLine.name} launches ${bowlerLine.name} deep into the stands for 6!`;
+  } else if (resolution.outcome === '4') {
+    runs = 4;
+    isFour = true;
+    ballSymbol = '4';
+    strikerLine.fours += 1;
+    strikerLine.runs += 4;
+    strikerLine.balls += 1;
+    bowlerLine.foursConceded = (bowlerLine.foursConceded ?? 0) + 1;
+    commentary = `FOUR! Crisp timing from ${strikerLine.name}, pierces the gap off ${bowlerLine.name}.`;
+  } else if (resolution.outcome === '0') {
     runs = 0;
     ballSymbol = '0';
     strikerLine.balls += 1;
     commentary = `Dot ball. Tight line from ${bowlerLine.name}, ${strikerLine.name} defends.`;
   } else {
-    const rRoll = rng();
-    runs = rRoll < 0.72 ? 1 : rRoll < 0.93 ? 2 : 3;
-    ballSymbol = String(runs);
+    runs = Number(resolution.outcome);
+    ballSymbol = resolution.outcome;
     strikerLine.runs += runs;
     strikerLine.balls += 1;
     commentary = `${runs} run${runs > 1 ? 's' : ''}. ${strikerLine.name} rotates strike against ${bowlerLine.name}.`;

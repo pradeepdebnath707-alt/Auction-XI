@@ -7,7 +7,9 @@ import {
   MatchFixture,
   MatchLineup,
 } from '../engine/types';
+import { soundEngine } from '../utils/soundEngine';
 import { soundFx } from '../utils/soundFx';
+import { TopHudBar } from './GameHudChrome';
 
 export interface TossResultPayload {
   tossWinnerId: string;
@@ -65,6 +67,7 @@ export const TossScreen: React.FC<TossScreenProps> = ({
     if (flipping || tossWinnerId) return;
     setUserCall(call);
     setFlipping(true);
+    soundEngine.playButtonTouch();
     soundFx.playBid();
 
     timerRef.current = window.setTimeout(() => {
@@ -90,6 +93,7 @@ export const TossScreen: React.FC<TossScreenProps> = ({
 
   const finalizeChoice = (decision: 'BAT' | 'BOWL') => {
     if (!tossWinnerId) return;
+    soundEngine.playButtonTouch();
     const loserId =
       tossWinnerId === homeFranchise.id ? awayFranchise.id : homeFranchise.id;
     const firstInningsTeamId = decision === 'BAT' ? tossWinnerId : loserId;
@@ -110,149 +114,157 @@ export const TossScreen: React.FC<TossScreenProps> = ({
         : null;
 
   return (
-    <main className="min-h-screen bg-[#0B1021] text-slate-100 px-6 py-10 sm:px-10 flex items-center justify-center">
-      <div className="w-full max-w-[680px] rounded-2xl border border-[#D4AF37]/40 bg-[#111830] p-8 space-y-6">
-        <div className="text-center border-b border-white/10 pb-5">
-          <p className="text-xs font-semibold uppercase tracking-wider text-[#00E5FF] mb-1">
-            {fixture.label} · {mode.label} ({mode.oversPerInnings} Overs)
-          </p>
-          <h1 className="font-display text-4xl font-bold text-white">
-            Pre-Match Coin Toss
-          </h1>
-          <p className="mt-2 text-sm text-slate-400">
-            {homeFranchise.name} vs {awayFranchise.name}
-          </p>
-        </div>
+    <main className="h-[100dvh] overflow-hidden flex flex-col justify-between stadium-canvas text-slate-100">
+      <TopHudBar
+        roomBadge={`${fixture.label} · Coin Toss`}
+        franchiseShortCode={userTeam.shortCode}
+        franchiseAccentHex={userTeam.accentHex}
+      />
 
-        {/* Coin Visual */}
-        <div className="flex flex-col items-center justify-center py-4 space-y-3">
-          <div
-            className={`flex h-24 w-24 items-center justify-center rounded-full border-2 ${
-              flipping
-                ? 'animate-spin border-[#00E5FF] bg-[#16203D] text-[#00E5FF]'
-                : coinOutcome
-                  ? 'border-[#D4AF37] bg-[#16203D] text-[#D4AF37]'
-                  : 'border-white/20 bg-[#0B1021] text-[#D4AF37]'
-            }`}
-          >
-            {coinOutcome ? (
-              <span className="font-display text-xl font-extrabold tracking-wider">
-                {coinOutcome}
-              </span>
-            ) : (
-              <Coins className="h-10 w-10" />
+      <div className="flex-1 min-h-0 overflow-y-auto neu-scroll px-4 py-6 sm:px-8 flex items-center justify-center">
+        <div className="neu-card-gold w-full max-w-[680px] p-6 sm:p-8 space-y-6">
+          <div className="text-center border-b border-white/[0.08] pb-5">
+            <p className="text-xs font-semibold uppercase tracking-wider text-[#00E5FF] mb-1">
+              {fixture.label} · {mode.label} ({mode.oversPerInnings} Overs)
+            </p>
+            <h1 className="font-display text-4xl font-bold text-white">
+              Pre-Match Coin Toss
+            </h1>
+            <p className="mt-2 text-sm text-slate-400">
+              {homeFranchise.name} vs {awayFranchise.name}
+            </p>
+          </div>
+
+          {/* Coin Visual */}
+          <div className="flex flex-col items-center justify-center py-3 space-y-3">
+            <div
+              className={`neu-card flex h-24 w-24 items-center justify-center rounded-full border-2 ${
+                flipping
+                  ? 'animate-spin border-[#00E5FF] text-[#00E5FF]'
+                  : coinOutcome
+                    ? 'border-[#F5B82E] text-[#F5B82E] shadow-[0_0_24px_rgba(245,184,46,0.28)]'
+                    : 'border-white/20 text-[#F5B82E]'
+              }`}
+            >
+              {coinOutcome ? (
+                <span className="font-display text-xl font-extrabold tracking-wider">
+                  {coinOutcome}
+                </span>
+              ) : (
+                <Coins className="h-10 w-10" />
+              )}
+            </div>
+            {userCall && (
+              <p className="text-xs text-slate-400">
+                Call made: <strong className="text-white">{userCall}</strong>
+              </p>
             )}
           </div>
-          {userCall && (
-            <p className="text-xs text-slate-400">
-              Call made: <strong className="text-white">{userCall}</strong>
-            </p>
-          )}
-        </div>
 
-        {/* Step 1: Call Coin */}
-        {!tossWinner && (
-          <div className="space-y-3 text-center">
-            <p className="text-sm text-slate-300">
-              {userInMatch
-                ? `${userTeam.name} captain, call the coin before Over 1:`
-                : `${homeFranchise.name} calls the toss against ${awayFranchise.name}:`}
-            </p>
-            <div className="flex flex-wrap items-center justify-center gap-4 pt-2">
-              <button
-                type="button"
-                disabled={flipping}
-                onClick={() => triggerCoinFlip('HEADS')}
-                className="min-h-[48px] min-w-[140px] rounded-lg bg-[#D4AF37] px-6 py-3 text-sm font-bold text-[#0B1021] hover:bg-[#E5C454] disabled:opacity-50"
-              >
-                {flipping ? 'Flipping...' : 'Call Heads'}
-              </button>
-              <button
-                type="button"
-                disabled={flipping}
-                onClick={() => triggerCoinFlip('TAILS')}
-                className="min-h-[48px] min-w-[140px] rounded-lg border border-[#00E5FF] bg-[#0B1021] px-6 py-3 text-sm font-bold text-[#00E5FF] hover:bg-[#00E5FF]/10 disabled:opacity-50"
-              >
-                {flipping ? 'Flipping...' : 'Call Tails'}
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Step 2: Toss Winner Decision */}
-        {tossWinner && (
-          <div className="rounded-xl border border-white/10 bg-[#0B1021] p-6 text-center space-y-5">
-            <div>
-              <div className="text-xs uppercase tracking-wider text-[#00E5FF] mb-1">
-                Toss Result: {coinOutcome}
-              </div>
-              <h2 className="font-display text-3xl font-bold text-[#D4AF37]">
-                {tossWinner.name} Won the Toss!
-              </h2>
-            </div>
-
-            {!tossWinner.isBot ? (
-              <div className="space-y-3">
-                <p className="text-sm text-slate-300">
-                  Choose whether {tossWinner.name} will bat or bowl first against{' '}
-                  {oppTeam.name}:
-                </p>
-                <div className="flex flex-wrap items-center justify-center gap-4">
-                  <button
-                    type="button"
-                    onClick={() => finalizeChoice('BAT')}
-                    className="min-h-[48px] min-w-[150px] rounded-lg bg-[#D4AF37] px-6 py-3 text-sm font-bold text-[#0B1021] hover:bg-[#E5C454]"
-                  >
-                    Bat First
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => finalizeChoice('BOWL')}
-                    className="min-h-[48px] min-w-[150px] rounded-lg bg-[#00E5FF] px-6 py-3 text-sm font-bold text-[#0B1021] hover:bg-[#33EBFF]"
-                  >
-                    Bowl First
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <div className="space-y-4">
-                <p className="text-sm text-slate-200">
-                  {tossWinner.name} elected to{' '}
-                  <strong className="text-[#00E5FF]">
-                    {botDecision === 'BOWL' ? 'Bowl First' : 'Bat First'}
-                  </strong>{' '}
-                  based on their squad balance.
-                </p>
-                <div className="text-xs text-slate-400">
-                  Batting 1st:{' '}
-                  <strong className="text-white">
-                    {botDecision === 'BAT'
-                      ? tossWinner.name
-                      : tossWinner.id === homeFranchise.id
-                        ? awayFranchise.name
-                        : homeFranchise.name}
-                  </strong>{' '}
-                  · Bowling 1st:{' '}
-                  <strong className="text-white">
-                    {botDecision === 'BOWL'
-                      ? tossWinner.name
-                      : tossWinner.id === homeFranchise.id
-                        ? awayFranchise.name
-                        : homeFranchise.name}
-                  </strong>
-                </div>
+          {/* Step 1: Call Coin */}
+          {!tossWinner && (
+            <div className="space-y-3 text-center">
+              <p className="text-sm text-slate-300">
+                {userInMatch
+                  ? `${userTeam.name} captain, call the coin before Over 1:`
+                  : `${homeFranchise.name} calls the toss against ${awayFranchise.name}:`}
+              </p>
+              <div className="flex flex-wrap items-center justify-center gap-4 pt-2">
                 <button
                   type="button"
-                  onClick={() => finalizeChoice(botDecision ?? 'BAT')}
-                  className="inline-flex min-h-[48px] items-center gap-2 rounded-lg bg-[#D4AF37] px-7 py-3 text-sm font-bold text-[#0B1021] hover:bg-[#E5C454]"
+                  disabled={flipping}
+                  onClick={() => triggerCoinFlip('HEADS')}
+                  className="gold-metallic-btn neu-press min-h-[48px] min-w-[145px] rounded-xl px-6 py-3 text-sm font-extrabold disabled:opacity-50"
                 >
-                  <Play className="h-4 w-4 fill-current" />
-                  <span>Start Over 1</span>
+                  {flipping ? 'Flipping...' : 'Call Heads'}
+                </button>
+                <button
+                  type="button"
+                  disabled={flipping}
+                  onClick={() => triggerCoinFlip('TAILS')}
+                  className="neu-card neu-press min-h-[48px] min-w-[145px] rounded-xl border border-[#00E5FF]/50 px-6 py-3 text-sm font-bold text-[#00E5FF] hover:border-[#00E5FF] disabled:opacity-50"
+                >
+                  {flipping ? 'Flipping...' : 'Call Tails'}
                 </button>
               </div>
-            )}
-          </div>
-        )}
+            </div>
+          )}
+
+          {/* Step 2: Toss Winner Decision */}
+          {tossWinner && (
+            <div className="neu-inset p-6 text-center space-y-5">
+              <div>
+                <div className="text-xs uppercase tracking-wider text-[#00E5FF] mb-1">
+                  Toss Result: {coinOutcome}
+                </div>
+                <h2 className="font-display text-3xl font-bold gold-metallic-text">
+                  {tossWinner.name} Won the Toss!
+                </h2>
+              </div>
+
+              {!tossWinner.isBot ? (
+                <div className="space-y-3">
+                  <p className="text-sm text-slate-300">
+                    Choose whether {tossWinner.name} will bat or bowl first against{' '}
+                    {oppTeam.name}:
+                  </p>
+                  <div className="flex flex-wrap items-center justify-center gap-4">
+                    <button
+                      type="button"
+                      onClick={() => finalizeChoice('BAT')}
+                      className="gold-metallic-btn neu-press min-h-[48px] min-w-[150px] rounded-xl px-6 py-3 text-sm font-extrabold"
+                    >
+                      Bat First
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => finalizeChoice('BOWL')}
+                      className="neu-press min-h-[48px] min-w-[150px] rounded-xl bg-[#00E5FF] px-6 py-3 text-sm font-extrabold text-[#090D1A] shadow-[0_6px_18px_rgba(0,229,255,0.28)] hover:brightness-105"
+                    >
+                      Bowl First
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  <p className="text-sm text-slate-200">
+                    {tossWinner.name} elected to{' '}
+                    <strong className="text-[#00E5FF]">
+                      {botDecision === 'BOWL' ? 'Bowl First' : 'Bat First'}
+                    </strong>{' '}
+                    based on their squad balance.
+                  </p>
+                  <div className="text-xs text-slate-400">
+                    Batting 1st:{' '}
+                    <strong className="text-white">
+                      {botDecision === 'BAT'
+                        ? tossWinner.name
+                        : tossWinner.id === homeFranchise.id
+                          ? awayFranchise.name
+                          : homeFranchise.name}
+                    </strong>{' '}
+                    · Bowling 1st:{' '}
+                    <strong className="text-white">
+                      {botDecision === 'BOWL'
+                        ? tossWinner.name
+                        : tossWinner.id === homeFranchise.id
+                          ? awayFranchise.name
+                          : homeFranchise.name}
+                    </strong>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => finalizeChoice(botDecision ?? 'BAT')}
+                    className="gold-metallic-btn neu-press inline-flex min-h-[48px] items-center gap-2 rounded-xl px-7 py-3 text-sm font-extrabold"
+                  >
+                    <Play className="h-4 w-4 fill-current" />
+                    <span>Start Over 1</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
       </div>
     </main>
   );

@@ -106,6 +106,7 @@ export interface OfficialFranchise {
   id: string;
   name: string;
   shortCode: string;
+  homeFortress: string;
   primaryHex: string;
   secondaryHex: string;
   status: 'ACTIVE' | 'HISTORIC';
@@ -116,6 +117,7 @@ export const OFFICIAL_IPL_FRANCHISES: OfficialFranchise[] = [
     id: 'csk',
     name: 'Chennai Super Kings',
     shortCode: 'CSK',
+    homeFortress: 'Chepauk Fortress',
     primaryHex: '#FDB913',
     secondaryHex: '#0081E9',
     status: 'ACTIVE',
@@ -124,6 +126,7 @@ export const OFFICIAL_IPL_FRANCHISES: OfficialFranchise[] = [
     id: 'dc',
     name: 'Delhi Capitals',
     shortCode: 'DC',
+    homeFortress: 'Kotla Arena',
     primaryHex: '#17449B',
     secondaryHex: '#D71920',
     status: 'ACTIVE',
@@ -132,6 +135,7 @@ export const OFFICIAL_IPL_FRANCHISES: OfficialFranchise[] = [
     id: 'gt',
     name: 'Gujarat Titans',
     shortCode: 'GT',
+    homeFortress: 'Motera Colosseum',
     primaryHex: '#1B2133',
     secondaryHex: '#B89D59',
     status: 'ACTIVE',
@@ -140,6 +144,7 @@ export const OFFICIAL_IPL_FRANCHISES: OfficialFranchise[] = [
     id: 'kkr',
     name: 'Kolkata Knight Riders',
     shortCode: 'KKR',
+    homeFortress: 'Eden Gardens',
     primaryHex: '#3A225D',
     secondaryHex: '#D4AF37',
     status: 'ACTIVE',
@@ -148,6 +153,7 @@ export const OFFICIAL_IPL_FRANCHISES: OfficialFranchise[] = [
     id: 'lsg',
     name: 'Lucknow Super Giants',
     shortCode: 'LSG',
+    homeFortress: 'Ekana Oval',
     primaryHex: '#0057E2',
     secondaryHex: '#D6336C',
     status: 'ACTIVE',
@@ -156,6 +162,7 @@ export const OFFICIAL_IPL_FRANCHISES: OfficialFranchise[] = [
     id: 'mi',
     name: 'Mumbai Indians',
     shortCode: 'MI',
+    homeFortress: 'Wankhede Cauldron',
     primaryHex: '#004BA0',
     secondaryHex: '#D1AB3E',
     status: 'ACTIVE',
@@ -164,6 +171,7 @@ export const OFFICIAL_IPL_FRANCHISES: OfficialFranchise[] = [
     id: 'pbks',
     name: 'Punjab Kings',
     shortCode: 'PBKS',
+    homeFortress: 'Mullanpur Den',
     primaryHex: '#DD1F2D',
     secondaryHex: '#D4AF37',
     status: 'ACTIVE',
@@ -172,6 +180,7 @@ export const OFFICIAL_IPL_FRANCHISES: OfficialFranchise[] = [
     id: 'rr',
     name: 'Rajasthan Royals',
     shortCode: 'RR',
+    homeFortress: 'Sawai Mansingh',
     primaryHex: '#EA1A85',
     secondaryHex: '#254AA5',
     status: 'ACTIVE',
@@ -180,6 +189,7 @@ export const OFFICIAL_IPL_FRANCHISES: OfficialFranchise[] = [
     id: 'rcb',
     name: 'Royal Challengers Bengaluru',
     shortCode: 'RCB',
+    homeFortress: 'Chinnaswamy Bowl',
     primaryHex: '#EC1C24',
     secondaryHex: '#D4AF37',
     status: 'ACTIVE',
@@ -188,6 +198,7 @@ export const OFFICIAL_IPL_FRANCHISES: OfficialFranchise[] = [
     id: 'srh',
     name: 'Sunrisers Hyderabad',
     shortCode: 'SRH',
+    homeFortress: 'Uppal Fortress',
     primaryHex: '#FF822A',
     secondaryHex: '#1A1A1A',
     status: 'ACTIVE',
@@ -196,6 +207,7 @@ export const OFFICIAL_IPL_FRANCHISES: OfficialFranchise[] = [
     id: 'dcg',
     name: 'Deccan Chargers',
     shortCode: 'DCG',
+    homeFortress: 'LBS Hyderabad',
     primaryHex: '#3B4D7B',
     secondaryHex: '#B4C2D8',
     status: 'HISTORIC',
@@ -204,6 +216,7 @@ export const OFFICIAL_IPL_FRANCHISES: OfficialFranchise[] = [
     id: 'pwi',
     name: 'Pune Warriors India',
     shortCode: 'PWI',
+    homeFortress: 'Subrata Sahara',
     primaryHex: '#008B8B',
     secondaryHex: '#D4AF37',
     status: 'HISTORIC',
@@ -212,6 +225,7 @@ export const OFFICIAL_IPL_FRANCHISES: OfficialFranchise[] = [
     id: 'rps',
     name: 'Rising Pune Supergiant',
     shortCode: 'RPS',
+    homeFortress: 'Gahunje Stadium',
     primaryHex: '#6B2D5C',
     secondaryHex: '#E5397E',
     status: 'HISTORIC',
@@ -220,6 +234,7 @@ export const OFFICIAL_IPL_FRANCHISES: OfficialFranchise[] = [
     id: 'gl',
     name: 'Gujarat Lions',
     shortCode: 'GL',
+    homeFortress: 'Rajkot Khanderi',
     primaryHex: '#F36F21',
     secondaryHex: '#1D428A',
     status: 'HISTORIC',
@@ -228,6 +243,7 @@ export const OFFICIAL_IPL_FRANCHISES: OfficialFranchise[] = [
     id: 'ktk',
     name: 'Kochi Tuskers Kerala',
     shortCode: 'KTK',
+    homeFortress: 'Kaloor Stadium',
     primaryHex: '#EA6A20',
     secondaryHex: '#5F259F',
     status: 'HISTORIC',
@@ -750,9 +766,6 @@ export interface SquadPlayerTournamentStat {
 
 export type ScreenRoute =
   | 'HOME'
-  | 'HOST_SETUP'
-  | 'JOIN_ROOM'
-  | 'LOBBY'
   | 'AUCTION'
   | 'CAPTAIN_SELECT'
   | 'TOURNAMENT_HUB'

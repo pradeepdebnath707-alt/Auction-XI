@@ -1,284 +1,963 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
-  Bluetooth,
-  Code2,
-  Globe,
-  Radio,
-  Trophy,
-  Volume2,
-  VolumeX,
-  Wifi,
+  Layers,
+  Play,
+  ShieldAlert,
+  Shuffle,
+  Sliders,
+  X,
 } from 'lucide-react';
-import { TransportMode } from '../engine/types';
-import { TRANSPORT_OPTIONS } from '../network/GameTransport';
+import { filterAndDeduplicatePool } from '../engine/auctionEngine';
+import { computeBalancedDeckSpec } from '../engine/playerLoader';
+import {
+  ALL_ERAS,
+  AuctionDeckMode,
+  BalancedShuffleDeckConfig,
+  DEFAULT_FREESTYLE_RULES,
+  DEFAULT_SHUFFLE_DECK_CONFIG,
+  DEFAULT_TEST_FORMAT_RULES,
+  EraPool,
+  FreestyleRules,
+  GAME_MODES,
+  GameModeId,
+  OFFICIAL_IPL_FRANCHISES,
+  RoomConfig,
+  resolveModeSpec,
+} from '../engine/types';
+import { soundEngine } from '../utils/soundEngine';
+import { FranchiseCoverflowPicker } from './FranchiseCoverflowPicker';
+import { TopHudBar } from './GameHudChrome';
+import { ShuffleDeckRatioControl } from './ShuffleDeckRatioControl';
 
 interface HomeScreenProps {
-  muted: boolean;
-  selectedTransport: TransportMode;
-  onSelectTransport: (mode: TransportMode) => void;
-  onToggleMute: () => void;
-  onHostRoom: () => void;
-  onJoinRoom: () => void;
-  onOpenKotlinSource: () => void;
+  onStartOfflineAuction: (config: RoomConfig, deckMode: AuctionDeckMode) => void;
 }
 
-function transportIcon(mode: TransportMode) {
-  if (mode === 'WIFI_HOTSPOT') return Wifi;
-  if (mode === 'NEARBY_P2P') return Bluetooth;
-  return Globe;
-}
+const ERA_CHIP_LABELS: Record<EraPool, string> = {
+  '2008-2010': "'08–10",
+  '2011-2015': "'11–15",
+  '2016-2020': "'16–20",
+  '2021-2027': "'21–27",
+};
+
+const MODE_SHORT_LABELS: Record<GameModeId, string> = {
+  BLITZ: 'Blitz',
+  STANDARD: 'Standard',
+  SUPER_REALISTIC: 'Super',
+  FREESTYLE: 'Freestyle',
+};
 
 export const HomeScreen: React.FC<HomeScreenProps> = ({
-  muted,
-  selectedTransport,
-  onSelectTransport,
-  onToggleMute,
-  onHostRoom,
-  onJoinRoom,
-  onOpenKotlinSource,
+  onStartOfflineAuction,
 }) => {
+  const [franchiseName, setFranchiseName] = useState<string>(
+    OFFICIAL_IPL_FRANCHISES.find((f) => f.shortCode === 'MI')?.name ??
+      'Mumbai Indians',
+  );
+  const [totalTeams, setTotalTeams] = useState<4 | 6 | 8 | 10>(4);
+  const [mode, setMode] = useState<GameModeId>('BLITZ');
+  const [blitzMatches, setBlitzMatches] = useState<2 | 3>(2);
+  const [standardMatches, setStandardMatches] = useState<number>(4);
+  const [leagueRounds, setLeagueRounds] = useState<1 | 2>(1);
+  const [deckMode, setDeckMode] = useState<AuctionDeckMode>('SET_WISE');
+  const [freestyle, setFreestyle] = useState<FreestyleRules>(
+    DEFAULT_FREESTYLE_RULES,
+  );
+  const [shuffleDeckConfig, setShuffleDeckConfig] =
+    useState<BalancedShuffleDeckConfig>(DEFAULT_SHUFFLE_DECK_CONFIG);
+  const [selectedEras, setSelectedEras] = useState<EraPool[]>(ALL_ERAS);
+  const [showFreestyleModal, setShowFreestyleModal] = useState<boolean>(false);
+  const [showRatiosModal, setShowRatiosModal] = useState<boolean>(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const allSelected = selectedEras.length === ALL_ERAS.length;
+
+  const deduplicatedPoolCount = useMemo(
+    () => filterAndDeduplicatePool(selectedEras).length,
+    [selectedEras],
+  );
+
+  const selectedOfficial = useMemo(
+    () =>
+      OFFICIAL_IPL_FRANCHISES.find(
+        (f) => f.name.toLowerCase() === franchiseName.trim().toLowerCase(),
+      ) ?? OFFICIAL_IPL_FRANCHISES[5],
+    [franchiseName],
+  );
+
+  const updateFreestyle = (patch: Partial<FreestyleRules>) => {
+    setError(null);
+    setFreestyle((prev) => {
+      const next: FreestyleRules = { ...prev, ...patch };
+      next.purseCr = Math.max(10, Math.min(250, Math.round(next.purseCr)));
+      next.minSquadSize = Math.max(
+        5,
+        Math.min(30, Math.round(next.minSquadSize)),
+      );
+      if (patch.playingCount !== undefined) {
+        next.playingCount = Math.max(
+          5,
+          Math.min(15, Math.round(next.playingCount)),
+        );
+        if (next.playingCount > next.minSquadSize) {
+          next.minSquadSize = next.playingCount;
+        }
+      }
+      next.maxSquadSize = Math.max(
+        next.minSquadSize,
+        Math.min(30, Math.round(next.maxSquadSize)),
+      );
+      next.playingCount = Math.max(
+        5,
+        Math.min(15, next.minSquadSize, Math.round(next.playingCount)),
+      );
+      next.maxOverseasSquad = Math.max(
+        0,
+        Math.min(next.maxSquadSize, Math.round(next.maxOverseasSquad)),
+      );
+      next.maxOverseasPlaying = Math.max(
+        0,
+        Math.min(
+          next.playingCount,
+          next.maxOverseasSquad,
+          Math.round(next.maxOverseasPlaying),
+        ),
+      );
+      next.oversPerInnings = Math.max(
+        5,
+        Math.min(100, Math.round(next.oversPerInnings)),
+      );
+      if (
+        patch.oversPerInnings !== undefined &&
+        patch.maxOversPerBowler === undefined
+      ) {
+        if (next.oversPerInnings > 20) {
+          const minBowlerCap = Math.ceil(
+            next.oversPerInnings / Math.max(1, next.playingCount - 1),
+          );
+          next.maxOversPerBowler = Math.min(
+            next.oversPerInnings,
+            Math.max(Math.ceil(next.oversPerInnings / 5), minBowlerCap),
+          );
+        } else if (prev.oversPerInnings > 20) {
+          next.maxOversPerBowler = Math.min(3, next.oversPerInnings);
+        }
+      }
+      next.maxOversPerBowler = Math.max(
+        1,
+        Math.min(next.oversPerInnings, Math.round(next.maxOversPerBowler)),
+      );
+      next.matchesPerTeam = Math.max(
+        1,
+        Math.min(14, Math.round(next.matchesPerTeam)),
+      );
+      return next;
+    });
+  };
+
+  const toggleEra = (era: EraPool) => {
+    setError(null);
+    soundEngine.playButtonTouch();
+    setSelectedEras((prev) =>
+      prev.includes(era) ? prev.filter((e) => e !== era) : [...prev, era],
+    );
+  };
+
+  const toggleAllTime = () => {
+    setError(null);
+    soundEngine.playButtonTouch();
+    setSelectedEras((prev) =>
+      prev.length === ALL_ERAS.length ? [] : [...ALL_ERAS],
+    );
+  };
+
+  const computedMatchesPerTeam =
+    mode === 'BLITZ'
+      ? blitzMatches
+      : mode === 'STANDARD'
+        ? Math.max(4, standardMatches)
+        : mode === 'FREESTYLE'
+          ? freestyle.matchesPerTeam
+          : (totalTeams - 1) * leagueRounds;
+
+  const builtConfig = useMemo<RoomConfig>(
+    () => ({
+      roomId: 'OFFLINE',
+      roomPin: '0000',
+      hostFranchiseName: franchiseName.trim(),
+      totalTeams,
+      botAllowance: totalTeams - 1,
+      mode,
+      selectedEras,
+      matchesPerTeam: computedMatchesPerTeam,
+      leagueRounds: mode === 'SUPER_REALISTIC' ? leagueRounds : 1,
+      rtmEnabled: false,
+      customRules: mode === 'FREESTYLE' ? freestyle : undefined,
+      shuffleDeckConfig,
+    }),
+    [
+      franchiseName,
+      totalTeams,
+      mode,
+      selectedEras,
+      computedMatchesPerTeam,
+      leagueRounds,
+      freestyle,
+      shuffleDeckConfig,
+    ],
+  );
+
+  const selectedSpec = useMemo(() => resolveModeSpec(builtConfig), [builtConfig]);
+  const balancedSpec = useMemo(
+    () => computeBalancedDeckSpec(builtConfig, shuffleDeckConfig),
+    [builtConfig, shuffleDeckConfig],
+  );
+
+  const requiredBowlers = Math.ceil(
+    selectedSpec.oversPerInnings / selectedSpec.maxOversPerBowler,
+  );
+  const maxAvailableBowlersInLineup = Math.max(0, selectedSpec.playingCount - 1);
+  const bowlerCoverageInvalid =
+    mode === 'FREESTYLE' && maxAvailableBowlersInLineup < requiredBowlers;
+
+  const minPlayersNeededForLeague = totalTeams * selectedSpec.minSquadSize;
+  const poolTooSmallForLeague = deduplicatedPoolCount < minPlayersNeededForLeague;
+
+  const launchOfflineAuction = () => {
+    if (selectedEras.length === 0) {
+      setError('Select at least one Era.');
+      return;
+    }
+    if (bowlerCoverageInvalid) {
+      setError(
+        `${selectedSpec.oversPerInnings} Ov at ${selectedSpec.maxOversPerBowler}/bwl needs ${requiredBowlers} non-WK slots.`,
+      );
+      setShowFreestyleModal(true);
+      return;
+    }
+    if (poolTooSmallForLeague) {
+      setError(
+        `Pool (${deduplicatedPoolCount}) < ${minPlayersNeededForLeague} slots needed. Select more Eras.`,
+      );
+      return;
+    }
+    soundEngine.playScreenSlide();
+    onStartOfflineAuction(builtConfig, deckMode);
+  };
+
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
+      if (showFreestyleModal || showRatiosModal) return;
       if (
         e.target instanceof HTMLInputElement ||
-        e.target instanceof HTMLTextAreaElement
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLButtonElement
       ) {
         return;
       }
-      if (e.key === 'Enter' || e.key === ' ') {
+      if (e.key === 'Enter') {
         e.preventDefault();
-        onHostRoom();
+        launchOfflineAuction();
       }
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [onHostRoom]);
+  });
 
   return (
-    <main className="relative min-h-screen w-full overflow-hidden bg-[#0B1021] text-slate-100 flex flex-col justify-between">
-      {/* Stadium Key-Art Backdrop */}
-      <div className="absolute inset-0 z-0">
+    <main className="relative h-[100dvh] w-full overflow-hidden stadium-canvas text-slate-100 flex flex-col justify-between">
+      {/* Subtle Stadium Backdrop */}
+      <div className="pointer-events-none absolute inset-0 z-0">
         <img
           src="/src/assets/images/stadium_title_bg_1796498721671.jpg"
           alt="Midnight floodlit cricket stadium bowl"
           referrerPolicy="no-referrer"
-          className="h-full w-full object-cover object-center opacity-85"
+          className="h-full w-full object-cover object-center opacity-45"
         />
         <div
           className="absolute inset-0"
           style={{
             background:
-              'linear-gradient(100deg, rgba(11,16,33,0.96) 0%, rgba(11,16,33,0.86) 52%, rgba(11,16,33,0.42) 100%)',
+              'radial-gradient(circle at 50% 0%, rgba(0,229,255,0.12), rgba(10,15,30,0.94) 68%)',
           }}
         />
       </div>
 
-      {/* Top Utility Cluster */}
-      <div className="relative z-10 flex items-center justify-end gap-3 px-6 py-4 sm:px-10">
-        <button
-          type="button"
-          onClick={onOpenKotlinSource}
-          className="inline-flex items-center gap-2 rounded-lg border border-white/15 bg-[#111830]/90 px-3.5 py-2 text-xs font-medium text-slate-200 transition-colors hover:border-[#D4AF37]/60 hover:text-white focus-visible:outline-2 focus-visible:outline-[#00E5FF] whitespace-nowrap shrink-0"
-          aria-label="View Android Kotlin Compose source code"
-        >
-          <Code2 className="h-4 w-4 text-[#D4AF37]" />
-          <span>Android Kotlin Source</span>
-        </button>
+      {/* Minimal Top Bar */}
+      <TopHudBar
+        roomBadge="Offline Career"
+        franchiseShortCode={selectedOfficial.shortCode}
+        franchiseAccentHex={selectedOfficial.primaryHex}
+      />
 
-        <button
-          type="button"
-          onClick={(e) => {
-            onToggleMute();
-            e.currentTarget.blur();
-          }}
-          tabIndex={-1}
-          className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-white/15 bg-[#111830]/90 text-slate-200 transition-colors hover:border-[#00E5FF]/60 hover:text-white focus-visible:outline-2 focus-visible:outline-[#00E5FF]"
-          aria-label={muted ? 'Unmute game audio [M]' : 'Mute game audio [M]'}
-          title={muted ? 'Unmute [M]' : 'Mute [M]'}
-        >
-          {muted ? (
-            <VolumeX className="h-4 w-4 text-rose-400" />
-          ) : (
-            <Volume2 className="h-4 w-4 text-[#00E5FF]" />
-          )}
-        </button>
-      </div>
-
-      {/* Asymmetric Left-Half Hero Title Lockup + Connection Picker */}
-      <section className="relative z-10 mx-auto flex w-full max-w-[1240px] flex-1 items-center px-6 py-4 sm:px-10">
-        <div className="max-w-2xl">
-          {/* Bespoke Inline SVG Title Emblem */}
-          <svg
-            viewBox="0 0 540 155"
-            className="mb-4 w-full max-w-[490px] h-auto"
-            role="img"
-            aria-label="Paddle & Pitch IPL Strategic Auction"
-          >
-            <defs>
-              <linearGradient id="goldCrestGrad" x1="0" y1="0" x2="1" y2="1">
-                <stop offset="0%" stopColor="#F3DC82" />
-                <stop offset="55%" stopColor="#D4AF37" />
-                <stop offset="100%" stopColor="#9A781E" />
-              </linearGradient>
-            </defs>
-            <g transform="translate(4, 16)">
-              <polygon
-                points="34,0 68,18 68,58 34,76 0,58 0,18"
-                fill="#111830"
-                stroke="url(#goldCrestGrad)"
-                strokeWidth="2.5"
-              />
-              <rect x="23" y="20" width="4" height="34" rx="1.5" fill="#D4AF37" />
-              <rect x="32" y="20" width="4" height="34" rx="1.5" fill="#00E5FF" />
-              <rect x="41" y="20" width="4" height="34" rx="1.5" fill="#D4AF37" />
-              <rect x="21" y="16" width="12" height="3.5" rx="1.5" fill="#F3DC82" />
-              <rect x="35" y="16" width="12" height="3.5" rx="1.5" fill="#F3DC82" />
-            </g>
-            <text
-              x="92"
-              y="54"
-              fill="#F8FAFC"
-              fontFamily="Barlow Condensed, sans-serif"
-              fontWeight="800"
-              fontSize="46"
-              letterSpacing="1.5"
-            >
-              IPL STRATEGIC AUCTION
-            </text>
-            <text
-              x="92"
-              y="90"
-              fill="url(#goldCrestGrad)"
-              fontFamily="Barlow Condensed, sans-serif"
-              fontWeight="700"
-              fontSize="28"
-              letterSpacing="3"
-            >
-              &amp; TOURNAMENT SIMULATOR
-            </text>
-            <line
-              x1="92"
-              y1="106"
-              x2="340"
-              y2="106"
-              stroke="#00E5FF"
-              strokeWidth="2"
-              strokeOpacity="0.7"
-            />
-            <text
-              x="92"
-              y="129"
-              fill="#94A3B8"
-              fontFamily="Plus Jakarta Sans, sans-serif"
-              fontWeight="500"
-              fontSize="13.5"
-              letterSpacing="0.4"
-            >
-              Ephemeral RAM Rooms · Dual-Layer Scouting · Impact Sub Tactics
-            </text>
-          </svg>
-
-          <p className="mb-5 max-w-xl text-sm sm:text-base leading-relaxed text-slate-300">
-            Outbid rival AI and multiplayer franchises under hard purse locks,
-            scout multi-era legends by public numbers alone, and command
-            championship chases with tactical Impact Substitutions.
-          </p>
-
-          {/* Hybrid Multiplayer Connection Picker */}
-          <div className="mb-6">
-            <div className="mb-2 flex items-center justify-between">
-              <span className="text-[11px] font-bold uppercase tracking-widest text-[#00E5FF]">
-                Select Multiplayer Connection Mode
-              </span>
-              <span className="text-[11px] text-slate-400">
-                Offline LAN / P2P &amp; Online Ephemeral Relay
-              </span>
-            </div>
-
-            <div
-              role="radiogroup"
-              aria-label="Connection Mode Selector"
-              className="grid grid-cols-1 gap-2.5 sm:grid-cols-3"
-            >
-              {TRANSPORT_OPTIONS.map((opt) => {
-                const Icon = transportIcon(opt.mode);
-                const active = selectedTransport === opt.mode;
-                return (
+      {/* Scroll-Bounded Center Stage */}
+      <section className="relative z-10 flex-1 min-h-0 overflow-y-auto neu-scroll px-3 py-3 sm:px-8 flex flex-col justify-center">
+        <div className="mx-auto w-full max-w-[1060px] space-y-3 sm:space-y-4">
+          {/* Compact Control Deck */}
+          <div className="neu-card p-3 sm:p-4 space-y-2.5">
+            {/* Row 1: Mode + Teams + Matches + Deck */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              {/* 4 Modes */}
+              <div
+                role="group"
+                aria-label="Game Mode"
+                className="neu-inset flex items-center gap-1 p-1"
+              >
+                {(Object.keys(GAME_MODES) as GameModeId[]).map((mId) => {
+                  const active = mode === mId;
+                  return (
+                    <button
+                      key={mId}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => {
+                        soundEngine.playButtonTouch();
+                        setError(null);
+                        setMode(mId);
+                        if (mId === 'FREESTYLE') {
+                          setShowFreestyleModal(true);
+                        }
+                      }}
+                      className={`neu-press rounded-lg px-2.5 sm:px-3 py-1.5 text-[11px] sm:text-xs font-extrabold whitespace-nowrap ${
+                        active
+                          ? 'gold-metallic-btn'
+                          : 'text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      {MODE_SHORT_LABELS[mId]}
+                    </button>
+                  );
+                })}
+                {mode === 'FREESTYLE' && (
                   <button
-                    key={opt.mode}
                     type="button"
-                    role="radio"
-                    aria-checked={active}
-                    onClick={() => onSelectTransport(opt.mode)}
-                    className={`rounded-xl border p-3.5 text-left transition-colors ${
-                      active
-                        ? 'border-[#00E5FF] bg-[#16203D]/95 shadow-md'
-                        : 'border-white/15 bg-[#111830]/85 hover:border-white/30'
+                    aria-label="Edit Freestyle Rules"
+                    onClick={() => {
+                      soundEngine.playButtonTouch();
+                      setShowFreestyleModal(true);
+                    }}
+                    className="neu-press inline-flex items-center gap-1 rounded-lg border border-[#00E5FF]/50 bg-[#00E5FF]/15 px-2.5 py-1.5 text-[11px] font-bold text-[#00E5FF] whitespace-nowrap"
+                  >
+                    <Sliders className="h-3 w-3" />
+                    <span>Rules</span>
+                  </button>
+                )}
+              </div>
+
+              {/* Teams (4T / 6T / 8T / 10T) */}
+              <div
+                role="group"
+                aria-label="Total Teams"
+                className="neu-inset flex items-center gap-1 p-1"
+              >
+                {([4, 6, 8, 10] as const).map((cnt) => (
+                  <button
+                    key={cnt}
+                    type="button"
+                    aria-pressed={totalTeams === cnt}
+                    onClick={() => {
+                      soundEngine.playButtonTouch();
+                      setError(null);
+                      setTotalTeams(cnt);
+                    }}
+                    className={`neu-press rounded-lg px-2.5 py-1.5 font-mono-num text-[11px] sm:text-xs font-extrabold whitespace-nowrap ${
+                      totalTeams === cnt
+                        ? 'bg-[#00E5FF] text-[#090D1A]'
+                        : 'text-slate-300 hover:text-white'
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-2 mb-1.5">
-                      <Icon
-                        className={`h-4 w-4 shrink-0 ${
-                          active ? 'text-[#00E5FF]' : 'text-slate-400'
-                        }`}
-                      />
-                      <span
-                        className={`text-[10px] font-extrabold uppercase tracking-wider ${
-                          opt.recommended
-                            ? 'text-[#D4AF37]'
-                            : active
-                              ? 'text-[#00E5FF]'
-                              : 'text-slate-400'
-                        }`}
-                      >
-                        {opt.recommended ? 'Recommended' : opt.badge.split('·')[0].trim()}
-                      </span>
-                    </div>
-                    <div className="text-xs font-bold text-white leading-snug">
-                      {opt.title}
-                    </div>
-                    <p className="mt-1 text-[11px] text-slate-400 leading-snug">
-                      {opt.mode === 'WIFI_HOTSPOT'
-                        ? 'Auto-Scan + Direct IP/Join Code'
-                        : opt.mode === 'NEARBY_P2P'
-                          ? 'No Wi-Fi or Hotspot needed'
-                          : 'Play with friends anywhere'}
-                    </p>
+                    {cnt}T
                   </button>
-                );
-              })}
+                ))}
+              </div>
+
+              {/* Matches / Rounds Pill */}
+              {mode === 'BLITZ' && (
+                <div
+                  role="group"
+                  aria-label="Matches per Team"
+                  className="neu-inset flex items-center gap-1 p-1"
+                >
+                  {([2, 3] as const).map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      aria-pressed={blitzMatches === m}
+                      onClick={() => {
+                        soundEngine.playButtonTouch();
+                        setBlitzMatches(m);
+                      }}
+                      className={`neu-press rounded-lg px-2.5 py-1.5 font-mono-num text-[11px] font-extrabold whitespace-nowrap ${
+                        blitzMatches === m
+                          ? 'bg-[#F5B82E] text-[#090D1A]'
+                          : 'text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      {m}M
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {mode === 'STANDARD' && (
+                <div className="neu-inset flex items-center gap-1.5 px-2 py-1 text-xs">
+                  <button
+                    type="button"
+                    aria-label="Decrease matches per team"
+                    onClick={() => {
+                      soundEngine.playButtonTouch();
+                      setStandardMatches((v) => Math.max(4, v - 1));
+                    }}
+                    className="neu-card h-6 w-6 rounded text-xs font-bold text-white"
+                  >
+                    -
+                  </button>
+                  <span className="font-mono-num text-[11px] font-extrabold text-[#F5B82E] px-1">
+                    {standardMatches}M
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="Increase matches per team"
+                    onClick={() => {
+                      soundEngine.playButtonTouch();
+                      setStandardMatches((v) =>
+                        Math.min(Math.max(4, (totalTeams - 1) * 2), v + 1),
+                      );
+                    }}
+                    className="neu-card h-6 w-6 rounded text-xs font-bold text-white"
+                  >
+                    +
+                  </button>
+                </div>
+              )}
+
+              {mode === 'SUPER_REALISTIC' && (
+                <div
+                  role="group"
+                  aria-label="League Rounds"
+                  className="neu-inset flex items-center gap-1 p-1"
+                >
+                  {([1, 2] as const).map((r) => (
+                    <button
+                      key={r}
+                      type="button"
+                      aria-pressed={leagueRounds === r}
+                      onClick={() => {
+                        soundEngine.playButtonTouch();
+                        setLeagueRounds(r);
+                      }}
+                      className={`neu-press rounded-lg px-2.5 py-1.5 text-[11px] font-extrabold whitespace-nowrap ${
+                        leagueRounds === r
+                          ? 'bg-[#F5B82E] text-[#090D1A]'
+                          : 'text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      {r === 1 ? '1R' : '2R'}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {/* Deck Mode Toggle */}
+              <div
+                role="group"
+                aria-label="Auction Deck Mode"
+                className="neu-inset flex items-center gap-1 p-1"
+              >
+                <button
+                  type="button"
+                  aria-pressed={deckMode === 'SET_WISE'}
+                  onClick={() => {
+                    soundEngine.playButtonTouch();
+                    setDeckMode('SET_WISE');
+                  }}
+                  className={`neu-press inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-extrabold whitespace-nowrap ${
+                    deckMode === 'SET_WISE'
+                      ? 'bg-[#00E5FF] text-[#090D1A]'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  <Layers className="h-3 w-3 shrink-0" />
+                  <span>Classic Sets</span>
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={deckMode === 'BALANCED_SHUFFLE'}
+                  onClick={() => {
+                    soundEngine.playButtonTouch();
+                    setDeckMode('BALANCED_SHUFFLE');
+                  }}
+                  className={`neu-press inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-extrabold whitespace-nowrap ${
+                    deckMode === 'BALANCED_SHUFFLE'
+                      ? 'gold-metallic-btn'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  <Shuffle className="h-3 w-3 shrink-0" />
+                  <span>Balanced ({balancedSpec.deckSize})</span>
+                </button>
+                {deckMode === 'BALANCED_SHUFFLE' && (
+                  <button
+                    type="button"
+                    aria-label="Customize Balanced Shuffle Ratios"
+                    onClick={() => {
+                      soundEngine.playButtonTouch();
+                      setShowRatiosModal(true);
+                    }}
+                    className="neu-press rounded-lg border border-[#F5B82E]/50 bg-[#F5B82E]/15 px-2 py-1.5 text-[11px] font-bold text-[#F5B82E] hover:bg-[#F5B82E] hover:text-[#090D1A]"
+                  >
+                    Ratios
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Row 2: Era Chips + Pool Count */}
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] pt-2.5">
+              <div
+                role="group"
+                aria-label="IPL Era Filter"
+                className="flex flex-wrap items-center gap-1.5"
+              >
+                <button
+                  type="button"
+                  aria-pressed={allSelected}
+                  onClick={toggleAllTime}
+                  className={`neu-press rounded-full px-3 py-1 text-[11px] font-extrabold whitespace-nowrap ${
+                    allSelected
+                      ? 'gold-metallic-btn'
+                      : 'neu-inset text-slate-300 hover:text-white'
+                  }`}
+                >
+                  ALL-TIME
+                </button>
+                {ALL_ERAS.map((era) => {
+                  const active = selectedEras.includes(era);
+                  return (
+                    <button
+                      key={era}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => toggleEra(era)}
+                      className={`neu-press rounded-full px-2.5 py-1 font-mono-num text-[11px] font-bold whitespace-nowrap ${
+                        active
+                          ? 'bg-[#00E5FF]/20 border border-[#00E5FF] text-[#00E5FF]'
+                          : 'neu-inset text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      {ERA_CHIP_LABELS[era]}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex items-center gap-2 text-[11px] font-mono-num">
+                <span
+                  className={`neu-pill px-2.5 py-1 font-bold ${
+                    poolTooSmallForLeague
+                      ? 'text-amber-300 border-amber-500/40'
+                      : 'text-[#00E5FF]'
+                  }`}
+                >
+                  {deduplicatedPoolCount} Stars
+                </span>
+                <span className="neu-pill px-2.5 py-1 font-bold text-[#F5B82E]">
+                  ₹{selectedSpec.startingPurseCr}Cr · {selectedSpec.minSquadSize === selectedSpec.maxSquadSize ? selectedSpec.minSquadSize : `${selectedSpec.minSquadSize}-${selectedSpec.maxSquadSize}`} Squad · {selectedSpec.oversPerInnings}Ov
+                </span>
+              </div>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-4">
-            <button
-              type="button"
-              data-start="true"
-              onClick={onHostRoom}
-              className="inline-flex min-h-[48px] items-center justify-center gap-2.5 rounded-lg bg-[#D4AF37] px-7 py-3 text-sm font-bold tracking-wide text-[#0B1021] transition-transform duration-150 hover:-translate-y-0.5 hover:bg-[#E5C454] active:translate-y-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00E5FF] whitespace-nowrap shrink-0"
+          {error && (
+            <div
+              role="alert"
+              className="flex items-center gap-2 rounded-xl border border-rose-500/45 bg-rose-950/45 px-4 py-2.5 text-xs font-semibold text-rose-200"
             >
-              <Trophy className="h-4 w-4" />
-              <span>Host Room</span>
-            </button>
+              <ShieldAlert className="h-4 w-4 text-rose-400 shrink-0" />
+              <span>{error}</span>
+            </div>
+          )}
 
-            <button
-              type="button"
-              onClick={onJoinRoom}
-              className="inline-flex min-h-[48px] items-center justify-center gap-2.5 rounded-lg border border-[#00E5FF]/50 bg-[#111830]/90 px-6 py-3 text-sm font-semibold text-[#00E5FF] transition-colors duration-150 hover:border-[#00E5FF] hover:bg-[#16203D] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00E5FF] whitespace-nowrap shrink-0"
-            >
-              <Radio className="h-4 w-4" />
-              <span>Join Room</span>
-            </button>
-          </div>
+          {/* Hero 3D Sliding Franchise Carousel */}
+          <FranchiseCoverflowPicker
+            selectedName={franchiseName}
+            onSelect={(team) => {
+              setError(null);
+              setFranchiseName(team.name);
+            }}
+          />
         </div>
       </section>
 
-      {/* Bottom Safe-Margin Control Hint Line */}
-      <footer className="relative z-10 px-6 py-4 sm:px-10">
-        <p className="text-xs font-medium tracking-wide text-slate-400">
-          Enter Host Room · B Place Bid · Space Fast-Forward · M Mute Audio
-        </p>
+      {/* Pinned Thumb-Zone Start CTA */}
+      <footer className="relative z-10 shrink-0 border-t border-white/[0.07] bg-[#0A0F1E]/95 backdrop-blur-md px-4 py-2.5 sm:px-8">
+        <div className="mx-auto flex max-w-[1060px] items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span
+              className="inline-flex h-8 w-10 shrink-0 items-center justify-center rounded-xl font-display text-sm font-extrabold text-white shadow"
+              style={{
+                background: `linear-gradient(145deg, ${selectedOfficial.primaryHex}, #0A0F1E 125%)`,
+                border: `1.5px solid ${selectedOfficial.secondaryHex}`,
+              }}
+            >
+              {selectedOfficial.shortCode}
+            </span>
+            <div className="min-w-0">
+              <div className="truncate text-xs sm:text-sm font-bold text-white">
+                {selectedOfficial.name}
+              </div>
+              <div className="truncate font-mono-num text-[10px] sm:text-[11px] text-slate-400">
+                {selectedSpec.label} · {totalTeams} Teams ·{' '}
+                {deckMode === 'BALANCED_SHUFFLE'
+                  ? `Balanced (${balancedSpec.deckSize})`
+                  : 'Classic Sets'}
+              </div>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            data-start="true"
+            onClick={launchOfflineAuction}
+            className="gold-metallic-btn neu-press inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl px-5 sm:px-7 py-2.5 text-xs sm:text-sm font-extrabold tracking-wide whitespace-nowrap shrink-0"
+          >
+            <Play className="h-4 w-4 fill-current shrink-0" />
+            <span>START OFFLINE AUCTION</span>
+          </button>
+        </div>
       </footer>
+
+      {/* Freestyle Sandbox Rules Modal */}
+      {showFreestyleModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Freestyle Custom Rules"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-3 sm:p-6"
+        >
+          <div className="neu-card flex max-h-[88dvh] w-full max-w-3xl flex-col overflow-hidden">
+            <header className="shrink-0 flex items-center justify-between border-b border-white/[0.08] px-5 py-3.5">
+              <div className="flex items-center gap-2">
+                <Sliders className="h-4 w-4 text-[#F5B82E]" />
+                <h2 className="font-display text-2xl font-bold text-white">
+                  Freestyle Rules
+                </h2>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playButtonTouch();
+                    setFreestyle(DEFAULT_TEST_FORMAT_RULES);
+                  }}
+                  className={`neu-press rounded-lg px-2.5 py-1 text-[11px] font-bold ${
+                    freestyle.isTestFormat
+                      ? 'gold-metallic-btn'
+                      : 'neu-inset text-[#F5B82E]'
+                  }`}
+                >
+                  Test Format (100 Ov)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playButtonTouch();
+                    setFreestyle(DEFAULT_FREESTYLE_RULES);
+                  }}
+                  className="neu-inset neu-press px-2.5 py-1 text-[11px] font-semibold text-slate-300"
+                >
+                  Reset
+                </button>
+                <button
+                  type="button"
+                  aria-label="Close Freestyle Rules"
+                  onClick={() => {
+                    soundEngine.playButtonTouch();
+                    setShowFreestyleModal(false);
+                  }}
+                  className="neu-inset neu-press inline-flex h-8 w-8 items-center justify-center text-slate-300 hover:text-white"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </header>
+
+            <div className="flex-1 min-h-0 overflow-y-auto neu-scroll p-4 sm:p-5 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {/* Purse */}
+              <div className="neu-inset p-3.5 space-y-2">
+                <div className="flex items-center justify-between text-xs font-bold">
+                  <span className="text-slate-300">Purse (₹10–250 Cr)</span>
+                  <span className="font-mono-num text-[#F5B82E]">
+                    ₹{freestyle.purseCr} Cr
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  aria-label="Freestyle Purse"
+                  min={10}
+                  max={250}
+                  step={5}
+                  value={freestyle.purseCr}
+                  onChange={(e) =>
+                    updateFreestyle({ purseCr: Number(e.target.value) })
+                  }
+                  className="w-full accent-[#F5B82E]"
+                />
+              </div>
+
+              {/* Squad Min / Max */}
+              <div className="neu-inset p-3.5 space-y-2">
+                <div className="flex items-center justify-between text-xs font-bold">
+                  <span className="text-slate-300">Squad Size (5–30)</span>
+                  <span className="font-mono-num text-[#00E5FF]">
+                    {freestyle.minSquadSize}–{freestyle.maxSquadSize}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    type="number"
+                    aria-label="Min Squad Size"
+                    min={5}
+                    max={30}
+                    value={freestyle.minSquadSize}
+                    onChange={(e) =>
+                      updateFreestyle({
+                        minSquadSize: Number(e.target.value) || 5,
+                      })
+                    }
+                    className="rounded-lg border border-white/15 bg-[#090D1A] px-2.5 py-1.5 font-mono-num text-xs font-bold text-white"
+                  />
+                  <input
+                    type="number"
+                    aria-label="Max Squad Size"
+                    min={freestyle.minSquadSize}
+                    max={30}
+                    value={freestyle.maxSquadSize}
+                    onChange={(e) =>
+                      updateFreestyle({
+                        maxSquadSize:
+                          Number(e.target.value) || freestyle.minSquadSize,
+                      })
+                    }
+                    className="rounded-lg border border-white/15 bg-[#090D1A] px-2.5 py-1.5 font-mono-num text-xs font-bold text-white"
+                  />
+                </div>
+              </div>
+
+              {/* Playing Lineup */}
+              <div className="neu-inset p-3.5 space-y-2">
+                <div className="flex items-center justify-between text-xs font-bold">
+                  <span className="text-slate-300">Playing Lineup (5–15)</span>
+                  <span className="font-mono-num text-[#00E5FF]">
+                    {freestyle.playingCount}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  aria-label="Playing Lineup Size"
+                  min={5}
+                  max={15}
+                  value={freestyle.playingCount}
+                  onChange={(e) =>
+                    updateFreestyle({ playingCount: Number(e.target.value) })
+                  }
+                  className="w-full accent-[#00E5FF]"
+                />
+              </div>
+
+              {/* Overseas Squad & XI */}
+              <div className="neu-inset p-3.5 space-y-2">
+                <div className="flex items-center justify-between text-xs font-bold">
+                  <span className="text-slate-300">Max Overseas</span>
+                  <span className="font-mono-num text-[#F5B82E]">
+                    {freestyle.maxOverseasSquad} Sq / {freestyle.maxOverseasPlaying} XI
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    type="number"
+                    aria-label="Max Overseas in Squad"
+                    min={0}
+                    max={freestyle.maxSquadSize}
+                    value={freestyle.maxOverseasSquad}
+                    onChange={(e) =>
+                      updateFreestyle({
+                        maxOverseasSquad: Math.max(
+                          0,
+                          Number(e.target.value) || 0,
+                        ),
+                      })
+                    }
+                    className="rounded-lg border border-white/15 bg-[#090D1A] px-2.5 py-1.5 font-mono-num text-xs font-bold text-white"
+                  />
+                  <input
+                    type="number"
+                    aria-label="Max Overseas in XI"
+                    min={0}
+                    max={Math.min(
+                      freestyle.playingCount,
+                      freestyle.maxOverseasSquad,
+                    )}
+                    value={freestyle.maxOverseasPlaying}
+                    onChange={(e) =>
+                      updateFreestyle({
+                        maxOverseasPlaying: Math.max(
+                          0,
+                          Number(e.target.value) || 0,
+                        ),
+                      })
+                    }
+                    className="rounded-lg border border-white/15 bg-[#090D1A] px-2.5 py-1.5 font-mono-num text-xs font-bold text-white"
+                  />
+                </div>
+              </div>
+
+              {/* Overs & Bowler Cap */}
+              <div className="neu-inset p-3.5 space-y-2">
+                <div className="flex items-center justify-between text-xs font-bold">
+                  <span className="text-slate-300">Overs / Bowler Cap</span>
+                  <span className="font-mono-num text-[#00E5FF]">
+                    {freestyle.oversPerInnings} Ov · {freestyle.maxOversPerBowler}/b
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    type="number"
+                    aria-label="Overs per Innings"
+                    min={5}
+                    max={100}
+                    value={freestyle.oversPerInnings}
+                    onChange={(e) =>
+                      updateFreestyle({
+                        oversPerInnings: Number(e.target.value) || 5,
+                      })
+                    }
+                    className="rounded-lg border border-white/15 bg-[#090D1A] px-2.5 py-1.5 font-mono-num text-xs font-bold text-white"
+                  />
+                  <input
+                    type="number"
+                    aria-label="Max Overs per Bowler"
+                    min={1}
+                    max={freestyle.oversPerInnings}
+                    value={freestyle.maxOversPerBowler}
+                    onChange={(e) =>
+                      updateFreestyle({
+                        maxOversPerBowler: Number(e.target.value) || 1,
+                      })
+                    }
+                    className="rounded-lg border border-white/15 bg-[#090D1A] px-2.5 py-1.5 font-mono-num text-xs font-bold text-white"
+                  />
+                </div>
+              </div>
+
+              {/* Matches & Test Format */}
+              <div className="neu-inset p-3.5 space-y-2">
+                <div className="flex items-center justify-between text-xs font-bold">
+                  <span className="text-slate-300">Matches / Format</span>
+                  <span className="font-mono-num text-[#F5B82E]">
+                    {freestyle.matchesPerTeam}M ·{' '}
+                    {freestyle.isTestFormat ? 'Test' : 'LO'}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  aria-label="League Matches per Team"
+                  min={1}
+                  max={14}
+                  value={freestyle.matchesPerTeam}
+                  onChange={(e) =>
+                    updateFreestyle({
+                      matchesPerTeam: Number(e.target.value),
+                    })
+                  }
+                  className="w-full accent-[#F5B82E]"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playButtonTouch();
+                    updateFreestyle({ isTestFormat: !freestyle.isTestFormat });
+                  }}
+                  className={`neu-press w-full rounded-lg py-1 text-[11px] font-bold ${
+                    freestyle.isTestFormat
+                      ? 'gold-metallic-btn'
+                      : 'border border-white/15 bg-[#090D1A] text-slate-300'
+                  }`}
+                >
+                  {freestyle.isTestFormat
+                    ? '2 Innings / Team (ON)'
+                    : 'Standard 2-Inn Match'}
+                </button>
+              </div>
+            </div>
+
+            <footer className="shrink-0 flex justify-end border-t border-white/[0.08] px-5 py-3">
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playButtonTouch();
+                  setShowFreestyleModal(false);
+                }}
+                className="gold-metallic-btn neu-press rounded-xl px-6 py-2 text-xs font-extrabold"
+              >
+                Save Rules
+              </button>
+            </footer>
+          </div>
+        </div>
+      )}
+
+      {/* Balanced Shuffle Deck Ratio Modal */}
+      {showRatiosModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Balanced Shuffle Ratios"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-3 sm:p-6"
+        >
+          <div className="neu-card flex max-h-[88dvh] w-full max-w-2xl flex-col overflow-hidden">
+            <header className="shrink-0 flex items-center justify-between border-b border-white/[0.08] px-5 py-3.5">
+              <div className="flex items-center gap-2">
+                <Shuffle className="h-4 w-4 text-[#F5B82E]" />
+                <h2 className="font-display text-2xl font-bold text-white">
+                  Balanced Shuffle Ratios
+                </h2>
+              </div>
+              <button
+                type="button"
+                aria-label="Close Ratios"
+                onClick={() => {
+                  soundEngine.playButtonTouch();
+                  setShowRatiosModal(false);
+                }}
+                className="neu-inset neu-press inline-flex h-8 w-8 items-center justify-center text-slate-300 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </header>
+            <div className="flex-1 min-h-0 overflow-y-auto neu-scroll p-4 sm:p-5">
+              <ShuffleDeckRatioControl
+                config={builtConfig}
+                deckConfig={shuffleDeckConfig}
+                onChange={setShuffleDeckConfig}
+                compact
+              />
+            </div>
+            <footer className="shrink-0 flex justify-end border-t border-white/[0.08] px-5 py-3">
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playButtonTouch();
+                  setShowRatiosModal(false);
+                }}
+                className="gold-metallic-btn neu-press rounded-xl px-6 py-2 text-xs font-extrabold"
+              >
+                Apply Ratios
+              </button>
+            </footer>
+          </div>
+        </div>
+      )}
     </main>
   );
 };

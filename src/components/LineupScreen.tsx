@@ -19,6 +19,9 @@ import {
   RoomConfig,
   resolveModeSpec,
 } from '../engine/types';
+import { TopHudBar } from './GameHudChrome';
+import { getCountryDisplay, getDisplayRoleTag } from './StadiumIcons';
+import { soundEngine } from '../utils/soundEngine';
 
 interface LineupScreenProps {
   config: RoomConfig;
@@ -229,146 +232,148 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
   const captainPlayer = squadPlayers.find((p) => p.id === userFranchise.captainId);
 
   return (
-    <main className="min-h-screen bg-[#0B1021] text-slate-100 px-6 py-8 sm:px-10">
-      <div className="mx-auto max-w-[1140px] space-y-6">
-        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-5">
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-wider text-[#00E5FF] mb-1">
-              {fixture.label} · vs {opponentFranchise.name} · {mode.oversPerInnings} Overs (Max {mode.maxOversPerBowler} Ov/Bowler)
-            </p>
-            <h1 className="font-display text-4xl font-bold text-white">
-              Pre-Match Strategy Window
-            </h1>
+    <main className="h-[100dvh] overflow-hidden flex flex-col justify-between stadium-canvas text-slate-100">
+      <TopHudBar
+        roomBadge={`${fixture.label} vs ${opponentFranchise.shortCode} · ${mode.oversPerInnings} Ov`}
+        franchiseShortCode={userFranchise.shortCode}
+        franchiseAccentHex={userFranchise.accentHex}
+        rightActions={
+          <div className="neu-pill inline-flex items-center gap-2 px-3 py-1.5 text-xs">
+            <span className="text-slate-400">Strategy Timer</span>
+            <span className="font-mono-num font-bold text-[#F5B82E]">
+              {formatCountdown(secondsLeft)} ({secondsLeft}s)
+            </span>
+          </div>
+        }
+      />
+
+      <div className="flex-1 min-h-0 overflow-y-auto neu-scroll px-4 py-5 sm:px-8">
+        <div className="mx-auto max-w-[1140px] space-y-5 pb-2">
+          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/[0.08] pb-4">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wider text-[#00E5FF] mb-1">
+                {fixture.label} · vs {opponentFranchise.name} · {mode.oversPerInnings} Overs (Max {mode.maxOversPerBowler} Ov/Bowler)
+              </p>
+              <h1 className="font-display text-3xl sm:text-4xl font-bold text-white">
+                Pre-Match Strategy Window
+              </h1>
+            </div>
           </div>
 
-          <div className="flex items-center gap-4">
-            <div className="text-right">
-              <div className="text-xs uppercase text-slate-400">
-                Strategy Timer (2:00)
-              </div>
-              <div className="font-mono-num text-2xl font-bold text-[#D4AF37]">
-                {formatCountdown(secondsLeft)} ({secondsLeft}s)
-              </div>
+          {/* Summary Status Strip */}
+          <div className="neu-inset flex flex-wrap items-center gap-4 px-4 py-3 text-xs sm:text-sm text-slate-300">
+            <span>
+              Starting:{' '}
+              <strong className="font-mono-num text-white">
+                {selectedIds.length}/{mode.playingCount}
+              </strong>
+            </span>
+            {captainPlayer && (
+              <span className="inline-flex items-center gap-1 text-[#F5B82E]">
+                <Crown className="h-3.5 w-3.5" />
+                <span>
+                  Captain [C]: <strong>{captainPlayer.name}</strong>
+                </span>
+              </span>
+            )}
+            <span>
+              Overseas in XI:{' '}
+              <strong className="font-mono-num text-[#00E5FF]">
+                {selectedOverseasCount}/{mode.maxOverseasPlaying}
+              </strong>
+            </span>
+            <span>
+              Match WK (No Bowl):{' '}
+              <strong
+                className={designatedWkPlayer ? 'text-emerald-400' : 'text-amber-300'}
+              >
+                {designatedWkPlayer ? designatedWkPlayer.name : 'Unassigned'}
+              </strong>
+            </span>
+            <span>
+              Bowling Pool:{' '}
+              <strong
+                className={`font-mono-num ${
+                  validation.nonWkCount >= validation.requiredBowlers
+                    ? 'text-emerald-400'
+                    : 'text-rose-400'
+                }`}
+              >
+                {validation.nonWkCount}/{validation.requiredBowlers} non-WK min
+              </strong>
+            </span>
+            <span>
+              Subs / Impact:{' '}
+              <strong className="font-mono-num text-[#F5B82E]">
+                {namedSubIds.length}/{mode.maxNamedSubs}
+              </strong>
+            </span>
+          </div>
+
+          {validation.tacticalWarning && !error && (
+            <div className="flex items-center gap-2 rounded-xl border border-amber-500/40 bg-amber-950/30 px-4 py-2.5 text-xs text-amber-200">
+              <ShieldAlert className="h-4 w-4 text-amber-400 shrink-0" />
+              <span>{validation.tacticalWarning}</span>
             </div>
+          )}
+
+          {error && (
+            <div
+              role="alert"
+              className="flex items-center gap-2 rounded-xl border border-rose-500/40 bg-rose-950/40 px-4 py-2.5 text-sm text-rose-200"
+            >
+              <ShieldAlert className="h-4 w-4 text-rose-400 shrink-0" />
+              <span>{error}</span>
+            </div>
+          )}
+
+          {/* Two Dedicated Tabs */}
+          <div
+            role="tablist"
+            aria-label="Pre-Match Lineup Tabs"
+            className="neu-inset flex flex-wrap items-center gap-2 p-1.5"
+          >
             <button
               type="button"
-              onClick={handleConfirm}
-              className="inline-flex min-h-[48px] items-center gap-2 rounded-lg bg-[#D4AF37] px-6 py-3 text-sm font-bold text-[#0B1021] hover:bg-[#E5C454]"
-            >
-              <Play className="h-4 w-4 fill-current" />
-              <span>Lock In &amp; Ready</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Summary Status Strip */}
-        <div className="flex flex-wrap items-center gap-5 text-sm text-slate-300">
-          <span>
-            Starting:{' '}
-            <strong className="font-mono-num text-white">
-              {selectedIds.length}/{mode.playingCount}
-            </strong>
-          </span>
-          {captainPlayer && (
-            <span className="inline-flex items-center gap-1 text-[#D4AF37]">
-              <Crown className="h-3.5 w-3.5" />
-              <span>
-                Captain [C]: <strong>{captainPlayer.name}</strong>
-              </span>
-            </span>
-          )}
-          <span>
-            Overseas in XI:{' '}
-            <strong className="font-mono-num text-[#00E5FF]">
-              {selectedOverseasCount}/{mode.maxOverseasPlaying}
-            </strong>
-          </span>
-          <span>
-            Match WK (No Bowl):{' '}
-            <strong
-              className={designatedWkPlayer ? 'text-emerald-400' : 'text-amber-300'}
-            >
-              {designatedWkPlayer ? designatedWkPlayer.name : 'Unassigned'}
-            </strong>
-          </span>
-          <span>
-            Bowling Pool:{' '}
-            <strong
-              className={`font-mono-num ${
-                validation.nonWkCount >= validation.requiredBowlers
-                  ? 'text-emerald-400'
-                  : 'text-rose-400'
+              role="tab"
+              aria-selected={activeTab === 'BATTING_ORDER'}
+              onClick={() => {
+                soundEngine.playScreenSlide();
+                setActiveTab('BATTING_ORDER');
+              }}
+              className={`neu-press inline-flex items-center gap-2 rounded-lg px-5 py-2.5 text-xs font-bold ${
+                activeTab === 'BATTING_ORDER'
+                  ? 'bg-[#00E5FF] text-[#090D1A]'
+                  : 'text-slate-300 hover:text-white'
               }`}
             >
-              {validation.nonWkCount}/{validation.requiredBowlers} non-WK min
-            </strong>
-          </span>
-          <span>
-            Subs / Impact:{' '}
-            <strong className="font-mono-num text-[#D4AF37]">
-              {namedSubIds.length}/{mode.maxNamedSubs}
-            </strong>
-          </span>
-        </div>
+              <span>1. Batting Order &amp; Playing Lineup ({selectedIds.length}/{mode.playingCount})</span>
+            </button>
 
-        {validation.tacticalWarning && !error && (
-          <div className="flex items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-950/30 px-4 py-2.5 text-xs text-amber-200">
-            <ShieldAlert className="h-4 w-4 text-amber-400 shrink-0" />
-            <span>{validation.tacticalWarning}</span>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'SUBSTITUTES'}
+              onClick={() => {
+                soundEngine.playScreenSlide();
+                setActiveTab('SUBSTITUTES');
+              }}
+              className={`neu-press inline-flex items-center gap-2 rounded-lg px-5 py-2.5 text-xs font-bold ${
+                activeTab === 'SUBSTITUTES'
+                  ? 'gold-metallic-btn'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              <Users className="h-3.5 w-3.5" />
+              <span>2. Substitution &amp; Impact Bench ({benchPlayers.length} Bench)</span>
+            </button>
           </div>
-        )}
-
-        {error && (
-          <div
-            role="alert"
-            className="flex items-center gap-2 rounded-lg border border-rose-500/40 bg-rose-950/40 px-4 py-2.5 text-sm text-rose-200"
-          >
-            <ShieldAlert className="h-4 w-4 text-rose-400 shrink-0" />
-            <span>{error}</span>
-          </div>
-        )}
-
-        {/* Two Dedicated Tabs */}
-        <div
-          role="tablist"
-          aria-label="Pre-Match Lineup Tabs"
-          className="flex flex-wrap items-center gap-2 rounded-xl border border-white/10 bg-[#111830] p-1.5"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'BATTING_ORDER'}
-            onClick={() => setActiveTab('BATTING_ORDER')}
-            className={`inline-flex items-center gap-2 rounded-lg px-5 py-2.5 text-xs font-bold transition-colors ${
-              activeTab === 'BATTING_ORDER'
-                ? 'bg-[#00E5FF] text-[#0B1021]'
-                : 'text-slate-300 hover:text-white'
-            }`}
-          >
-            <span>1. Batting Order &amp; Playing Lineup ({selectedIds.length}/{mode.playingCount})</span>
-          </button>
-
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'SUBSTITUTES'}
-            onClick={() => setActiveTab('SUBSTITUTES')}
-            className={`inline-flex items-center gap-2 rounded-lg px-5 py-2.5 text-xs font-bold transition-colors ${
-              activeTab === 'SUBSTITUTES'
-                ? 'bg-[#D4AF37] text-[#0B1021]'
-                : 'text-slate-300 hover:text-white'
-            }`}
-          >
-            <Users className="h-3.5 w-3.5" />
-            <span>2. Substitution &amp; Impact Bench ({benchPlayers.length} Bench)</span>
-          </button>
-        </div>
 
         {/* TAB 1: Batting Order & Playing Lineup */}
         {activeTab === 'BATTING_ORDER' && (
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
             {/* Left: Ordered Batting Positions 1..N */}
-            <section className="lg:col-span-6 rounded-xl border border-[#00E5FF]/35 bg-[#111830] p-5 space-y-3">
+            <section className="lg:col-span-6 neu-card p-5 space-y-3">
               <div>
                 <h2 className="text-sm font-bold text-white">
                   Batting Order (#1 to #{mode.playingCount})
@@ -382,13 +387,13 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
                 {playingPlayers.map((p, idx) => {
                   const isCaptain = p.id === userFranchise.captainId;
                   const isWk = p.id === designatedWkId;
+                  const roleTag = getDisplayRoleTag(p.role, p.bowlingStyle);
+                  const country = getCountryDisplay(p.nationality);
                   return (
                     <div
                       key={p.id}
-                      className={`flex items-center justify-between gap-2 rounded-lg border px-3.5 py-2.5 ${
-                        isCaptain
-                          ? 'border-[#D4AF37]/70 bg-[#16203D]'
-                          : 'border-white/10 bg-[#0B1021]'
+                      className={`flex items-center justify-between gap-2 px-3.5 py-2.5 ${
+                        isCaptain ? 'neu-card-gold' : 'neu-inset'
                       }`}
                     >
                       <div className="flex items-center gap-3 min-w-0">
@@ -399,7 +404,7 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
                           <div className="flex items-center gap-1.5 text-sm font-bold text-white truncate">
                             <span>{p.name}</span>
                             {isCaptain && (
-                              <span className="rounded bg-[#D4AF37] px-1.5 py-0.5 text-[10px] font-extrabold text-[#0B1021]">
+                              <span className="rounded bg-[#F5B82E] px-1.5 py-0.5 text-[10px] font-extrabold text-[#090D1A]">
                                 [C]
                               </span>
                             )}
@@ -409,10 +414,11 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
                               </span>
                             )}
                           </div>
-                          <div className="text-[11px] text-slate-400">
-                            {p.role} · {p.nationality}
-                            {p.isOverseas ? ' · Overseas' : ''}
-                            {isWk ? ' · Cannot Bowl' : ''}
+                          <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
+                            <span className={roleTag.textClass}>{roleTag.label}</span>
+                            <span>· {country.flag} {country.code}</span>
+                            {p.isOverseas ? '· OVS' : ''}
+                            {isWk ? '· Cannot Bowl' : ''}
                           </div>
                         </div>
                       </div>
@@ -422,8 +428,11 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
                           type="button"
                           aria-label={`Move ${p.name} up`}
                           disabled={idx === 0}
-                          onClick={() => moveBattingOrder(idx, -1)}
-                          className="inline-flex h-8 w-8 items-center justify-center rounded border border-white/15 bg-[#111830] text-slate-200 hover:border-[#00E5FF] disabled:opacity-30"
+                          onClick={() => {
+                            soundEngine.playButtonTouch();
+                            moveBattingOrder(idx, -1);
+                          }}
+                          className="neu-card neu-press inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-200 hover:border-[#00E5FF] disabled:opacity-30"
                         >
                           <ArrowUp className="h-3.5 w-3.5" />
                         </button>
@@ -431,8 +440,11 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
                           type="button"
                           aria-label={`Move ${p.name} down`}
                           disabled={idx === playingPlayers.length - 1}
-                          onClick={() => moveBattingOrder(idx, 1)}
-                          className="inline-flex h-8 w-8 items-center justify-center rounded border border-white/15 bg-[#111830] text-slate-200 hover:border-[#00E5FF] disabled:opacity-30"
+                          onClick={() => {
+                            soundEngine.playButtonTouch();
+                            moveBattingOrder(idx, 1);
+                          }}
+                          className="neu-card neu-press inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-200 hover:border-[#00E5FF] disabled:opacity-30"
                         >
                           <ArrowDown className="h-3.5 w-3.5" />
                         </button>
@@ -458,30 +470,35 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
                   const inXI = selectedIds.includes(p.id);
                   const isCaptain = p.id === userFranchise.captainId;
                   const isDesignatedWk = inXI && designatedWkId === p.id;
+                  const roleTag = getDisplayRoleTag(p.role, p.bowlingStyle);
+                  const country = getCountryDisplay(p.nationality);
                   return (
                     <div
                       key={p.id}
-                      className={`flex items-center justify-between gap-2 rounded-xl border px-4 py-3 transition-colors ${
+                      className={`flex items-center justify-between gap-2 px-4 py-3 ${
                         isCaptain
-                          ? 'border-[#D4AF37] bg-[#16203D]'
+                          ? 'neu-card-gold'
                           : isDesignatedWk
-                            ? 'border-emerald-500/60 bg-[#16203D]'
+                            ? 'neu-card border-emerald-500/60 bg-[#14252F]'
                             : inXI
-                              ? 'border-[#00E5FF] bg-[#16203D]'
-                              : 'border-white/10 bg-[#111830] hover:border-white/25'
+                              ? 'neu-card-highlight'
+                              : 'neu-inset hover:border-white/25'
                       }`}
                     >
                       <button
                         type="button"
-                        onClick={() => togglePlayer(p.id, p.isOverseas)}
+                        onClick={() => {
+                          soundEngine.playButtonTouch();
+                          togglePlayer(p.id, p.isOverseas);
+                        }}
                         className="flex-1 text-left min-w-0"
                       >
                         <div className="text-sm font-bold text-white truncate">
                           {p.name} {isCaptain ? '[C]' : ''}
                         </div>
-                        <div className="text-xs text-slate-400">
-                          {p.role} · {p.nationality}
-                          {p.isOverseas ? ' · Overseas' : ''}
+                        <div className="text-[11px] text-slate-400">
+                          <span className={roleTag.textClass}>{roleTag.label}</span> · {country.flag} {country.code}
+                          {p.isOverseas ? ' · OVS' : ''}
                           {isCaptain ? ' · Locked' : ''}
                         </div>
                       </button>
@@ -490,10 +507,13 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
                         {inXI && p.role === 'WK' && (
                           <button
                             type="button"
-                            onClick={() => setDesignatedWkId(p.id)}
-                            className={`rounded-md px-2 py-1 text-[11px] font-bold ${
+                            onClick={() => {
+                              soundEngine.playButtonTouch();
+                              setDesignatedWkId(p.id);
+                            }}
+                            className={`neu-press rounded-lg px-2 py-1 text-[11px] font-bold ${
                               isDesignatedWk
-                                ? 'bg-emerald-500 text-[#0B1021]'
+                                ? 'bg-emerald-500 text-[#090D1A]'
                                 : 'border border-white/15 text-slate-300 hover:text-white'
                             }`}
                           >
@@ -503,12 +523,15 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
                         <button
                           type="button"
                           aria-label={`Toggle ${p.name}`}
-                          onClick={() => togglePlayer(p.id, p.isOverseas)}
-                          className={`inline-flex h-6 w-6 items-center justify-center rounded-md border ${
+                          onClick={() => {
+                            soundEngine.playButtonTouch();
+                            togglePlayer(p.id, p.isOverseas);
+                          }}
+                          className={`neu-press inline-flex h-6 w-6 items-center justify-center rounded-md border ${
                             isCaptain
-                              ? 'border-[#D4AF37] bg-[#D4AF37] text-[#0B1021]'
+                              ? 'border-[#F5B82E] bg-[#F5B82E] text-[#090D1A]'
                               : inXI
-                                ? 'border-[#00E5FF] bg-[#00E5FF] text-[#0B1021]'
+                                ? 'border-[#00E5FF] bg-[#00E5FF] text-[#090D1A]'
                                 : 'border-white/20 text-transparent'
                           }`}
                         >
@@ -529,8 +552,8 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
 
         {/* TAB 2: Substitution & Impact Bench */}
         {activeTab === 'SUBSTITUTES' && (
-          <section className="rounded-xl border border-[#D4AF37]/35 bg-[#111830] p-6 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-4">
+          <section className="neu-card-gold p-5 sm:p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/[0.08] pb-4">
               <div>
                 <h2 className="text-base font-bold text-white">
                   Substitution &amp; Impact Bench ({benchPlayers.length} Available)
@@ -539,7 +562,7 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
                   Select up to {mode.maxNamedSubs} Designated Substitutes and nominate 1 Primary Impact Player. Remember: Season Captain [C] cannot be substituted out.
                 </p>
               </div>
-              <div className="text-xs font-mono-num text-[#D4AF37]">
+              <div className="neu-pill px-3 py-1 text-xs font-mono-num text-[#F5B82E]">
                 Designated: {namedSubIds.length} / {mode.maxNamedSubs}
               </div>
             </div>
@@ -553,26 +576,31 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
                 {benchPlayers.map((p) => {
                   const isNamed = namedSubIds.includes(p.id);
                   const isPrimary = primaryImpactId === p.id;
+                  const roleTag = getDisplayRoleTag(p.role, p.bowlingStyle);
+                  const country = getCountryDisplay(p.nationality);
                   return (
                     <div
                       key={p.id}
-                      className={`flex items-center justify-between gap-3 rounded-xl border px-4 py-3.5 ${
+                      className={`flex items-center justify-between gap-3 px-4 py-3.5 ${
                         isPrimary
-                          ? 'border-[#D4AF37] bg-[#16203D]'
+                          ? 'neu-card-gold'
                           : isNamed
-                            ? 'border-[#00E5FF]/50 bg-[#0F172E]'
-                            : 'border-white/10 bg-[#0B1021]'
+                            ? 'neu-card-highlight'
+                            : 'neu-inset'
                       }`}
                     >
                       <button
                         type="button"
-                        onClick={() => toggleNamedSub(p.id)}
+                        onClick={() => {
+                          soundEngine.playButtonTouch();
+                          toggleNamedSub(p.id);
+                        }}
                         className="flex-1 text-left"
                       >
                         <div className="text-sm font-bold text-white">{p.name}</div>
                         <div className="text-xs text-slate-400">
-                          {p.role} · {p.nationality}
-                          {p.isOverseas ? ' · Overseas' : ''}
+                          <span className={roleTag.textClass}>{roleTag.label}</span> · {country.flag} {country.code}
+                          {p.isOverseas ? ' · OVS' : ''}
                           {isNamed ? ' · Designated Sub' : ' · Click to Designate'}
                         </div>
                       </button>
@@ -580,10 +608,13 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
                       {isNamed && (
                         <button
                           type="button"
-                          onClick={() => setPrimaryImpactId(p.id)}
-                          className={`inline-flex items-center gap-1 rounded-md px-3 py-1.5 text-xs font-bold ${
+                          onClick={() => {
+                            soundEngine.playButtonTouch();
+                            setPrimaryImpactId(p.id);
+                          }}
+                          className={`neu-press inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-bold ${
                             isPrimary
-                              ? 'bg-[#D4AF37] text-[#0B1021]'
+                              ? 'gold-metallic-btn'
                               : 'border border-white/15 text-slate-300 hover:text-white'
                           }`}
                         >
@@ -598,7 +629,29 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
             )}
           </section>
         )}
+        </div>
       </div>
+
+      <footer className="shrink-0 z-20 border-t border-white/[0.07] bg-[#0A0F1E]/95 backdrop-blur-md px-4 py-3 sm:px-8">
+        <div className="mx-auto flex max-w-[1140px] flex-wrap items-center justify-between gap-3">
+          <div className="text-xs text-slate-400">
+            XI: <strong className="text-white">{selectedIds.length}/{mode.playingCount}</strong> · Match WK:{' '}
+            <strong className="text-emerald-400">{designatedWkPlayer?.name ?? 'Unassigned'}</strong> ·{' '}
+            Impact Sub: <strong className="text-[#F5B82E]">{benchPlayers.find((p) => p.id === primaryImpactId)?.name ?? 'Auto'}</strong>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              soundEngine.playButtonTouch();
+              handleConfirm();
+            }}
+            className="gold-metallic-btn neu-press inline-flex min-h-[44px] items-center gap-2 rounded-xl px-7 py-2.5 text-sm font-extrabold"
+          >
+            <Play className="h-4 w-4 fill-current" />
+            <span>Lock In &amp; Ready</span>
+          </button>
+        </div>
+      </footer>
     </main>
   );
 };

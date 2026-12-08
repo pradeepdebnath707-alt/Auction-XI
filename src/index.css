@@ -8,11 +8,24 @@
     --font-mono: 'JetBrains Mono', monospace;
   }
 
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+  }
+
   body {
     font-family: var(--font-sans);
-    background-color: #0B1021;
+    background-color: #0A0F1E;
+    background-image: radial-gradient(
+      circle at 50% 0%,
+      rgba(0, 229, 255, 0.12),
+      transparent 65%
+    );
+    background-attachment: fixed;
     color: #F1F5F9;
-    overflow-x: hidden;
+    overflow: hidden;
   }
 }
 
@@ -27,6 +40,111 @@
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+/* Minimalistic Neumorphism + Hyper-Real Surface System */
+.stadium-canvas {
+  background-color: #0A0F1E;
+  background-image: radial-gradient(
+    circle at 50% 0%,
+    rgba(0, 229, 255, 0.12),
+    transparent 65%
+  );
+}
+
+.neu-card {
+  background-color: #12192E;
+  border-radius: 1rem;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  box-shadow:
+    6px 6px 16px #050811,
+    -3px -3px 10px rgba(255, 255, 255, 0.03);
+}
+
+.neu-card-highlight {
+  background-color: #151E37;
+  border-radius: 1rem;
+  border: 1px solid rgba(0, 229, 255, 0.28);
+  box-shadow:
+    6px 6px 18px #050811,
+    -3px -3px 10px rgba(0, 229, 255, 0.05);
+}
+
+.neu-card-gold {
+  background: linear-gradient(145deg, #1B1926 0%, #12192E 65%);
+  border-radius: 1rem;
+  border: 1px solid rgba(245, 184, 46, 0.35);
+  box-shadow:
+    6px 6px 18px #050811,
+    -3px -3px 10px rgba(245, 184, 46, 0.06);
+}
+
+.neu-inset {
+  background-color: #090D1A;
+  border-radius: 0.75rem;
+  border: 1px solid rgba(255, 255, 255, 0.04);
+  box-shadow:
+    inset 3px 3px 8px #04060D,
+    inset -2px -2px 6px rgba(255, 255, 255, 0.03);
+}
+
+.neu-pill {
+  background-color: #12192E;
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow:
+    4px 4px 10px #040711,
+    -2px -2px 6px rgba(255, 255, 255, 0.03);
+}
+
+.neu-press {
+  transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 150ms ease,
+    background-color 150ms ease,
+    box-shadow 150ms ease;
+}
+
+.neu-press:active:not(:disabled) {
+  transform: scale(0.97) translateY(2px);
+}
+
+.gold-metallic-btn {
+  background-image: linear-gradient(135deg, #FDE047 0%, #F5B82E 52%, #B45309 100%);
+  color: #090D1A;
+  box-shadow:
+    0 6px 18px rgba(245, 184, 46, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+
+.gold-metallic-btn:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+
+.gold-metallic-text {
+  background-image: linear-gradient(135deg, #FDE047 0%, #F5B82E 55%, #D97706 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+/* Custom Dark Stadium Scrollbars inside bounded flex-1 containers */
+.neu-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.neu-scroll::-webkit-scrollbar-track {
+  background: rgba(9, 13, 26, 0.65);
+  border-radius: 9999px;
+}
+
+.neu-scroll::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.25);
+  border-radius: 9999px;
+}
+
+.neu-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(0, 229, 255, 0.45);
 }
 
 @keyframes ballPopIn {
@@ -46,6 +164,69 @@
 
 .animate-ball-pop {
   animation: ballPopIn 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes hammerStamp {
+  0% {
+    opacity: 0;
+    transform: scale(1.85) rotate(-10deg);
+  }
+  55% {
+    opacity: 1;
+    transform: scale(0.95) rotate(-3deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(-3deg);
+  }
+}
+
+.animate-hammer-stamp {
+  animation: hammerStamp 300ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes calloutPop {
+  0% {
+    opacity: 0;
+    transform: translateY(-10px) scale(0.92);
+  }
+  15% {
+    opacity: 1;
+    transform: translateY(0) scale(1.02);
+  }
+  85% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.98);
+  }
+}
+
+.animate-callout-pop {
+  animation: calloutPop 1400ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes stadiumShake {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  20% { transform: translate3d(-4px, 2px, 0); }
+  40% { transform: translate3d(4px, -2px, 0); }
+  60% { transform: translate3d(-3px, -1px, 0); }
+  80% { transform: translate3d(3px, 2px, 0); }
+}
+
+.animate-stadium-shake {
+  animation: stadiumShake 260ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+
+@keyframes crestSpinSlow {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.animate-crest-spin {
+  animation: crestSpinSlow 14s linear infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {

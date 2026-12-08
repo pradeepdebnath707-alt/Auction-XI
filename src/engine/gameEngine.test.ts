@@ -63,11 +63,12 @@ import {
   simulateFixtureInstant,
 } from './tournamentScheduler';
 import {
-  parseJoinCode,
-  validateHandshakeCredentials,
-  WebHybridClientTransport,
-  WebHybridHostTransport,
-} from '../network/GameTransport';
+  buildSavedSeasonRecord,
+  LEAGUE_HISTORY_STORAGE_KEY,
+  loadLeagueHistory,
+  saveLeagueSeasonToHistory,
+  wipeAllAuctionXiStorage,
+} from '../utils/leagueHistory';
 import {
   ALL_ERAS,
   AUCTION_SET_ORDER,
@@ -77,6 +78,14 @@ import {
   RoomConfig,
   resolveModeSpec,
 } from './types';
+import {
+  calculateBatterBaseScore,
+  calculateBowlerBaseScore,
+  canPlayerBowl,
+  DELIVERY_OUTCOMES,
+  isLowerOrderFighterProfile,
+  resolveDelivery,
+} from './ballResolutionEngine';
 
 test('mode budgets, Blitz 7-player squad, match overs, and universal 3-over bowler cap strictly match specification', () => {
   assert.equal(GAME_MODES.BLITZ.startingPurseCr, 20);
@@ -1386,68 +1395,109 @@ test('Man of the Match formula awards exact batting/bowling/fielding points, app
   assert.equal(boards.mvpLeaderboard[0].mvpPoints, 138);
 });
 
-test('Hybrid Multiplayer Join Code parser and RoomId/PIN isolation validate connections reliably', async () => {
-  const parsedLan = parseJoinCode('192.168.43.1:8080#4829');
-  assert.equal(parsedLan.valid, true);
-  assert.equal(parsedLan.hostIp, '192.168.43.1');
-  assert.equal(parsedLan.port, 8080);
-  assert.equal(parsedLan.roomId, '4829');
+test('Offline League History persists completed seasons, avoids duplicates, and clears cleanly on explicit wipe', () => {
+  const store = new Map<string, string>();
+  const mockStorage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> = {
+    getItem: (key) => store.get(key) ?? null,
+    setItem: (key, val) => {
+      store.set(key, val);
+    },
+    removeItem: (key) => {
+      store.delete(key);
+    },
+  };
 
-  const parsedRelay = parseJoinCode('room:7790');
-  assert.equal(parsedRelay.valid, true);
-  assert.equal(parsedRelay.roomId, '7790');
+  assert.deepEqual(loadLeagueHistory(mockStorage), []);
 
-  const parsedShort = parseJoinCode('5512');
-  assert.equal(parsedShort.valid, true);
-  assert.equal(parsedShort.roomId, '5512');
-
-  assert.equal(parseJoinCode('').valid, false);
-  assert.equal(parseJoinCode('invalid-code').valid, false);
-
-  const isoOk = validateHandshakeCredentials({ roomId: '4829', roomPin: '1234' }, '4829', '1234');
-  assert.equal(isoOk.accepted, true);
-  const isoBadRoom = validateHandshakeCredentials({ roomId: '4829', roomPin: '1234' }, '9999', '1234');
-  assert.equal(isoBadRoom.accepted, false);
-  const isoBadPin = validateHandshakeCredentials({ roomId: '4829', roomPin: '1234' }, '4829', '0000');
-  assert.equal(isoBadPin.accepted, false);
-
-  const host = new WebHybridHostTransport('WIFI_HOTSPOT');
-  const status = await host.start({
-    roomId: '4829',
-    roomPin: '1234',
+  const config: RoomConfig = {
+    roomId: 'OFFLINE',
+    roomPin: '0000',
     hostFranchiseName: 'Mumbai Indians',
     totalTeams: 4,
-    botAllowance: 2,
+    botAllowance: 3,
     mode: 'BLITZ',
-    transportMode: 'WIFI_HOTSPOT',
     selectedEras: ALL_ERAS,
     matchesPerTeam: 2,
     leagueRounds: 1,
     rtmEnabled: false,
-  });
-  assert.equal(status.health, 'CONNECTED');
-  assert.equal(status.joinCode, '192.168.43.1:8080#4829');
+  };
+  const allPlayers = getBasePlayers();
+  const wks = allPlayers.filter((p) => p.role === 'WK');
+  const others = allPlayers.filter((p) => p.role !== 'WK');
+  const franchises = assignAllBotCaptains(
+    createInitialFranchises(config).map((f, idx) => ({
+      ...f,
+      squad: [
+        { player: wks[idx], boughtPriceCr: 2 },
+        ...others.slice(idx * 6, idx * 6 + 6).map((p) => ({
+          player: p,
+          boughtPriceCr: 2,
+        })),
+      ],
+    })),
+  );
+  const mode = resolveModeSpec(config);
+  const fixtures = generateLeagueSchedule(franchises, 2, false);
+  let simmedFixtures = [...fixtures];
+  let guard = 0;
+  while (simmedFixtures.some((f) => !f.completed) && guard < 12) {
+    guard++;
+    simmedFixtures = simmedFixtures.map((fx) =>
+      fx.completed
+        ? fx
+        : simulateFixtureInstant(fx, franchises, mode, () => 0.45),
+    );
+    const table = calculatePointsTable(franchises, simmedFixtures);
+    simmedFixtures = advancePlayoffBracket(simmedFixtures, table, mode);
+  }
+  const table = calculatePointsTable(franchises, simmedFixtures);
+  const boards = computeTournamentLeaderboards(simmedFixtures, franchises);
+  const finalFx = simmedFixtures.find((f) => f.stage === 'FINAL');
+  const champion =
+    franchises.find((f) => f.id === finalFx?.winnerId) ?? franchises[0];
 
-  const client = new WebHybridClientTransport('WIFI_HOTSPOT');
-  const rejected = await client.connect({
-    roomId: '4829',
-    roomPin: '9999',
-    expectedRoomPin: '1234',
-    franchiseName: 'Chennai Super Kings',
+  const season1 = buildSavedSeasonRecord({
+    seasonId: 'season_1',
+    modeLabel: mode.label,
+    totalTeams: 4,
+    userFranchiseShortCode: franchises[0].shortCode,
+    champion,
+    franchises,
+    fixtures: simmedFixtures,
+    pointsTable: table,
+    orangeCap: boards.orangeCapList[0] ?? null,
+    purpleCap: boards.purpleCapList[0] ?? null,
+    mvpLeader: boards.mvpLeaderboard[0] ?? null,
   });
-  assert.equal(rejected.accepted, false);
 
-  const accepted = await client.connect({
-    roomId: '4829',
-    roomPin: '1234',
-    expectedRoomPin: '1234',
-    franchiseName: 'Chennai Super Kings',
+  saveLeagueSeasonToHistory(season1, mockStorage);
+  // Saving same seasonId again deduplicates rather than duplicating
+  saveLeagueSeasonToHistory(season1, mockStorage);
+
+  const season2 = buildSavedSeasonRecord({
+    seasonId: 'season_2',
+    modeLabel: 'Standard',
+    totalTeams: 4,
+    userFranchiseShortCode: franchises[1].shortCode,
+    champion: franchises[1],
+    franchises,
+    fixtures: simmedFixtures,
+    pointsTable: table,
+    orangeCap: boards.orangeCapList[0] ?? null,
+    purpleCap: boards.purpleCapList[0] ?? null,
+    mvpLeader: boards.mvpLeaderboard[0] ?? null,
   });
-  assert.equal(accepted.accepted, true);
-  assert.equal(accepted.status.health, 'CONNECTED');
+  saveLeagueSeasonToHistory(season2, mockStorage);
 
-  client.disconnect();
-  host.closeAndWipe();
+  const loaded = loadLeagueHistory(mockStorage);
+  assert.equal(loaded.length, 2);
+  assert.equal(loaded[0].id, 'season_2');
+  assert.equal(loaded[1].id, 'season_1');
+  assert.ok(loaded[0].matches.length >= 1);
+  assert.equal(store.has(LEAGUE_HISTORY_STORAGE_KEY), true);
+
+  wipeAllAuctionXiStorage(mockStorage);
+  assert.deepEqual(loadLeagueHistory(mockStorage), []);
 });
 
 test('Expanded Freestyle supports 5-100 overs, 5-15 playing lineup, Test Format preset, and 4-innings Draw / Win by Innings logic', () => {
@@ -1616,6 +1666,194 @@ test('Instant Jump-Bid enforces Safe Max purse reserve, WK slot lock, minimum bi
   assert.equal(tooLow.allowed, false);
   assert.match(tooLow.reason ?? '', /at least/i);
 });
+
+test('Ball-by-Ball Engine Section 1: Attribute normalization computes exact 0-100 bounded BatBase and BowlBase scores', () => {
+  const explicitBatter = calculateBatterBaseScore({
+    name: 'Test Elite Batter',
+    role: 'BAT',
+    runsPerInnings: 42, // A_avg = 100
+    boundaryPct: 60,
+    sixes: 20,
+    totalBoundaries: 40, // 0.5 * 140 = 70
+    publicStats: { matches: 50, runs: 2100, strikeRate: 180 }, // A_sr = 100
+  });
+  assert.equal(explicitBatter.A_avg, 100);
+  assert.equal(explicitBatter.A_sr, 100);
+  assert.equal(explicitBatter.A_bias, 70);
+  assert.ok(explicitBatter.A_hit > 95 && explicitBatter.A_hit <= 100);
+  assert.ok(explicitBatter.BatBase >= 90 && explicitBatter.BatBase <= 100);
+
+  const explicitBowler = calculateBowlerBaseScore({
+    name: 'Test Elite Bowler',
+    role: 'BOWL',
+    publicStats: { matches: 100, wickets: 145, economy: 6.3 }, // B_ctrl = 100, B_wkt = 100
+  });
+  assert.equal(Math.round(explicitBowler.B_ctrl), 100);
+  assert.equal(Math.round(explicitBowler.B_wkt), 100);
+  assert.ok(explicitBowler.B_econ >= 95 && explicitBowler.B_econ <= 100);
+  assert.ok(explicitBowler.BowlBase >= 98 && explicitBowler.BowlBase <= 100);
+});
+
+test('Ball-by-Ball Engine Section 6 Tests 1-4: Kohli vs Bumrah, Abhishek Early Sun, Rohit bowling, and Shardul Lower-Order Fighter', () => {
+  const players = getBasePlayers();
+  const byName = (n: string) => {
+    const p = players.find((x) => x.name === n);
+    assert.ok(p, `Missing player ${n}`);
+    return p;
+  };
+
+  const kohli = byName('Virat Kohli');
+  const bumrah = byName('Jasprit Bumrah');
+  const abhishek = byName('Abhishek Sharma');
+  const rohit = byName('Rohit Sharma');
+  const msDhoni = byName('MS Dhoni');
+  const pooran = byName('Nicholas Pooran');
+  const boult = byName('Trent Boult');
+  const chahal = byName('Yuzvendra Chahal');
+  const shardulAsBowler = {
+    ...byName('Shardul Thakur'),
+    role: 'BOWL' as const,
+  };
+
+  // Non-Bowling Wicketkeeper Rule
+  assert.equal(canPlayerBowl(msDhoni), false);
+  assert.equal(canPlayerBowl(msDhoni, msDhoni.id, true), true);
+  assert.equal(canPlayerBowl(bumrah), true);
+
+  // Test 1: Virat Kohli vs Jasprit Bumrah
+  const kohliPp = resolveDelivery(
+    kohli,
+    bumrah,
+    { overNumber: 2, slot: 3, ballsFaced: 12, inningsNumber: 2, requiredRunRate: 13.0, pitchType: 'BALANCED' },
+    () => 0.42,
+  );
+  const sumPp = DELIVERY_OUTCOMES.reduce((s, k) => s + kohliPp.probabilities[k], 0);
+  assert.ok(Math.abs(sumPp - 1) < 1e-9, 'Probabilities must sum to 1.0000');
+  assert.equal(kohliPp.activeBatTitle.title, 'Run Machine');
+  assert.equal(kohliPp.activeBowlTitle.title, 'Boom Boom');
+  assert.equal(kohliPp.PressureModifier, 0, 'Run Machine neutralizes RRR > 12 pressure penalty');
+
+  const kohliDeath = resolveDelivery(
+    kohli,
+    bumrah,
+    { overNumber: 19, slot: 3, ballsFaced: 35, inningsNumber: 1, pitchType: 'BALANCED' },
+    () => 0.42,
+  );
+  assert.ok(
+    kohliDeath.BowlEffective > kohliPp.BowlEffective,
+    'Bumrah BowlEffective must be highest in Death Overs (1.08 vs 0.94)',
+  );
+  assert.ok(
+    kohliDeath.probabilities.W > 0.04 && kohliDeath.probabilities['0'] > 0.35,
+    'Kohli vs Bumrah in Death overs yields high dot-ball & wicket threat',
+  );
+
+  // Test 2: Abhishek Sharma (Early Sun) at Slot #1 Overs 1-6 (esp. Ball 1) vs Slot #5 (-20% BatEffective)
+  const earlySunBall1 = resolveDelivery(
+    abhishek,
+    boult,
+    { overNumber: 1, ballInOver: 1, slot: 1, ballsFaced: 0, pitchType: 'BALANCED' },
+    () => 0.9,
+  );
+  const earlySunBall5 = resolveDelivery(
+    abhishek,
+    boult,
+    { overNumber: 2, ballInOver: 3, slot: 1, ballsFaced: 6, pitchType: 'BALANCED' },
+    () => 0.9,
+  );
+  const earlySunSlot5 = resolveDelivery(
+    abhishek,
+    boult,
+    { overNumber: 8, ballInOver: 2, slot: 5, ballsFaced: 0, pitchType: 'BALANCED' },
+    () => 0.9,
+  );
+  assert.equal(earlySunBall1.activeBatTitle.title, 'Early Sun');
+  assert.ok(
+    earlySunBall1.probabilities['4'] + earlySunBall1.probabilities['6'] >
+      earlySunBall5.probabilities['4'] + earlySunBall5.probabilities['6'],
+    'Early Sun grants +0.06 extra boundary boost on Ball 1',
+  );
+  assert.equal(earlySunSlot5.activeBatTitle.title, null, 'Early Sun deactivates at Slot >= 4');
+  assert.ok(
+    Math.abs(earlySunSlot5.BatEffective - earlySunSlot5.batProfile.BatBase * 0.8) < 1e-9,
+    'Early Sun at Slot >= 4 applies exact -20% BatEffective penalty',
+  );
+
+  // Test 3: Rohit Sharma (BAT) bowling concedes high boundaries & <= 1.2% wicket chance
+  const rohitBowling = resolveDelivery(
+    kohli,
+    rohit,
+    { overNumber: 10, slot: 3, ballsFaced: 14, pitchType: 'BATTING_PARADISE' },
+    () => 0.99,
+  );
+  assert.equal(rohitBowling.flags.isPureBatterBowling, true);
+  assert.ok(
+    rohitBowling.probabilities.W <= 0.012 + 1e-12,
+    `Pure batter bowling P(W) must be <= 0.012, got ${rohitBowling.probabilities.W}`,
+  );
+  assert.ok(
+    rohitBowling.probabilities['4'] + rohitBowling.probabilities['6'] >= 0.35,
+    'Pure batter bowling must concede elevated 4s and 6s',
+  );
+
+  // Test 4: Shardul Thakur (Bowler) triggers Lower-Order Fighter vs pure #11 tail-ender (Chahal)
+  assert.equal(isLowerOrderFighterProfile(shardulAsBowler), true);
+  assert.equal(isLowerOrderFighterProfile(byName('Deepak Chahar')), true);
+  assert.equal(isLowerOrderFighterProfile(chahal), false);
+
+  const shardulBall10 = resolveDelivery(
+    shardulAsBowler,
+    boult,
+    { overNumber: 17, slot: 8, ballsFaced: 10, pitchType: 'BALANCED' },
+    () => 0.5,
+  );
+  const chahalBall10 = resolveDelivery(
+    chahal,
+    boult,
+    { overNumber: 17, slot: 11, ballsFaced: 10, pitchType: 'BALANCED' },
+    () => 0.5,
+  );
+  assert.equal(shardulBall10.flags.isLowerOrderFighter, true);
+  assert.equal(chahalBall10.flags.isPureBowlerBatting, true);
+  assert.ok(
+    Math.abs(shardulBall10.BatEffective - shardulBall10.batProfile.BatBase * 0.78) < 1e-9,
+    'Lower-Order Fighter uses mild -22% (0.78 * BatBase)',
+  );
+  assert.ok(
+    Math.abs(chahalBall10.BatEffective - chahalBall10.batProfile.BatBase * 0.45) < 1e-9,
+    'Pure tail-ender uses -55% (0.45 * BatBase)',
+  );
+  assert.ok(
+    shardulBall10.probabilities.W < chahalBall10.probabilities.W,
+    'Lower-Order Fighter resists survival decay until > 14 balls vs tail-ender decaying after 6 balls',
+  );
+  assert.ok(
+    shardulBall10.probabilities['4'] + shardulBall10.probabilities['6'] >
+      chahalBall10.probabilities['4'] + chahalBall10.probabilities['6'],
+    'Lower-Order Fighter gains +0.05 Death cameo boundary lift',
+  );
+
+  // Also verify Big Hitter 3-ball six streak & Yorker King negation
+  const pooranStreakNormal = resolveDelivery(
+    pooran,
+    chahal,
+    { overNumber: 18, slot: 5, consecutiveSixes: 2, pitchType: 'BALANCED' },
+    () => 0.5,
+  );
+  const pooranVsYorkerKing = resolveDelivery(
+    pooran,
+    boult,
+    { overNumber: 18, slot: 5, consecutiveSixes: 2, pitchType: 'BALANCED' },
+    () => 0.5,
+  );
+  assert.equal(pooranStreakNormal.activeBatTitle.title, 'Big Hitter');
+  assert.equal(pooranVsYorkerKing.activeBowlTitle.title, 'Yorker King');
+  assert.ok(
+    pooranStreakNormal.probabilities['6'] > pooranVsYorkerKing.probabilities['6'],
+    'Yorker King negates Big Hitter 3-ball six streak bonus in Death overs',
+  );
+});
+
 
 
 
