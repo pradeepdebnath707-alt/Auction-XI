@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Coins, Play } from 'lucide-react';
+import { Coins, MapPin, Play } from 'lucide-react';
 import { decideBotToss } from '../engine/matchSimulator';
+import { getPitchBadges, getPitchById } from '../engine/pitchDatabase';
 import {
   Franchise,
   GameModeSpec,
@@ -112,6 +113,8 @@ export const TossScreen: React.FC<TossScreenProps> = ({
       : tossWinnerId === awayFranchise.id
         ? awayFranchise
         : null;
+  const venuePitch = fixture.pitch ?? getPitchById();
+  const pitchBadges = getPitchBadges(venuePitch);
 
   return (
     <main className="h-[100dvh] overflow-hidden flex flex-col justify-between stadium-canvas text-slate-100">
@@ -123,16 +126,32 @@ export const TossScreen: React.FC<TossScreenProps> = ({
 
       <div className="flex-1 min-h-0 overflow-y-auto neu-scroll px-4 py-6 sm:px-8 flex items-center justify-center">
         <div className="neu-card-gold w-full max-w-[680px] p-6 sm:p-8 space-y-6">
-          <div className="text-center border-b border-white/[0.08] pb-5">
-            <p className="text-xs font-semibold uppercase tracking-wider text-[#00E5FF] mb-1">
+          <div className="text-center border-b border-white/[0.08] pb-5 space-y-2">
+            <p className="text-xs font-semibold uppercase tracking-wider text-[#00E5FF]">
               {fixture.label} · {mode.label} ({mode.oversPerInnings} Overs)
             </p>
             <h1 className="font-display text-4xl font-bold text-white">
               Pre-Match Coin Toss
             </h1>
-            <p className="mt-2 text-sm text-slate-400">
+            <p className="text-sm text-slate-400">
               {homeFranchise.name} vs {awayFranchise.name}
             </p>
+            <div className="flex flex-wrap items-center justify-center gap-1.5 pt-1">
+              <span className="neu-inset inline-flex items-center gap-1 px-2.5 py-0.5 text-[11px] font-bold text-[#F5B82E]">
+                <MapPin className="h-3 w-3 shrink-0" />
+                <span>
+                  {venuePitch.name} · {venuePitch.city}
+                </span>
+              </span>
+              {pitchBadges.map((b) => (
+                <span
+                  key={b.label}
+                  className="rounded-md border border-[#00E5FF]/40 bg-[#00E5FF]/10 px-2 py-0.5 text-[10px] font-bold text-[#00E5FF]"
+                >
+                  {b.label}
+                </span>
+              ))}
+            </div>
           </div>
 
           {/* Coin Visual */}

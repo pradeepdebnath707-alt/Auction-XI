@@ -1,4 +1,12 @@
-import { BowlingStyle, HiddenEngine, Player, PlayerRole, PublicStats } from './types';
+import {
+  BowlingStyle,
+  DifficultyLevel,
+  HiddenEngine,
+  PitchProfile,
+  Player,
+  PlayerRole,
+  PublicStats,
+} from './types';
 
 export type DeliveryOutcome = '0' | '1' | '2' | '3' | '4' | '6' | 'W';
 
@@ -98,6 +106,12 @@ export interface MatchDeliveryContext {
   consecutiveSixes?: number;
   /** Pitch archetype */
   pitchType?: PitchType;
+  /** Optional rich venue pitch profile from Top-10 World Pitches database */
+  pitch?: PitchProfile;
+  /** Active AI difficulty tier */
+  difficulty?: DifficultyLevel;
+  /** Which side (if any) belongs to AI vs User for HARD / INDIAN_LEVEL clutch & edge balancing */
+  aiAdvantageSide?: 'BAT' | 'BOWL' | null;
 }
 
 export interface ActiveRankTitleResolution {
@@ -1458,13 +1472,53 @@ export function resolveDelivery(
     BatEffective *= 0.45; // -55%
   }
 
+  // World Venue Pitch Tactical Modifiers (Chepauk spin, Lord's pace, MCG boundaries, Dubai dew)
+  const venuePitch = matchState.pitch;
+  const bowlerStyle = inferBowlingStyle(bowler);
+  let venuePitchNetShift = 0;
+  if (venuePitch) {
+    BatEffective *= venuePitch.batMultiplier;
+    const bowlPitchMult =
+      bowlerStyle === 'SPIN'
+        ? venuePitch.spinMultiplier
+        : venuePitch.paceMultiplier;
+    BowlEffective *= bowlPitchMult;
+
+    venuePitchNetShift += (venuePitch.batMultiplier - 1.0) * 0.24;
+    if (venuePitch.dewChasingBonus && (matchState.inningsNumber ?? 1) === 2) {
+      // Heavy 2nd-innings dew reduces bowler grip & increases chasing boundary rate
+      BatEffective *= 1.07;
+      BowlEffective *= 0.91;
+      venuePitchNetShift += 0.055;
+    }
+  }
+
+  // Difficulty Clutch / Edge Multipliers (HARD: +12% clutch in death; INDIAN_LEVEL: +22% AI pressure/luck)
+  const diff = matchState.difficulty ?? 'NORMAL';
+  const aiSide = matchState.aiAdvantageSide ?? null;
+  if (diff === 'HARD' && aiSide) {
+    if (aiSide === 'BOWL') {
+      BowlEffective *= phase === 'DEATH' ? 1.12 : 1.06;
+    } else {
+      BatEffective *= phase === 'DEATH' ? 1.12 : 1.06;
+    }
+  } else if (diff === 'INDIAN_LEVEL' && aiSide) {
+    if (aiSide === 'BOWL') {
+      BowlEffective *= phase === 'DEATH' ? 1.22 : 1.15;
+    } else {
+      BatEffective *= phase === 'DEATH' || (matchState.inningsNumber ?? 1) === 2 ? 1.22 : 1.15;
+    }
+  }
+
   // Step 2: Edge & Context Calculation
-  const PitchModifier =
-    matchState.pitchType === 'BOWLER_FRIENDLY'
+  const effectivePitchType = venuePitch?.pitchType ?? matchState.pitchType;
+  const basePitchModifier =
+    effectivePitchType === 'BOWLER_FRIENDLY'
       ? -0.06
-      : matchState.pitchType === 'BATTING_PARADISE'
+      : effectivePitchType === 'BATTING_PARADISE'
         ? 0.06
         : 0.0;
+  const PitchModifier = clamp(basePitchModifier + venuePitchNetShift, -0.14, 0.14);
 
   const rrr = matchState.requiredRunRate ?? 0;
   const PressureModifier =
@@ -1490,6 +1544,59 @@ export function resolveDelivery(
     probs['1'] -= neg * 0.07;
     probs['4'] -= neg * 0.07;
     probs['6'] -= neg * 0.05;
+  }
+
+  // Apply explicit venue wicket factor & MCG big-boundary six suppression
+  if (venuePitch) {
+    if (venuePitch.wicketFactor !== 1.0) {
+      const wicketDelta =
+        probs['W'] *
+        (venuePitch.wicketFactor - 1.0) *
+        (bowlerStyle === 'SPIN'
+          ? venuePitch.spinMultiplier
+          : venuePitch.paceMultiplier);
+      probs['W'] += wicketDelta;
+      probs['0'] -= wicketDelta * 0.5;
+      probs['1'] -= wicketDelta * 0.5;
+    }
+
+    if (
+      venuePitch.sixBoundaryFactor !== undefined &&
+      venuePitch.sixBoundaryFactor < 1.0
+    ) {
+      const keptSixProb = probs['6'] * venuePitch.sixBoundaryFactor;
+      const converted = Math.max(0, probs['6'] - keptSixProb);
+      probs['6'] = keptSixProb;
+      probs['2'] += converted * 0.6;
+      probs['1'] += converted * 0.4;
+    }
+  }
+
+  // Apply difficulty 50/50 edge shifts
+  if (diff === 'HARD' && aiSide) {
+    if (aiSide === 'BOWL') {
+      probs['W'] += 0.015;
+      probs['0'] += 0.022;
+      probs['4'] -= 0.019;
+      probs['6'] -= 0.018;
+    } else {
+      probs['W'] -= 0.012;
+      probs['0'] -= 0.016;
+      probs['4'] += 0.015;
+      probs['6'] += 0.013;
+    }
+  } else if (diff === 'INDIAN_LEVEL' && aiSide) {
+    if (aiSide === 'BOWL') {
+      probs['W'] += 0.032;
+      probs['0'] += 0.044;
+      probs['4'] -= 0.04;
+      probs['6'] -= 0.036;
+    } else {
+      probs['W'] -= 0.024;
+      probs['0'] -= 0.04;
+      probs['4'] += 0.034;
+      probs['6'] += 0.03;
+    }
   }
 
   // Step 4: Apply Role Mismatch Overrides

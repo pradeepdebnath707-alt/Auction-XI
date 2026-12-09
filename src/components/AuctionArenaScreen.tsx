@@ -5,9 +5,7 @@ import {
   Gavel,
   HandCoins,
   Layers,
-  Minus,
   Play,
-  Plus,
   ShieldAlert,
   Shuffle,
   SkipForward,
@@ -20,7 +18,6 @@ import {
   allSquadsMeetMinimum,
   beginAuctionSet,
   formatCr,
-  getBidIncrement,
   getNextBidAmount,
   getNonWkCount,
   getOverseasCount,
@@ -63,6 +60,7 @@ interface AuctionArenaScreenProps {
   userFranchiseId: string;
   muted: boolean;
   onToggleMute: () => void;
+  auctionTitleBadge?: string;
   onUpdateState: (nextAuction: AuctionState, nextFranchises: Franchise[]) => void;
   onProceedToCaptainSelect: (finalFranchises: Franchise[]) => void;
 }
@@ -117,6 +115,7 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
   franchises,
   auction,
   userFranchiseId,
+  auctionTitleBadge,
   onUpdateState,
   onProceedToCaptainSelect,
 }) => {
@@ -128,8 +127,6 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
   const [dockTab, setDockTab] = useState<'AUCTION' | 'SQUAD'>('AUCTION');
   const [setFilter, setSetFilter] = useState<SetPreviewFilter>('UPCOMING');
   const [bannerText, setBannerText] = useState<string | null>(null);
-  const [showCustomJump, setShowCustomJump] = useState<boolean>(false);
-  const [customJumpCr, setCustomJumpCr] = useState<number>(5);
   const [lotBidCount, setLotBidCount] = useState<number>(0);
   const [lotOutcome, setLotOutcome] = useState<LotOutcomeOverlay | null>(null);
   const [shakeActive, setShakeActive] = useState<boolean>(false);
@@ -185,18 +182,14 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
     }
   };
 
-  const nextBidAmount = useMemo(
+  const raisePaddleTargetCr = useMemo(
     () =>
       currentPlayer
-        ? getNextBidAmount(auction.currentBidCr, auction.highestBidderId)
+        ? auction.highestBidderId
+          ? addCr(auction.currentBidCr, 0.25)
+          : roundCr(currentPlayer.basePriceCr)
         : 0,
     [currentPlayer, auction.currentBidCr, auction.highestBidderId],
-  );
-
-  const incrementAmount = useMemo(
-    () =>
-      auction.highestBidderId ? getBidIncrement(auction.currentBidCr) : 0,
-    [auction.currentBidCr, auction.highestBidderId],
   );
 
   const userBidValidation = useMemo(() => {
@@ -206,78 +199,51 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
     return validateBid(
       userFranchise,
       currentPlayer,
-      nextBidAmount,
+      raisePaddleTargetCr,
       auction.highestBidderId,
       mode,
     );
-  }, [currentPlayer, userFranchise, nextBidAmount, auction.highestBidderId, mode]);
+  }, [currentPlayer, userFranchise, raisePaddleTargetCr, auction.highestBidderId, mode]);
 
   const safeMaxBidCr = useMemo(() => {
     if (!currentPlayer || !userFranchise) return 0;
     return getSafeMaxBidCr(userFranchise, currentPlayer, mode);
   }, [currentPlayer, userFranchise, mode]);
 
-  const jump5TargetCr = useMemo(
-    () => addCr(auction.currentBidCr, 5),
+  const jump75LTargetCr = useMemo(
+    () => addCr(auction.currentBidCr, 0.75),
     [auction.currentBidCr],
   );
-  const jump10TargetCr = useMemo(
-    () => addCr(auction.currentBidCr, 10),
+  const jump125TargetCr = useMemo(
+    () => addCr(auction.currentBidCr, 1.25),
     [auction.currentBidCr],
   );
 
-  const jump5Validation = useMemo(() => {
+  const jump75LValidation = useMemo(() => {
     if (!currentPlayer || !userFranchise) {
       return { allowed: false, reason: 'Auction complete' };
     }
     return validateBid(
       userFranchise,
       currentPlayer,
-      jump5TargetCr,
+      jump75LTargetCr,
       auction.highestBidderId,
       mode,
     );
-  }, [currentPlayer, userFranchise, jump5TargetCr, auction.highestBidderId, mode]);
+  }, [currentPlayer, userFranchise, jump75LTargetCr, auction.highestBidderId, mode]);
 
-  const jump10Validation = useMemo(() => {
+  const jump125Validation = useMemo(() => {
     if (!currentPlayer || !userFranchise) {
       return { allowed: false, reason: 'Auction complete' };
     }
     return validateBid(
       userFranchise,
       currentPlayer,
-      jump10TargetCr,
+      jump125TargetCr,
       auction.highestBidderId,
       mode,
     );
-  }, [currentPlayer, userFranchise, jump10TargetCr, auction.highestBidderId, mode]);
-
-  const customJumpRoundedCr = roundCr(customJumpCr);
-  const customJumpValidation = useMemo(() => {
-    if (!currentPlayer || !userFranchise) {
-      return { allowed: false, reason: 'Auction complete' };
-    }
-    if (customJumpRoundedCr < nextBidAmount) {
-      return {
-        allowed: false,
-        reason: `Must be at least ${formatCr(nextBidAmount)}`,
-      };
-    }
-    return validateBid(
-      userFranchise,
-      currentPlayer,
-      customJumpRoundedCr,
-      auction.highestBidderId,
-      mode,
-    );
-  }, [
-    currentPlayer,
-    userFranchise,
-    customJumpRoundedCr,
-    nextBidAmount,
-    auction.highestBidderId,
-    mode,
-  ]);
+  }, [currentPlayer, userFranchise, jump125TargetCr, auction.highestBidderId, mode]);
 
   const userSkipped = auction.skippedByFranchiseIds.includes(userFranchise.id);
   const userSkippedSet = auction.skippedSetByFranchiseIds.includes(
@@ -327,11 +293,10 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
     const nextCount = lotBidCount + 1;
     setLotBidCount(nextCount);
     soundEngine.playBidRaise(nextCount);
-    setShowCustomJump(false);
     onUpdateState(
       {
         ...auction,
-        currentBidCr: nextBidAmount,
+        currentBidCr: raisePaddleTargetCr,
         highestBidderId: userFranchise.id,
         skippedByFranchiseIds: [],
         secondsRemaining: Math.max(
@@ -359,7 +324,6 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
     const nextCount = lotBidCount + 1;
     setLotBidCount(nextCount);
     soundEngine.playBidRaise(nextCount);
-    setShowCustomJump(false);
     onUpdateState(res.nextAuction, franchises);
   };
 
@@ -505,7 +469,6 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
 
   useEffect(() => {
     lastTimerResolvedLotRef.current = null;
-    setShowCustomJump(false);
     setLotBidCount(0);
   }, [auction.activeSet, auction.currentIndex, auction.isAcceleratedRound]);
 
@@ -1031,7 +994,11 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
     return (
       <main className="h-[100dvh] overflow-hidden flex flex-col justify-between stadium-canvas text-slate-100">
         <TopHudBar
-          roomBadge={`${mode.label} · ${activeSetInfo.title}`}
+          roomBadge={
+            auctionTitleBadge
+              ? `${auctionTitleBadge} · ${activeSetInfo.title}`
+              : `${mode.label} · ${activeSetInfo.title}`
+          }
           purseRemainingCr={userFranchise.purseRemainingCr}
           squadCount={userFranchise.squad.length}
           maxSquadSize={mode.maxSquadSize}
@@ -1173,12 +1140,10 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
                     {filteredCards.map((entry, idx) => {
                       const p = entry.player;
                       const roleTag = getDisplayRoleTag(p.role, p.bowlingStyle);
-                      const country = getCountryDisplay(p.nationality);
-                      const stats = renderPublicStatLines(p).slice(0, 3);
                       return (
                         <article
                           key={`${entry.kind}-${p.id}-${idx}`}
-                          className={`p-4 space-y-3 ${
+                          className={`p-4 space-y-2.5 ${
                             entry.kind === 'SOLD'
                               ? 'neu-card-gold'
                               : entry.kind === 'UPCOMING'
@@ -1186,18 +1151,12 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
                                 : 'neu-card opacity-75'
                           }`}
                         >
-                          <div className="flex items-start justify-between gap-2">
+                          <div className="flex items-center justify-between gap-2">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <span
                                 className={`rounded-md border px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider ${roleTag.bgClass} ${roleTag.textClass} ${roleTag.borderClass}`}
                               >
                                 {roleTag.label}
-                              </span>
-                              <span className="neu-inset px-2 py-0.5 text-[10px] font-semibold text-slate-300">
-                                <span className="mr-1" aria-hidden="true">
-                                  {country.flag}
-                                </span>
-                                {country.code}
                               </span>
                               {entry.kind === 'SOLD' && (
                                 <span
@@ -1226,27 +1185,9 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
                             </span>
                           </div>
 
-                          <div>
-                            <h3 className="font-display text-xl font-bold text-white leading-tight">
-                              {p.name}
-                            </h3>
-                            <p className="text-[11px] text-slate-400">
-                              {p.abilities.slice(0, 2).join(' · ') || p.eras.join(', ')}
-                            </p>
-                          </div>
-
-                          <div className="grid grid-cols-3 gap-2">
-                            {stats.map((st) => (
-                              <div key={st.label} className="neu-inset px-2.5 py-1.5 text-center">
-                                <div className="text-[10px] text-slate-400">
-                                  {st.label}
-                                </div>
-                                <div className="font-mono-num text-xs font-bold text-white">
-                                  {st.value}
-                                </div>
-                              </div>
-                            ))}
-                          </div>
+                          <h3 className="font-display text-xl font-bold text-white leading-tight truncate">
+                            {p.name}
+                          </h3>
                         </article>
                       );
                     })}
@@ -1667,164 +1608,37 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
       {dockTab === 'AUCTION' && (
         <div className="shrink-0 z-20 border-t border-white/[0.08] bg-[#0B1020]/95 backdrop-blur-md px-3 py-2.5 sm:px-6">
           <div className="mx-auto max-w-[1260px] space-y-2">
-            {/* Expandable Custom Jump Picker */}
-            {showCustomJump && (
-              <div
-                role="region"
-                aria-label="Custom Jump Bid Picker"
-                className="neu-card p-3 space-y-2.5"
-              >
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mr-1">
-                    Landmarks:
-                  </span>
-                  {[5, 8, 12, 15, 20].map((amt) => {
-                    const allowed =
-                      amt >= nextBidAmount &&
-                      validateBid(
-                        userFranchise,
-                        currentPlayer,
-                        amt,
-                        auction.highestBidderId,
-                        mode,
-                      ).allowed;
-                    return (
-                      <button
-                        key={amt}
-                        type="button"
-                        disabled={!allowed}
-                        onClick={() => {
-                          setCustomJumpCr(amt);
-                          handleJumpBid(amt);
-                        }}
-                        className="neu-inset neu-press px-2.5 py-1 font-mono-num text-xs font-bold text-slate-200 hover:border-[#F5B82E] hover:text-[#F5B82E] disabled:cursor-not-allowed disabled:opacity-40"
-                      >
-                        ₹{amt} Cr
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="neu-inset inline-flex items-center gap-1 p-1">
-                    <button
-                      type="button"
-                      aria-label="Decrease Custom Jump by 0.50 Cr"
-                      onClick={() => {
-                        soundEngine.playButtonTouch();
-                        setCustomJumpCr((v) =>
-                          Math.max(nextBidAmount, roundCr(v - 0.5)),
-                        );
-                      }}
-                      className="neu-press inline-flex h-8 w-8 items-center justify-center rounded-lg bg-[#12192E] text-slate-200 hover:text-[#00E5FF]"
-                    >
-                      <Minus className="h-3.5 w-3.5" />
-                    </button>
-                    <input
-                      type="number"
-                      aria-label="Custom Jump Amount in Crores"
-                      step={0.5}
-                      min={nextBidAmount}
-                      max={Math.max(nextBidAmount, safeMaxBidCr)}
-                      value={customJumpCr}
-                      onChange={(e) =>
-                        setCustomJumpCr(Number(e.target.value) || 0)
-                      }
-                      className="w-20 bg-transparent px-2 text-center font-mono-num text-sm font-bold text-white focus:outline-none"
-                    />
-                    <button
-                      type="button"
-                      aria-label="Increase Custom Jump by 0.50 Cr"
-                      onClick={() => {
-                        soundEngine.playButtonTouch();
-                        setCustomJumpCr((v) =>
-                          Math.min(
-                            Math.max(nextBidAmount, safeMaxBidCr),
-                            roundCr(v + 0.5),
-                          ),
-                        );
-                      }}
-                      className="neu-press inline-flex h-8 w-8 items-center justify-center rounded-lg bg-[#12192E] text-slate-200 hover:text-[#00E5FF]"
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-
-                  <button
-                    type="button"
-                    disabled={!customJumpValidation.allowed}
-                    onClick={() => handleJumpBid(customJumpRoundedCr)}
-                    className="neu-press min-h-[38px] flex-1 rounded-xl bg-[#00E5FF] px-4 py-2 font-mono-num text-xs font-extrabold text-[#090D1A] hover:bg-[#3CEBFF] disabled:cursor-not-allowed disabled:bg-slate-700 disabled:text-slate-400"
-                  >
-                    Jump to {formatCr(customJumpRoundedCr)}
-                  </button>
-                </div>
-
-                {!customJumpValidation.allowed && customJumpValidation.reason && (
-                  <p className="text-[11px] font-medium text-amber-300">
-                    {customJumpValidation.reason}
-                  </p>
-                )}
-              </div>
-            )}
-
-            {/* Quick Jump Strip + Safe Max */}
+            {/* Quick Jump Strip (+75 Lakh & +1.25 Cr) + Safe Max */}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() => handleJumpBid(jump5TargetCr)}
-                  disabled={!jump5Validation.allowed}
+                  onClick={() => handleJumpBid(jump75LTargetCr)}
+                  disabled={!jump75LValidation.allowed}
                   title={
-                    jump5Validation.allowed
-                      ? `Jump bid to ${formatCr(jump5TargetCr)}`
-                      : jump5Validation.reason ?? 'Unavailable'
+                    jump75LValidation.allowed
+                      ? `Jump bid to ${formatCr(jump75LTargetCr)}`
+                      : jump75LValidation.reason ?? 'Unavailable'
                   }
-                  className="neu-inset neu-press min-h-[34px] inline-flex items-center gap-1 px-2.5 py-1 font-mono-num text-[11px] font-bold text-[#00E5FF] hover:border-[#00E5FF]/50 disabled:cursor-not-allowed disabled:opacity-40"
+                  className="neu-inset neu-press min-h-[34px] inline-flex items-center gap-1 px-3 py-1 font-mono-num text-[11px] font-bold text-[#00E5FF] hover:border-[#00E5FF]/50 disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   <TrendingUp className="h-3 w-3 shrink-0" />
-                  <span>+₹5 Cr ({formatCr(jump5TargetCr)})</span>
+                  <span>+₹75 Lakh ({formatCr(jump75LTargetCr)})</span>
                 </button>
 
                 <button
                   type="button"
-                  onClick={() => handleJumpBid(jump10TargetCr)}
-                  disabled={!jump10Validation.allowed}
+                  onClick={() => handleJumpBid(jump125TargetCr)}
+                  disabled={!jump125Validation.allowed}
                   title={
-                    jump10Validation.allowed
-                      ? `Jump bid to ${formatCr(jump10TargetCr)}`
-                      : jump10Validation.reason ?? 'Unavailable'
+                    jump125Validation.allowed
+                      ? `Jump bid to ${formatCr(jump125TargetCr)}`
+                      : jump125Validation.reason ?? 'Unavailable'
                   }
-                  className="neu-inset neu-press min-h-[34px] inline-flex items-center gap-1 px-2.5 py-1 font-mono-num text-[11px] font-bold text-[#F5B82E] hover:border-[#F5B82E]/50 disabled:cursor-not-allowed disabled:opacity-40"
+                  className="neu-inset neu-press min-h-[34px] inline-flex items-center gap-1 px-3 py-1 font-mono-num text-[11px] font-bold text-[#F5B82E] hover:border-[#F5B82E]/50 disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   <TrendingUp className="h-3 w-3 shrink-0" />
-                  <span>+₹10 Cr ({formatCr(jump10TargetCr)})</span>
-                </button>
-
-                <button
-                  type="button"
-                  aria-expanded={showCustomJump}
-                  onClick={() => {
-                    soundEngine.playButtonTouch();
-                    setShowCustomJump((prev) => {
-                      const nextOpen = !prev;
-                      if (nextOpen) {
-                        const suggested = Math.min(
-                          safeMaxBidCr > 0 ? safeMaxBidCr : nextBidAmount,
-                          Math.max(nextBidAmount, addCr(auction.currentBidCr, 2)),
-                        );
-                        setCustomJumpCr(roundCr(suggested));
-                      }
-                      return nextOpen;
-                    });
-                  }}
-                  className={`neu-press min-h-[34px] inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-bold ${
-                    showCustomJump
-                      ? 'border-[#00E5FF] bg-[#00E5FF] text-[#090D1A]'
-                      : 'border-white/15 bg-[#12192E] text-slate-200 hover:border-[#00E5FF]'
-                  }`}
-                >
-                  <span>Custom Jump</span>
+                  <span>+₹1.25 Cr ({formatCr(jump125TargetCr)})</span>
                 </button>
               </div>
 
@@ -1852,8 +1666,8 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
                 <HandCoins className="h-4 w-4 shrink-0" />
                 <span>
                   {auction.highestBidderId
-                    ? `RAISE PADDLE · ${formatCr(nextBidAmount)} (+${incrementAmount.toFixed(2)})`
-                    : `RAISE PADDLE · ${formatCr(nextBidAmount)}`}
+                    ? `RAISE PADDLE · ${formatCr(raisePaddleTargetCr)} (+0.25)`
+                    : `RAISE PADDLE · ${formatCr(raisePaddleTargetCr)}`}
                 </span>
               </button>
 

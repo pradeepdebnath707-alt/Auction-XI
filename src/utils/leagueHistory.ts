@@ -1,3 +1,4 @@
+import { CAREER_STORAGE_KEY } from '../engine/careerEngine';
 import { formatOvers } from '../engine/matchSimulator';
 import {
   Franchise,
@@ -38,6 +39,8 @@ export interface SavedMatchRecord {
 export interface SavedLeagueSeason {
   id: string;
   completedAtIso: string;
+  careerId?: string;
+  careerYear?: number;
   modeLabel: string;
   totalTeams: number;
   userFranchiseShortCode: string;
@@ -118,6 +121,8 @@ function summarizeInnings(
 
 export function buildSavedSeasonRecord(params: {
   seasonId: string;
+  careerId?: string;
+  careerYear?: number;
   modeLabel: string;
   totalTeams: number;
   userFranchiseShortCode: string;
@@ -131,6 +136,8 @@ export function buildSavedSeasonRecord(params: {
 }): SavedLeagueSeason {
   const {
     seasonId,
+    careerId,
+    careerYear,
     modeLabel,
     totalTeams,
     userFranchiseShortCode,
@@ -180,6 +187,8 @@ export function buildSavedSeasonRecord(params: {
   return {
     id: seasonId,
     completedAtIso: new Date().toISOString(),
+    careerId,
+    careerYear,
     modeLabel,
     totalTeams,
     userFranchiseShortCode,
@@ -279,6 +288,7 @@ export function wipeAllAuctionXiStorage(
   try {
     storage.removeItem(LEAGUE_HISTORY_STORAGE_KEY);
     storage.removeItem(ACTIVE_SEASON_STORAGE_KEY);
+    storage.removeItem(CAREER_STORAGE_KEY);
   } catch {
     // Ignore storage removal errors
   }

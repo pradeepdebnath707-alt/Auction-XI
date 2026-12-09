@@ -16,6 +16,7 @@ import { formatOvers } from '../engine/matchSimulator';
 import { computeTournamentLeaderboards } from '../engine/tournamentScheduler';
 import {
   AuctionState,
+  CareerState,
   Franchise,
   MatchFixture,
   PointsRow,
@@ -32,6 +33,7 @@ interface TournamentHubScreenProps {
   fixtures: MatchFixture[];
   pointsTable: PointsRow[];
   userFranchiseId: string;
+  career?: CareerState | null;
   auctionSoldLog?: AuctionState['soldLog'];
   onPlayMatch: (fixture: MatchFixture) => void;
   onSimSingleFixture: (fixtureId: string) => void;
@@ -47,6 +49,7 @@ export const TournamentHubScreen: React.FC<TournamentHubScreenProps> = ({
   fixtures,
   pointsTable,
   userFranchiseId,
+  career = null,
   auctionSoldLog = [],
   onPlayMatch,
   onSimSingleFixture,
@@ -94,7 +97,11 @@ export const TournamentHubScreen: React.FC<TournamentHubScreenProps> = ({
   return (
     <main className="h-[100dvh] overflow-hidden flex flex-col justify-between stadium-canvas text-slate-100">
       <TopHudBar
-        roomBadge={`${mode.label} · Season Hub`}
+        roomBadge={
+          career
+            ? `Year ${career.currentYear}/${career.maxYears} · ${mode.label}`
+            : `${mode.label} · Season Hub`
+        }
         purseRemainingCr={userFranchise?.purseRemainingCr}
         squadCount={userFranchise?.squad.length}
         maxSquadSize={mode.maxSquadSize}
@@ -560,7 +567,7 @@ export const TournamentHubScreen: React.FC<TournamentHubScreenProps> = ({
                     <div className="absolute inset-0 rounded-full border-2 border-dashed border-[#F5B82E]/50 animate-crest-spin" />
                     <CapBadgeSvg variant="GOLD" className="h-12 w-12 relative z-10" />
                   </div>
-                  <div className="min-w-0">
+                  <div className="min-w-0 flex-1">
                     <div className="text-[10px] font-extrabold uppercase tracking-widest text-[#F5B82E]">
                       Tournament MVP Leader
                     </div>
@@ -572,9 +579,17 @@ export const TournamentHubScreen: React.FC<TournamentHubScreenProps> = ({
                         <div className="text-xs text-slate-300 font-mono-num">
                           {mvpLeader.franchiseShortCode} ·{' '}
                           <strong className="text-[#F5B82E]">
-                            {mvpLeader.mvpPoints.toFixed(1)} Pts
+                            {mvpLeader.mvpPoints.toFixed(1)} / 1000
                           </strong>{' '}
                           · {mvpLeader.mvpAwardsCount} POTM
+                        </div>
+                        <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-[#090D1A]">
+                          <div
+                            className="h-full rounded-full bg-gradient-to-r from-[#00E5FF] to-[#F5B82E]"
+                            style={{
+                              width: `${Math.min(100, Math.max(0, (mvpLeader.mvpPoints / 1000) * 100))}%`,
+                            }}
+                          />
                         </div>
                       </>
                     ) : (
@@ -868,7 +883,7 @@ export const TournamentHubScreen: React.FC<TournamentHubScreenProps> = ({
                         <th className="py-2 px-2 text-right">Wkts</th>
                         <th className="py-2 px-2 text-right">Ct/St</th>
                         <th className="py-2 px-2 text-right">POTM</th>
-                        <th className="py-2 pl-2 text-right">Impact Pts</th>
+                        <th className="py-2 pl-2 text-right">MVP (/1000)</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -908,7 +923,17 @@ export const TournamentHubScreen: React.FC<TournamentHubScreenProps> = ({
                             {p.mvpAwardsCount}
                           </td>
                           <td className="py-2.5 pl-2 text-right font-mono-num font-bold text-[#00E5FF]">
-                            {p.mvpPoints.toFixed(1)}
+                            <div className="inline-flex flex-col items-end gap-1 min-w-[82px]">
+                              <span>{p.mvpPoints.toFixed(1)}</span>
+                              <div className="h-1 w-20 overflow-hidden rounded-full bg-[#090D1A]">
+                                <div
+                                  className="h-full rounded-full bg-gradient-to-r from-[#00E5FF] to-[#F5B82E]"
+                                  style={{
+                                    width: `${Math.min(100, Math.max(0, (p.mvpPoints / 1000) * 100))}%`,
+                                  }}
+                                />
+                              </div>
+                            </div>
                           </td>
                         </tr>
                       ))}

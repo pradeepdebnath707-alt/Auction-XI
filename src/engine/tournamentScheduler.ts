@@ -10,7 +10,9 @@ import {
   simulateFullInnings,
   syncLineupAfterImpactSub,
 } from './matchSimulator';
+import { getRandomPitch } from './pitchDatabase';
 import {
+  DifficultyLevel,
   Franchise,
   GameModeSpec,
   InningsState,
@@ -54,6 +56,7 @@ export function generateLeagueSchedule(
         label: `Match ${matchNum}`,
         homeFranchiseId: home.id,
         awayFranchiseId: away.id,
+        pitch: getRandomPitch(),
         isTestMatch,
         completed: false,
         winnerId: null,
@@ -193,6 +196,7 @@ export function advancePlayoffBracket(
         label: 'Qualifier 1',
         homeFranchiseId: pointsTable[0].franchiseId,
         awayFranchiseId: pointsTable[1].franchiseId,
+        pitch: getRandomPitch(),
         isTestMatch: isTest,
         completed: false,
         winnerId: null,
@@ -206,6 +210,7 @@ export function advancePlayoffBracket(
         label: 'Eliminator',
         homeFranchiseId: pointsTable[2].franchiseId,
         awayFranchiseId: pointsTable[3].franchiseId,
+        pitch: getRandomPitch(),
         isTestMatch: isTest,
         completed: false,
         winnerId: null,
@@ -227,6 +232,7 @@ export function advancePlayoffBracket(
       label: 'Qualifier 2',
       homeFranchiseId: q1Loser,
       awayFranchiseId: elim.winnerId,
+      pitch: getRandomPitch(),
       isTestMatch: isTest,
       completed: false,
       winnerId: null,
@@ -245,6 +251,7 @@ export function advancePlayoffBracket(
       label: 'Grand Final',
       homeFranchiseId: q1.winnerId,
       awayFranchiseId: q2.winnerId,
+      pitch: getRandomPitch(),
       isTestMatch: isTest,
       completed: false,
       winnerId: null,
@@ -262,10 +269,14 @@ export function simulateFixtureInstant(
   franchises: Franchise[],
   mode: GameModeSpec,
   rng: () => number = Math.random,
+  difficulty: DifficultyLevel = 'NORMAL',
+  userFranchiseId?: string | null,
 ): MatchFixture {
   const home = franchises.find((f) => f.id === fixture.homeFranchiseId);
   const away = franchises.find((f) => f.id === fixture.awayFranchiseId);
   if (!home || !away) return fixture;
+
+  const pitch = fixture.pitch ?? getRandomPitch();
 
   const homeLineup = autoSelectLineup(home, mode);
   const awayLineup = autoSelectLineup(away, mode);
@@ -297,6 +308,9 @@ export function simulateFixtureInstant(
     firstLineup,
     null,
     rng,
+    pitch,
+    difficulty,
+    userFranchiseId,
   );
 
   const syncedSecondLineup = syncLineupAfterImpactSub(
@@ -327,6 +341,9 @@ export function simulateFixtureInstant(
     syncedSecondLineup,
     isTest ? null : inn1.runs + 1,
     rng,
+    pitch,
+    difficulty,
+    userFranchiseId,
   );
 
   if (isTest) {
@@ -345,6 +362,9 @@ export function simulateFixtureInstant(
       syncedFirstLineup,
       null,
       rng,
+      pitch,
+      difficulty,
+      userFranchiseId,
     );
 
     let inn4: InningsState | null = null;
@@ -365,6 +385,9 @@ export function simulateFixtureInstant(
         syncedSecondLineup,
         target4,
         rng,
+        pitch,
+        difficulty,
+        userFranchiseId,
       );
     }
 
@@ -484,6 +507,7 @@ export function computeTournamentLeaderboards(
 
   const mvpAwardsMap = new Map<string, number>();
   const impactPtsMap = new Map<string, number>();
+  const mvpDeltaMap = new Map<string, number>();
 
   for (const fx of fixtures) {
     if (!fx.completed) continue;
@@ -552,6 +576,13 @@ export function computeTournamentLeaderboards(
         entry.matches.add(fx.id);
         if (b.balls > 0 || b.out) {
           entry.innings += 1;
+          // Negative MVP batting penalties (Duck -10, Slow knock <100 SR on >=10 balls -8)
+          let batPenalty = 0;
+          if (b.runs === 0 && b.out) batPenalty -= 10;
+          if (b.balls >= 10 && (b.runs / b.balls) * 100 < 100) batPenalty -= 8;
+          if (batPenalty !== 0) {
+            mvpDeltaMap.set(b.playerId, (mvpDeltaMap.get(b.playerId) ?? 0) + batPenalty);
+          }
         }
         entry.runs += b.runs;
         entry.balls += b.balls;
@@ -588,6 +619,23 @@ export function computeTournamentLeaderboards(
         entry.sixesConceded += bw.sixesConceded ?? 0;
         entry.catches += bw.catches ?? 0;
         entry.stumpings += bw.stumpings ?? 0;
+
+        // Tournament MVP dot-ball bonus (+0.5/dot) & expensive/wicketless bowling penalties
+        if (bw.oversBalls > 0) {
+          let bowlAdj = 0;
+          if ((bw.dotsBowled ?? 0) > 0) {
+            bowlAdj += (bw.dotsBowled ?? 0) * 0.5;
+          }
+          if (bw.oversBalls >= 12) {
+            const econ = bw.runsConceded / (bw.oversBalls / 6);
+            if (econ > 10.5) bowlAdj -= 12;
+            if (bw.wickets === 0 && econ > 9.0) bowlAdj -= 8;
+          }
+          if (bowlAdj !== 0) {
+            mvpDeltaMap.set(bw.playerId, (mvpDeltaMap.get(bw.playerId) ?? 0) + bowlAdj);
+          }
+        }
+
         if (
           bw.wickets > entry.bestWickets ||
           (bw.wickets === entry.bestWickets && bw.runsConceded < entry.bestRuns)
@@ -679,10 +727,11 @@ export function computeTournamentLeaderboards(
       ]);
       const mvpAwardsCount = mvpAwardsMap.get(s.player.id) ?? 0;
       const computedImpact = impactPtsMap.get(s.player.id);
-      const mvpPoints =
+      const rawMvp =
         computedImpact !== undefined
-          ? computedImpact
-          : Math.round((runs * 1.0 + wickets * 25) * 10) / 10;
+          ? computedImpact + (mvpDeltaMap.get(s.player.id) ?? 0)
+          : runs * 1.0 + wickets * 25 + (mvpDeltaMap.get(s.player.id) ?? 0);
+      const mvpPoints = Math.round(Math.min(1000, Math.max(0, rawMvp)) * 10) / 10;
 
       squadStats.push({
         playerId: s.player.id,

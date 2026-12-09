@@ -10,12 +10,17 @@ import {
 import { filterAndDeduplicatePool } from '../engine/auctionEngine';
 import { computeBalancedDeckSpec } from '../engine/playerLoader';
 import {
+  CareerSnapshot,
+  loadCareerSnapshot,
+} from '../engine/careerEngine';
+import {
   ALL_ERAS,
   AuctionDeckMode,
   BalancedShuffleDeckConfig,
   DEFAULT_FREESTYLE_RULES,
   DEFAULT_SHUFFLE_DECK_CONFIG,
   DEFAULT_TEST_FORMAT_RULES,
+  DifficultyLevel,
   EraPool,
   FreestyleRules,
   GAME_MODES,
@@ -24,6 +29,7 @@ import {
   RoomConfig,
   resolveModeSpec,
 } from '../engine/types';
+import { subscribeWipeAllData } from '../utils/leagueHistory';
 import { soundEngine } from '../utils/soundEngine';
 import { FranchiseCoverflowPicker } from './FranchiseCoverflowPicker';
 import { TopHudBar } from './GameHudChrome';
@@ -31,6 +37,7 @@ import { ShuffleDeckRatioControl } from './ShuffleDeckRatioControl';
 
 interface HomeScreenProps {
   onStartOfflineAuction: (config: RoomConfig, deckMode: AuctionDeckMode) => void;
+  onResumeCareer?: (snapshot: CareerSnapshot) => void;
 }
 
 const ERA_CHIP_LABELS: Record<EraPool, string> = {
@@ -49,6 +56,7 @@ const MODE_SHORT_LABELS: Record<GameModeId, string> = {
 
 export const HomeScreen: React.FC<HomeScreenProps> = ({
   onStartOfflineAuction,
+  onResumeCareer,
 }) => {
   const [franchiseName, setFranchiseName] = useState<string>(
     OFFICIAL_IPL_FRANCHISES.find((f) => f.shortCode === 'MI')?.name ??
@@ -60,6 +68,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const [standardMatches, setStandardMatches] = useState<number>(4);
   const [leagueRounds, setLeagueRounds] = useState<1 | 2>(1);
   const [deckMode, setDeckMode] = useState<AuctionDeckMode>('SET_WISE');
+  const [difficulty, setDifficulty] = useState<DifficultyLevel>('NORMAL');
   const [freestyle, setFreestyle] = useState<FreestyleRules>(
     DEFAULT_FREESTYLE_RULES,
   );
@@ -69,6 +78,15 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const [showFreestyleModal, setShowFreestyleModal] = useState<boolean>(false);
   const [showRatiosModal, setShowRatiosModal] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+  const [savedCareer, setSavedCareer] = useState<CareerSnapshot | null>(() =>
+    loadCareerSnapshot(),
+  );
+
+  useEffect(() => {
+    return subscribeWipeAllData(() => {
+      setSavedCareer(null);
+    });
+  }, []);
 
   const allSelected = selectedEras.length === ALL_ERAS.length;
 
@@ -192,6 +210,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       matchesPerTeam: computedMatchesPerTeam,
       leagueRounds: mode === 'SUPER_REALISTIC' ? leagueRounds : 1,
       rtmEnabled: false,
+      difficulty,
       customRules: mode === 'FREESTYLE' ? freestyle : undefined,
       shuffleDeckConfig,
     }),
@@ -202,6 +221,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       selectedEras,
       computedMatchesPerTeam,
       leagueRounds,
+      difficulty,
       freestyle,
       shuffleDeckConfig,
     ],
@@ -512,7 +532,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               </div>
             </div>
 
-            {/* Row 2: Era Chips + Pool Count */}
+            {/* Row 2: Era Chips + Difficulty + Pool Count */}
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] pt-2.5">
               <div
                 role="group"
@@ -551,7 +571,46 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 })}
               </div>
 
-              <div className="flex items-center gap-2 text-[11px] font-mono-num">
+              <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono-num">
+                {/* 3-Tier Match Difficulty Selector */}
+                <div
+                  role="group"
+                  aria-label="Match Difficulty"
+                  className="neu-inset inline-flex items-center gap-1 p-1 font-sans"
+                >
+                  {(
+                    [
+                      { id: 'NORMAL', label: 'Normal' },
+                      { id: 'HARD', label: 'Hard' },
+                      { id: 'INDIAN_LEVEL', label: 'Indian Level' },
+                    ] as const
+                  ).map((tier) => {
+                    const active = difficulty === tier.id;
+                    return (
+                      <button
+                        key={tier.id}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => {
+                          soundEngine.playButtonTouch();
+                          setDifficulty(tier.id);
+                        }}
+                        className={`neu-press rounded-lg px-2 py-1 text-[10px] sm:text-[11px] font-extrabold whitespace-nowrap ${
+                          active
+                            ? tier.id === 'INDIAN_LEVEL'
+                              ? 'bg-rose-500 text-white'
+                              : tier.id === 'HARD'
+                                ? 'bg-[#F5B82E] text-[#090D1A]'
+                                : 'bg-[#00E5FF] text-[#090D1A]'
+                            : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        {tier.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
                 <span
                   className={`neu-pill px-2.5 py-1 font-bold ${
                     poolTooSmallForLeague
@@ -590,9 +649,15 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       </section>
 
       {/* Pinned Thumb-Zone Start CTA */}
-      <footer className="relative z-10 shrink-0 border-t border-white/[0.07] bg-[#0A0F1E]/95 backdrop-blur-md px-4 py-2.5 sm:px-8">
+      <footer className="relative z-10 shrink-0 border-t border-white/[0.07] bg-[#0A0F1E]/95 backdrop-blur-md px-3 py-2.5 sm:px-8">
         <div className="mx-auto flex max-w-[1060px] items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
+          <div
+            className={`${
+              savedCareer && savedCareer.career.phase !== 'CAREER_COMPLETE'
+                ? 'hidden sm:flex'
+                : 'flex'
+            } items-center gap-2.5 min-w-0`}
+          >
             <span
               className="inline-flex h-8 w-10 shrink-0 items-center justify-center rounded-xl font-display text-sm font-extrabold text-white shadow"
               style={{
@@ -615,15 +680,38 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             </div>
           </div>
 
-          <button
-            type="button"
-            data-start="true"
-            onClick={launchOfflineAuction}
-            className="gold-metallic-btn neu-press inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl px-5 sm:px-7 py-2.5 text-xs sm:text-sm font-extrabold tracking-wide whitespace-nowrap shrink-0"
+          <div
+            className={`flex items-center gap-2 shrink-0 ${
+              savedCareer && savedCareer.career.phase !== 'CAREER_COMPLETE'
+                ? 'w-full sm:w-auto justify-between sm:justify-end'
+                : ''
+            }`}
           >
-            <Play className="h-4 w-4 fill-current shrink-0" />
-            <span>START OFFLINE AUCTION</span>
-          </button>
+            {savedCareer &&
+              savedCareer.career.phase !== 'CAREER_COMPLETE' &&
+              onResumeCareer && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playButtonTouch();
+                    onResumeCareer(savedCareer);
+                  }}
+                  className="neu-press inline-flex flex-1 sm:flex-initial min-h-[46px] items-center justify-center gap-1.5 rounded-xl border border-[#00E5FF]/50 bg-[#00E5FF]/15 px-3 sm:px-4 py-2.5 text-xs font-extrabold text-[#00E5FF] hover:bg-[#00E5FF] hover:text-[#090D1A] whitespace-nowrap shrink-0"
+                >
+                  <span>Resume Yr {savedCareer.career.currentYear}/16</span>
+                </button>
+              )}
+
+            <button
+              type="button"
+              data-start="true"
+              onClick={launchOfflineAuction}
+              className="gold-metallic-btn neu-press inline-flex flex-1 sm:flex-initial min-h-[46px] items-center justify-center gap-1.5 sm:gap-2 rounded-xl px-3.5 sm:px-7 py-2.5 text-xs sm:text-sm font-extrabold tracking-wide whitespace-nowrap shrink-0"
+            >
+              <Play className="h-4 w-4 fill-current shrink-0" />
+              <span>START OFFLINE AUCTION</span>
+            </button>
+          </div>
         </div>
       </footer>
 

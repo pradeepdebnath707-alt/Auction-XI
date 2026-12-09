@@ -21,13 +21,6 @@ function shuffleWithinSet(players: Player[], rng: () => number = Math.random): P
   return arr;
 }
 
-function popularityRankScore(p: Player): number {
-  const matches = p.publicStats.matches ?? 0;
-  const marqueeBoost = p.auctionSet === 'MARQUEE' ? 500 : 0;
-  const baseBoost = p.basePriceCr * 40;
-  return marqueeBoost + matches + baseBoost;
-}
-
 export function loadCuratedPlayers(): Player[] {
   const seen = new Set<string>();
   const unique: Player[] = [];
@@ -241,8 +234,9 @@ export function computeBalancedDeckSpec(
 
 /**
  * Builds the mode-aware, team-scaled Balanced Shuffle Deck:
- * Prioritizes config.selectedEras first and pulls top popular star players matching each
- * role/bowling-style count from curated players.json, shuffled into a single unified deck.
+ * Uses 100% pure random Fisher-Yates selection across config.selectedEras first
+ * (falling back randomly to remaining curated pool only if an era bucket is short),
+ * shuffled into a single unified deck with no popularity bias.
  * Balanced Shuffle Deck is strictly exclusive: never queues standard sets (`remainingPool: []`).
  */
 export function buildDynamicBalancedDeck(
@@ -250,42 +244,49 @@ export function buildDynamicBalancedDeck(
   overrideDeckConfig?: BalancedShuffleDeckConfig,
   rng: () => number = Math.random,
 ): { deck: Player[]; remainingPool: Player[]; spec: BalancedDeckSpec } {
-  const allStars = loadCuratedPlayers();
-  const eraStars = filterAndDeduplicatePlayers(config.selectedEras, allStars);
-  const eraIds = new Set(eraStars.map((p) => p.id));
-  const spec = computeBalancedDeckSpec(config, overrideDeckConfig, allStars);
+  const allPlayers = loadCuratedPlayers();
+  const eraPlayers = filterAndDeduplicatePlayers(config.selectedEras, allPlayers);
+  const eraIds = new Set(eraPlayers.map((p) => p.id));
+  const spec = computeBalancedDeckSpec(config, overrideDeckConfig, allPlayers);
 
-  const rankComparator = (a: Player, b: Player) => {
-    const aInEra = eraIds.has(a.id) ? 1 : 0;
-    const bInEra = eraIds.has(b.id) ? 1 : 0;
-    if (bInEra !== aInEra) return bInEra - aInEra;
-    return popularityRankScore(b) - popularityRankScore(a) || a.name.localeCompare(b.name);
-  };
-
-  const pickTopN = (
+  const pickRandomN = (
     count: number,
     predicate: (p: Player) => boolean,
     usedIds: Set<string>,
   ): Player[] => {
     if (count <= 0) return [];
-    const candidates = allStars
-      .filter((p) => !usedIds.has(p.id) && predicate(p))
-      .sort(rankComparator)
-      .slice(0, count);
-    for (const c of candidates) usedIds.add(c.id);
-    return candidates;
+    const inEraPool = shuffleWithinSet(
+      eraPlayers.filter((p) => !usedIds.has(p.id) && predicate(p)),
+      rng,
+    );
+    const chosen = inEraPool.slice(0, count);
+    for (const c of chosen) usedIds.add(c.id);
+
+    if (chosen.length < count) {
+      const fallbackPool = shuffleWithinSet(
+        allPlayers.filter(
+          (p) => !eraIds.has(p.id) && !usedIds.has(p.id) && predicate(p),
+        ),
+        rng,
+      );
+      const topUp = fallbackPool.slice(0, count - chosen.length);
+      for (const c of topUp) usedIds.add(c.id);
+      chosen.push(...topUp);
+    }
+
+    return chosen;
   };
 
   const used = new Set<string>();
-  const wks = pickTopN(spec.wkCount, (p) => p.role === 'WK', used);
-  const bats = pickTopN(spec.batCount, (p) => p.role === 'BAT', used);
-  const alls = pickTopN(spec.allCount, (p) => p.role === 'AR', used);
-  const paces = pickTopN(
+  const wks = pickRandomN(spec.wkCount, (p) => p.role === 'WK', used);
+  const bats = pickRandomN(spec.batCount, (p) => p.role === 'BAT', used);
+  const alls = pickRandomN(spec.allCount, (p) => p.role === 'AR', used);
+  const paces = pickRandomN(
     spec.paceCount,
     (p) => p.role === 'BOWL' && p.bowlingStyle === 'PACE',
     used,
   );
-  const spins = pickTopN(
+  const spins = pickRandomN(
     spec.spinCount,
     (p) => p.role === 'BOWL' && p.bowlingStyle === 'SPIN',
     used,

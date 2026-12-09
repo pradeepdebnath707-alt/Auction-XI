@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Home, Trophy } from 'lucide-react';
+import { ArrowRight, Home, Trophy } from 'lucide-react';
+import { isMegaAuctionTriggerYear } from '../engine/careerEngine';
 import {
+  CareerState,
   Franchise,
   MatchFixture,
   OrangeCapRow,
@@ -33,6 +35,8 @@ interface ChampionScreenProps {
   mvpLeader?: SquadPlayerTournamentStat | null;
   pointsTable: PointsRow[];
   userFranchiseShortCode: string;
+  career?: CareerState | null;
+  onProceedToOffseason?: () => void;
   onReturnToSetup: () => void;
 }
 
@@ -48,6 +52,8 @@ export const ChampionScreen: React.FC<ChampionScreenProps> = ({
   mvpLeader,
   pointsTable,
   userFranchiseShortCode,
+  career = null,
+  onProceedToOffseason,
   onReturnToSetup,
 }) => {
   const savedSeasonRef = useRef<string | null>(null);
@@ -64,6 +70,8 @@ export const ChampionScreen: React.FC<ChampionScreenProps> = ({
     const modeSpec = resolveModeSpec(config);
     const record = buildSavedSeasonRecord({
       seasonId,
+      careerId: career?.careerId,
+      careerYear: career?.currentYear,
       modeLabel: modeSpec.label,
       totalTeams: config.totalTeams,
       userFranchiseShortCode,
@@ -79,6 +87,7 @@ export const ChampionScreen: React.FC<ChampionScreenProps> = ({
     setSavedSeasons(updated);
   }, [
     seasonId,
+    career,
     config,
     userFranchiseShortCode,
     champion,
@@ -90,10 +99,22 @@ export const ChampionScreen: React.FC<ChampionScreenProps> = ({
     mvpLeader,
   ]);
 
+  const careerCtaLabel = career
+    ? career.currentYear >= career.maxYears
+      ? 'View 16-Year Career Finale'
+      : isMegaAuctionTriggerYear(career.currentYear)
+        ? `Enter Year ${career.currentYear + 1} Mega Auction Retentions`
+        : `Enter Year ${career.currentYear} Off-Season & Trades`
+    : null;
+
   return (
     <main className="h-[100dvh] overflow-hidden flex flex-col justify-between stadium-canvas text-slate-100">
       <TopHudBar
-        roomBadge="Season Grand Finale"
+        roomBadge={
+          career
+            ? `Year ${career.currentYear}/${career.maxYears} Grand Finale`
+            : 'Season Grand Finale'
+        }
         franchiseShortCode={champion.shortCode}
         franchiseAccentHex={champion.accentHex}
       />
@@ -181,7 +202,7 @@ export const ChampionScreen: React.FC<ChampionScreenProps> = ({
 
                 <div className="neu-inset p-4 flex items-start gap-3">
                   <CapBadgeSvg variant="GOLD" className="h-9 w-9 shrink-0" />
-                  <div className="min-w-0">
+                  <div className="min-w-0 flex-1">
                     <div className="text-[10px] font-bold uppercase tracking-wider text-[#F5B82E]">
                       Tournament MVP
                     </div>
@@ -193,8 +214,17 @@ export const ChampionScreen: React.FC<ChampionScreenProps> = ({
                         <div className="text-[11px] text-slate-400 font-mono-num">
                           {mvpLeader.franchiseShortCode} ·{' '}
                           <span className="font-bold text-[#00E5FF]">
-                            {mvpLeader.mvpPoints.toFixed(1)} Pts · {mvpLeader.mvpAwardsCount} POTM
-                          </span>
+                            {mvpLeader.mvpPoints.toFixed(1)} / 1000
+                          </span>{' '}
+                          · {mvpLeader.mvpAwardsCount} POTM
+                        </div>
+                        <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-[#090D1A]">
+                          <div
+                            className="h-full rounded-full bg-gradient-to-r from-[#00E5FF] to-[#F5B82E]"
+                            style={{
+                              width: `${Math.min(100, Math.max(0, (mvpLeader.mvpPoints / 1000) * 100))}%`,
+                            }}
+                          />
                         </div>
                       </>
                     ) : (
@@ -231,17 +261,36 @@ export const ChampionScreen: React.FC<ChampionScreenProps> = ({
       {/* Pinned Footer CTA */}
       <footer className="shrink-0 border-t border-white/[0.08] bg-[#0B1020]/95 backdrop-blur-md px-4 py-3 sm:px-8">
         <div className="mx-auto max-w-[1060px] flex flex-wrap items-center justify-center gap-3">
+          {career && careerCtaLabel && onProceedToOffseason && (
+            <button
+              type="button"
+              data-start="true"
+              onClick={() => {
+                soundEngine.playButtonTouch();
+                onProceedToOffseason();
+              }}
+              className="gold-metallic-btn neu-press inline-flex min-h-[48px] items-center gap-2 rounded-xl px-7 py-2.5 text-sm font-extrabold shadow-lg focus-visible:outline-2 focus-visible:outline-[#00E5FF]"
+            >
+              <span>{careerCtaLabel}</span>
+              <ArrowRight className="h-4 w-4" />
+            </button>
+          )}
+
           <button
             type="button"
-            data-start="true"
+            data-start={!career ? 'true' : undefined}
             onClick={() => {
               soundEngine.playButtonTouch();
               onReturnToSetup();
             }}
-            className="gold-metallic-btn neu-press inline-flex min-h-[48px] items-center gap-2 rounded-xl px-7 py-2.5 text-sm font-extrabold shadow-lg focus-visible:outline-2 focus-visible:outline-[#00E5FF]"
+            className={`${
+              career
+                ? 'neu-card neu-press inline-flex min-h-[48px] items-center gap-2 rounded-xl border border-white/15 px-5 py-2.5 text-sm font-bold text-slate-200 hover:border-white/30'
+                : 'gold-metallic-btn neu-press inline-flex min-h-[48px] items-center gap-2 rounded-xl px-7 py-2.5 text-sm font-extrabold shadow-lg'
+            } focus-visible:outline-2 focus-visible:outline-[#00E5FF]`}
           >
             <Home className="h-4 w-4" />
-            <span>Return to Setup</span>
+            <span>{career ? 'End Career' : 'Return to Setup'}</span>
           </button>
 
           <button

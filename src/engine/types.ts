@@ -479,6 +479,36 @@ export function resolveModeSpec(config: RoomConfig): GameModeSpec {
   };
 }
 
+export type DifficultyLevel = 'NORMAL' | 'HARD' | 'INDIAN_LEVEL';
+
+export type PitchId =
+  | 'wankhede'
+  | 'chepauk'
+  | 'chinnaswamy'
+  | 'eden'
+  | 'narendra_modi'
+  | 'lords'
+  | 'mcg'
+  | 'gabba'
+  | 'wanderers'
+  | 'dubai';
+
+export interface PitchProfile {
+  id: PitchId;
+  name: string;
+  city: string;
+  tagline: string;
+  description: string;
+  pitchType: 'BOWLER_FRIENDLY' | 'BALANCED' | 'BATTING_PARADISE';
+  batMultiplier: number;
+  paceMultiplier: number;
+  spinMultiplier: number;
+  wicketFactor: number;
+  sixBoundaryFactor?: number;
+  bigBoundary?: boolean;
+  dewChasingBonus?: boolean;
+}
+
 export type TransportMode = 'WIFI_HOTSPOT' | 'NEARBY_P2P' | 'ONLINE_RELAY';
 
 export interface RoomConfig {
@@ -492,6 +522,7 @@ export interface RoomConfig {
   matchesPerTeam: number;
   leagueRounds: 1 | 2;
   rtmEnabled: false;
+  difficulty?: DifficultyLevel;
   transportMode?: TransportMode;
   customRules?: FreestyleRules;
   shuffleDeckConfig?: BalancedShuffleDeckConfig;
@@ -572,6 +603,7 @@ export interface BowlingLine {
   subbedOut?: boolean;
   oversBalls: number;
   maidens: number;
+  dotsBowled?: number;
   runsConceded: number;
   wickets: number;
   foursConceded?: number;
@@ -672,6 +704,7 @@ export interface MatchFixture {
   label: string;
   homeFranchiseId: string;
   awayFranchiseId: string;
+  pitch?: PitchProfile;
   isTestMatch?: boolean;
   tossWinnerId?: string | null;
   tossDecision?: 'BAT' | 'BOWL' | null;
@@ -764,6 +797,56 @@ export interface SquadPlayerTournamentStat {
   mvpAwardsCount: number;
 }
 
+export type CareerPhase =
+  | 'REGULAR_OFFSEASON'
+  | 'MEGA_RETENTION'
+  | 'MINI_AUCTION'
+  | 'MEGA_AUCTION'
+  | 'SEASON'
+  | 'CAREER_COMPLETE';
+
+export interface TradeOffer {
+  id: string;
+  fromFranchiseId: string;
+  fromFranchiseName: string;
+  fromShortCode: string;
+  fromAccentHex: string;
+  toFranchiseId: string;
+  offerType: 'ALL_CASH' | 'PLAYER_SWAP';
+  requestedPlayerId: string;
+  requestedPlayerName: string;
+  requestedPlayerRole: PlayerRole;
+  requestedPlayerPriceCr: number;
+  offeredPlayerId?: string;
+  offeredPlayerName?: string;
+  offeredPlayerRole?: PlayerRole;
+  offeredPlayerPriceCr?: number;
+  cashAmountCr: number; // +ve = cash paid by proposer to receiver
+  status: 'PENDING' | 'ACCEPTED' | 'REJECTED';
+  rationale: string;
+}
+
+export interface CareerYearArchive {
+  year: number;
+  championId: string;
+  championName: string;
+  championShortCode: string;
+  championAccentHex: string;
+  userFinishRank: number;
+  mvpName: string | null;
+  mvpPoints: number;
+  orangeCapName: string | null;
+  purpleCapName: string | null;
+}
+
+export interface CareerState {
+  careerId: string;
+  currentYear: number; // 1..16
+  maxYears: number; // 16
+  phase: CareerPhase;
+  completedCycles: CareerYearArchive[];
+}
+
 export type ScreenRoute =
   | 'HOME'
   | 'AUCTION'
@@ -772,4 +855,5 @@ export type ScreenRoute =
   | 'LINEUP'
   | 'TOSS'
   | 'MATCH_SIM'
-  | 'CHAMPION';
+  | 'CHAMPION'
+  | 'OFFSEASON';

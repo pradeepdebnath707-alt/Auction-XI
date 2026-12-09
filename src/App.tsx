@@ -11,6 +11,7 @@ import { ChampionScreen } from './components/ChampionScreen';
 import { HomeScreen } from './components/HomeScreen';
 import { LineupScreen } from './components/LineupScreen';
 import { MatchSimScreen } from './components/MatchSimScreen';
+import { OffseasonCareerScreen } from './components/OffseasonCareerScreen';
 import { TossResultPayload, TossScreen } from './components/TossScreen';
 import { TournamentHubScreen } from './components/TournamentHubScreen';
 import {
@@ -19,6 +20,21 @@ import {
   createInitialFranchises,
   selectAuctionDeckMode,
 } from './engine/auctionEngine';
+import {
+  CAREER_MAX_YEARS,
+  CareerSnapshot,
+  appendCareerYearArchive,
+  autoReleaseBotPlayersForOffseason,
+  buildMegaAuctionRetentionState,
+  buildMiniAuctionState,
+  createInitialCareerState,
+  generateIncomingTradeOffers,
+  isMegaAuctionTriggerYear,
+  proposeUserTrade,
+  releasePlayerFromSquad,
+  respondToTradeOffer,
+  saveCareerSnapshot,
+} from './engine/careerEngine';
 import { autoSelectLineup } from './engine/matchSimulator';
 import {
   advancePlayoffBracket,
@@ -31,11 +47,14 @@ import {
   ALL_ERAS,
   AuctionDeckMode,
   AuctionState,
+  CareerState,
   Franchise,
   MatchFixture,
   MatchLineup,
+  Player,
   RoomConfig,
   ScreenRoute,
+  TradeOffer,
   resolveModeSpec,
 } from './engine/types';
 import { subscribeWipeAllData } from './utils/leagueHistory';
@@ -45,11 +64,14 @@ import { soundFx } from './utils/soundFx';
 interface SessionState {
   seasonId: string;
   route: ScreenRoute;
+  career: CareerState;
   config: RoomConfig | null;
   franchises: Franchise[];
   userFranchiseId: string;
   auction: AuctionState | null;
   fixtures: MatchFixture[];
+  releasedPlayers: Player[];
+  incomingOffers: TradeOffer[];
   activeFixtureId: string | null;
   activeHomeLineup: MatchLineup | null;
   activeAwayLineup: MatchLineup | null;
@@ -63,11 +85,14 @@ function createInitialSession(): SessionState {
   return {
     seasonId: makeSeasonId(),
     route: 'HOME',
+    career: createInitialCareerState(),
     config: null,
     franchises: [],
     userFranchiseId: 'team_host',
     auction: null,
     fixtures: [],
+    releasedPlayers: [],
+    incomingOffers: [],
     activeFixtureId: null,
     activeHomeLineup: null,
     activeAwayLineup: null,
@@ -86,10 +111,12 @@ function createAutostartSession(): SessionState {
     matchesPerTeam: 2,
     leagueRounds: 1,
     rtmEnabled: false,
+    difficulty: 'NORMAL',
   };
   return {
     seasonId: makeSeasonId(),
     route: 'AUCTION',
+    career: createInitialCareerState(),
     config: cfg,
     franchises: createInitialFranchises(cfg),
     userFranchiseId: 'team_host',
@@ -99,6 +126,8 @@ function createAutostartSession(): SessionState {
       'SET_WISE',
     ),
     fixtures: [],
+    releasedPlayers: [],
+    incomingOffers: [],
     activeFixtureId: null,
     activeHomeLineup: null,
     activeAwayLineup: null,
@@ -170,6 +199,20 @@ export default function App() {
     [session.franchises, session.fixtures],
   );
 
+  const persistCareer = (next: SessionState) => {
+    if (!next.config || next.franchises.length === 0) return;
+    saveCareerSnapshot({
+      career: next.career,
+      config: next.config,
+      franchises: next.franchises,
+      userFranchiseId: next.userFranchiseId,
+      fixtures: next.fixtures,
+      teamLineups: {},
+      difficulty: next.config.difficulty ?? 'NORMAL',
+      savedAtIso: new Date().toISOString(),
+    });
+  };
+
   const handleStartOfflineAuction = (
     cfg: RoomConfig,
     deckMode: AuctionDeckMode,
@@ -187,11 +230,49 @@ export default function App() {
     setSession({
       seasonId: makeSeasonId(),
       route: 'AUCTION',
+      career: createInitialCareerState(),
       config: cfg,
       franchises,
       userFranchiseId: 'team_host',
       auction: configuredAuction,
       fixtures: [],
+      releasedPlayers: [],
+      incomingOffers: [],
+      activeFixtureId: null,
+      activeHomeLineup: null,
+      activeAwayLineup: null,
+    });
+  };
+
+  const handleResumeCareer = (snapshot: CareerSnapshot) => {
+    soundEngine.playScreenSlide();
+    const isOffseasonPhase =
+      snapshot.career.phase === 'REGULAR_OFFSEASON' ||
+      snapshot.career.phase === 'MEGA_RETENTION' ||
+      snapshot.career.phase === 'CAREER_COMPLETE';
+    const nextRoute: ScreenRoute = isOffseasonPhase
+      ? 'OFFSEASON'
+      : snapshot.fixtures.length > 0
+        ? 'TOURNAMENT_HUB'
+        : 'CAPTAIN_SELECT';
+    setSession({
+      seasonId: makeSeasonId(),
+      route: nextRoute,
+      career: snapshot.career,
+      config: snapshot.config,
+      franchises: snapshot.franchises,
+      userFranchiseId: snapshot.userFranchiseId,
+      auction: null,
+      fixtures: snapshot.fixtures,
+      releasedPlayers: [],
+      incomingOffers:
+        snapshot.career.phase === 'REGULAR_OFFSEASON'
+          ? generateIncomingTradeOffers(
+              snapshot.franchises,
+              snapshot.userFranchiseId,
+              resolveModeSpec(snapshot.config),
+            )
+          : [],
       activeFixtureId: null,
       activeHomeLineup: null,
       activeAwayLineup: null,
@@ -199,11 +280,15 @@ export default function App() {
   };
 
   const handleProceedToCaptainSelect = (finalFranchises: Franchise[]) => {
-    setSession((prev) => ({
-      ...prev,
-      route: 'CAPTAIN_SELECT',
-      franchises: assignAllBotCaptains(finalFranchises),
-    }));
+    setSession((prev) => {
+      const next: SessionState = {
+        ...prev,
+        route: 'CAPTAIN_SELECT',
+        franchises: assignAllBotCaptains(finalFranchises),
+      };
+      persistCareer(next);
+      return next;
+    });
   };
 
   const handleConfirmCaptainsAndStartSeason = (
@@ -216,12 +301,17 @@ export default function App() {
       session.config.matchesPerTeam,
       Boolean(modeSpec.isTestFormat),
     );
-    setSession((prev) => ({
-      ...prev,
-      route: 'TOURNAMENT_HUB',
-      franchises: captainedFranchises,
-      fixtures: schedule,
-    }));
+    setSession((prev) => {
+      const next: SessionState = {
+        ...prev,
+        route: 'TOURNAMENT_HUB',
+        career: { ...prev.career, phase: 'SEASON' },
+        franchises: captainedFranchises,
+        fixtures: schedule,
+      };
+      persistCareer(next);
+      return next;
+    });
   };
 
   const handlePlayMatch = (fixture: MatchFixture) => {
@@ -306,7 +396,7 @@ export default function App() {
       );
       const table = calculatePointsTable(prev.franchises, updated);
       const withPlayoffs = advancePlayoffBracket(updated, table, mode);
-      return {
+      const next: SessionState = {
         ...prev,
         route: 'TOURNAMENT_HUB',
         fixtures: withPlayoffs,
@@ -314,45 +404,163 @@ export default function App() {
         activeHomeLineup: null,
         activeAwayLineup: null,
       };
+      persistCareer(next);
+      return next;
     });
   };
 
   const handleSimSingleFixture = (fixtureId: string) => {
     if (!session.config) return;
     const mode = resolveModeSpec(session.config);
+    const difficulty = session.config.difficulty ?? 'NORMAL';
     setSession((prev) => {
       const updated = prev.fixtures.map((fx) =>
         fx.id === fixtureId && !fx.completed
-          ? simulateFixtureInstant(fx, prev.franchises, mode)
+          ? simulateFixtureInstant(
+              fx,
+              prev.franchises,
+              mode,
+              Math.random,
+              difficulty,
+              prev.userFranchiseId,
+            )
           : fx,
       );
       const table = calculatePointsTable(prev.franchises, updated);
       const withPlayoffs = advancePlayoffBracket(updated, table, mode);
-      return {
+      const next = {
         ...prev,
         fixtures: withPlayoffs,
       };
+      persistCareer(next);
+      return next;
     });
   };
 
   const handleSimAllRemaining = () => {
     if (!session.config) return;
     const mode = resolveModeSpec(session.config);
+    const difficulty = session.config.difficulty ?? 'NORMAL';
     setSession((prev) => {
       let current = [...prev.fixtures];
       let guard = 0;
       while (current.some((f) => !f.completed) && guard < 12) {
         guard++;
         current = current.map((fx) =>
-          fx.completed ? fx : simulateFixtureInstant(fx, prev.franchises, mode),
+          fx.completed
+            ? fx
+            : simulateFixtureInstant(
+                fx,
+                prev.franchises,
+                mode,
+                Math.random,
+                difficulty,
+                prev.userFranchiseId,
+              ),
         );
         const table = calculatePointsTable(prev.franchises, current);
         current = advancePlayoffBracket(current, table, mode);
       }
-      return {
+      const next = {
         ...prev,
         fixtures: current,
       };
+      persistCareer(next);
+      return next;
+    });
+  };
+
+  const handleProceedToOffseason = () => {
+    if (!session.config) return;
+    const cfg = session.config;
+    const mode = resolveModeSpec(cfg);
+    const finalFx = session.fixtures.find((f) => f.stage === 'FINAL');
+    const champion =
+      session.franchises.find((f) => f.id === finalFx?.winnerId) ??
+      session.franchises[0];
+    const table = calculatePointsTable(session.franchises, session.fixtures);
+    const boards = computeTournamentLeaderboards(
+      session.fixtures,
+      session.franchises,
+    );
+    const userRankIdx = table.findIndex(
+      (r) => r.franchiseId === session.userFranchiseId,
+    );
+
+    const archivedCareer = appendCareerYearArchive(session.career, {
+      year: session.career.currentYear,
+      championId: champion?.id ?? '',
+      championName: champion?.name ?? 'Champion',
+      championShortCode: champion?.shortCode ?? 'CHM',
+      championAccentHex: champion?.accentHex ?? '#F5B82E',
+      userFinishRank: userRankIdx >= 0 ? userRankIdx + 1 : table.length,
+      mvpName: boards.mvpLeaderboard[0]?.playerName ?? null,
+      mvpPoints: boards.mvpLeaderboard[0]?.mvpPoints ?? 0,
+      orangeCapName: boards.orangeCapList[0]?.playerName ?? null,
+      purpleCapName: boards.purpleCapList[0]?.playerName ?? null,
+    });
+
+    if (session.career.currentYear >= CAREER_MAX_YEARS) {
+      const doneCareer: CareerState = {
+        ...archivedCareer,
+        phase: 'CAREER_COMPLETE',
+      };
+      setSession((prev) => {
+        const next: SessionState = {
+          ...prev,
+          route: 'OFFSEASON',
+          career: doneCareer,
+        };
+        persistCareer(next);
+        return next;
+      });
+      return;
+    }
+
+    if (isMegaAuctionTriggerYear(session.career.currentYear)) {
+      const megaCareer: CareerState = {
+        ...archivedCareer,
+        phase: 'MEGA_RETENTION',
+      };
+      setSession((prev) => {
+        const next: SessionState = {
+          ...prev,
+          route: 'OFFSEASON',
+          career: megaCareer,
+          releasedPlayers: [],
+          incomingOffers: [],
+        };
+        persistCareer(next);
+        return next;
+      });
+      return;
+    }
+
+    const botRel = autoReleaseBotPlayersForOffseason(
+      session.franchises,
+      session.userFranchiseId,
+      mode,
+    );
+    const offers = generateIncomingTradeOffers(
+      botRel.franchises,
+      session.userFranchiseId,
+      mode,
+    );
+    const offCareer: CareerState = {
+      ...archivedCareer,
+      phase: 'REGULAR_OFFSEASON',
+    };
+    setSession((prev) => {
+      const next: SessionState = {
+        ...prev,
+        route: 'OFFSEASON',
+        career: offCareer,
+        franchises: botRel.franchises,
+        releasedPlayers: botRel.releasedPlayers,
+        incomingOffers: offers,
+      };
+      persistCareer(next);
+      return next;
     });
   };
 
@@ -374,7 +582,10 @@ export default function App() {
   return (
     <>
       {session.route === 'HOME' && (
-        <HomeScreen onStartOfflineAuction={handleStartOfflineAuction} />
+        <HomeScreen
+          onStartOfflineAuction={handleStartOfflineAuction}
+          onResumeCareer={handleResumeCareer}
+        />
       )}
 
       {session.route === 'AUCTION' && session.config && session.auction && (
@@ -385,6 +596,13 @@ export default function App() {
           userFranchiseId={session.userFranchiseId}
           muted={muted}
           onToggleMute={toggleMute}
+          auctionTitleBadge={
+            session.career.phase === 'MINI_AUCTION'
+              ? `Year ${session.career.currentYear}/${session.career.maxYears} · Mini-Auction`
+              : session.career.phase === 'MEGA_AUCTION'
+                ? `Year ${session.career.currentYear}/${session.career.maxYears} · Mega Auction`
+                : `Year ${session.career.currentYear}/${session.career.maxYears}`
+          }
           onUpdateState={(nextAuction, nextFranchises) =>
             setSession((prev) => ({
               ...prev,
@@ -411,6 +629,7 @@ export default function App() {
           fixtures={session.fixtures}
           pointsTable={pointsTable}
           userFranchiseId={session.userFranchiseId}
+          career={session.career}
           auctionSoldLog={session.auction?.soldLog ?? []}
           onPlayMatch={handlePlayMatch}
           onSimSingleFixture={handleSimSingleFixture}
@@ -495,6 +714,7 @@ export default function App() {
               homeLineup={session.activeHomeLineup}
               awayLineup={session.activeAwayLineup}
               userFranchiseId={session.userFranchiseId}
+              difficulty={session.config.difficulty ?? 'NORMAL'}
               muted={muted}
               onToggleMute={toggleMute}
               onMatchComplete={applyCompletedFixture}
@@ -527,10 +747,168 @@ export default function App() {
               mvpLeader={boards.mvpLeaderboard[0] ?? null}
               pointsTable={pointsTable}
               userFranchiseShortCode={userFranchise?.shortCode ?? 'USER'}
+              career={session.career}
+              onProceedToOffseason={handleProceedToOffseason}
               onReturnToSetup={handleReturnToSetup}
             />
           );
         })()}
+
+      {session.route === 'OFFSEASON' && session.config && (
+        <OffseasonCareerScreen
+          career={session.career}
+          config={session.config}
+          franchises={session.franchises}
+          userFranchiseId={session.userFranchiseId}
+          releasedPlayers={session.releasedPlayers}
+          incomingOffers={session.incomingOffers}
+          onReleasePlayer={(playerId) => {
+            const res = releasePlayerFromSquad(
+              session.franchises,
+              session.userFranchiseId,
+              playerId,
+            );
+            if (!res.error && res.releasedPlayer) {
+              setSession((prev) => {
+                const next: SessionState = {
+                  ...prev,
+                  franchises: res.franchises,
+                  releasedPlayers: [...prev.releasedPlayers, res.releasedPlayer!],
+                };
+                persistCareer(next);
+                return next;
+              });
+            }
+            return { error: res.error };
+          }}
+          onRespondOffer={(offer, accept) => {
+            if (!session.config) return { accepted: false, error: 'Missing config' };
+            const res = respondToTradeOffer(
+              offer,
+              accept,
+              session.franchises,
+              session.incomingOffers,
+              resolveModeSpec(session.config),
+            );
+            setSession((prev) => {
+              const next: SessionState = {
+                ...prev,
+                franchises: res.franchises,
+                incomingOffers: res.offers,
+              };
+              persistCareer(next);
+              return next;
+            });
+            return { accepted: res.accepted, error: res.error };
+          }}
+          onProposeTrade={(params) => {
+            if (!session.config) {
+              return { accepted: false, message: 'Missing configuration.' };
+            }
+            const res = proposeUserTrade({
+              franchises: session.franchises,
+              userFranchiseId: session.userFranchiseId,
+              targetFranchiseId: params.targetFranchiseId,
+              targetPlayerId: params.targetPlayerId,
+              offerType: params.offerType,
+              offeredUserPlayerId: params.offeredUserPlayerId,
+              cashOfferCr: params.cashOfferCr,
+              mode: resolveModeSpec(session.config),
+            });
+            if (res.accepted) {
+              setSession((prev) => {
+                const next: SessionState = {
+                  ...prev,
+                  franchises: res.franchises,
+                };
+                persistCareer(next);
+                return next;
+              });
+            }
+            return { accepted: res.accepted, message: res.message };
+          }}
+          onStartMiniAuction={() => {
+            if (!session.config) return;
+            const cfg = session.config;
+            const miniAuction = buildMiniAuctionState(
+              session.franchises,
+              session.releasedPlayers,
+              cfg,
+            );
+            setSession((prev) => {
+              const next: SessionState = {
+                ...prev,
+                seasonId: makeSeasonId(),
+                route: 'AUCTION',
+                career: {
+                  ...prev.career,
+                  currentYear: Math.min(CAREER_MAX_YEARS, prev.career.currentYear + 1),
+                  phase: 'MINI_AUCTION',
+                },
+                auction: miniAuction,
+                fixtures: [],
+                releasedPlayers: [],
+                incomingOffers: [],
+              };
+              persistCareer(next);
+              return next;
+            });
+          }}
+          onSkipToNextSeason={() => {
+            setSession((prev) => {
+              const next: SessionState = {
+                ...prev,
+                seasonId: makeSeasonId(),
+                route: 'CAPTAIN_SELECT',
+                career: {
+                  ...prev.career,
+                  currentYear: Math.min(CAREER_MAX_YEARS, prev.career.currentYear + 1),
+                  phase: 'SEASON',
+                },
+                franchises: assignAllBotCaptains(prev.franchises),
+                fixtures: [],
+                releasedPlayers: [],
+                incomingOffers: [],
+              };
+              persistCareer(next);
+              return next;
+            });
+          }}
+          onConfirmMegaRetentions={(retainedPlayerIds) => {
+            if (!session.config) return { error: 'Missing config' };
+            const res = buildMegaAuctionRetentionState({
+              franchises: session.franchises,
+              userFranchiseId: session.userFranchiseId,
+              retainedUserPlayerIds: retainedPlayerIds,
+              config: session.config,
+            });
+            if (res.error) {
+              return { error: res.error };
+            }
+            setSession((prev) => {
+              const next: SessionState = {
+                ...prev,
+                seasonId: makeSeasonId(),
+                route: 'AUCTION',
+                career: {
+                  ...prev.career,
+                  currentYear: Math.min(CAREER_MAX_YEARS, prev.career.currentYear + 1),
+                  phase: 'MEGA_AUCTION',
+                },
+                franchises: res.franchises,
+                auction: res.auctionState,
+                fixtures: [],
+                releasedPlayers: [],
+                incomingOffers: [],
+              };
+              persistCareer(next);
+              return next;
+            });
+            return { error: null };
+          }}
+          onReturnToSetup={handleReturnToSetup}
+        />
+      )}
     </>
   );
 }

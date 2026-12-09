@@ -1,15 +1,20 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowDown,
   ArrowLeftRight,
+  ArrowUp,
   Award,
   FastForward,
   Flame,
+  ListOrdered,
+  MapPin,
   Play,
   ShieldAlert,
   Sparkles,
   X,
   Zap,
 } from 'lucide-react';
+import { getPitchBadges, getPitchById } from '../engine/pitchDatabase';
 import { pickRandomRoastQuote } from '../engine/roastQuotes';
 import {
   applyInteractiveBattingImpactSub,
@@ -24,6 +29,7 @@ import {
   isInningsComplete,
   isTestInnings3EndsMatch,
   pickAutoEligibleBowlerIndex,
+  reorderUnbattedBatter,
   selectNextBowler,
   simulateFullInnings,
   simulateNextBall,
@@ -31,6 +37,7 @@ import {
   validateImpactSubSwap,
 } from '../engine/matchSimulator';
 import {
+  DifficultyLevel,
   Franchise,
   GameModeSpec,
   InningsState,
@@ -50,6 +57,7 @@ interface MatchSimScreenProps {
   homeLineup: MatchLineup;
   awayLineup: MatchLineup;
   userFranchiseId: string;
+  difficulty?: DifficultyLevel;
   muted: boolean;
   onToggleMute: () => void;
   onMatchComplete: (completedFixture: MatchFixture) => void;
@@ -91,8 +99,14 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
   homeLineup,
   awayLineup,
   userFranchiseId,
+  difficulty = 'NORMAL',
   onMatchComplete,
 }) => {
+  const venuePitch = useMemo(
+    () => fixture.pitch ?? getPitchById(),
+    [fixture.pitch],
+  );
+  const pitchBadges = useMemo(() => getPitchBadges(venuePitch), [venuePitch]);
   const firstBattingTeam =
     fixture.firstInningsTeamId === awayFranchise.id
       ? awayFranchise
@@ -143,6 +157,7 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
   const [shakeActive, setShakeActive] = useState<boolean>(false);
 
   const [showSubModal, setShowSubModal] = useState<boolean>(false);
+  const [showOrderModal, setShowOrderModal] = useState<boolean>(false);
   const [subInId, setSubInId] = useState<string>('');
   const [subOutId, setSubOutId] = useState<string>('');
   const [subError, setSubError] = useState<string | null>(null);
@@ -278,6 +293,7 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
   const awaitingBowlerPick =
     !matchResult &&
     !showSubModal &&
+    !showOrderModal &&
     !isInningsBreak &&
     userSide === 'BOWLING' &&
     activeInnings.ballsBowled % 6 === 0 &&
@@ -386,7 +402,11 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
   };
 
   const handleAutoSelectBowler = () => {
-    const idx = pickAutoEligibleBowlerIndex(activeInnings);
+    const idx = pickAutoEligibleBowlerIndex(activeInnings, {
+      bowlingFranchise: bowlingTeam,
+      difficulty,
+      pitch: venuePitch,
+    });
     const chosen = activeInnings.bowlingCard[idx];
     if (chosen) {
       handleSelectBowler(chosen.playerId);
@@ -523,7 +543,7 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
   };
 
   const advanceOneBall = () => {
-    if (matchResult || showSubModal || awaitingBowlerPick) return;
+    if (matchResult || showSubModal || showOrderModal || awaitingBowlerPick) return;
     if (inningsNum === 1) {
       if (isInningsComplete(innings1, null)) {
         setSpeed('PAUSED');
@@ -538,6 +558,9 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
         null,
         Math.random,
         true,
+        venuePitch,
+        difficulty,
+        userFranchiseId,
       );
       playBallSfx(next);
       setInnings1(next);
@@ -568,6 +591,9 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
         target,
         Math.random,
         true,
+        venuePitch,
+        difficulty,
+        userFranchiseId,
       );
       playBallSfx(next);
       setInnings2(next);
@@ -611,6 +637,9 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
         null,
         Math.random,
         true,
+        venuePitch,
+        difficulty,
+        userFranchiseId,
       );
       playBallSfx(next);
       setInnings3(next);
@@ -653,6 +682,9 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
         target,
         Math.random,
         true,
+        venuePitch,
+        difficulty,
+        userFranchiseId,
       );
       playBallSfx(next);
       setInnings4(next);
@@ -682,6 +714,10 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
           secondBattingTeam,
           firstBattingLineup,
           null,
+          Math.random,
+          venuePitch,
+          difficulty,
+          userFranchiseId,
         );
     const syncedSecond = syncLineupAfterImpactSub(
       secondBattingLineup,
@@ -712,6 +748,10 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
           firstBattingTeam,
           syncedSecond,
           inn2Target,
+          Math.random,
+          venuePitch,
+          difficulty,
+          userFranchiseId,
         );
 
     if (isTestMatch) {
@@ -733,6 +773,10 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
             secondBattingTeam,
             syncedFirst,
             null,
+            Math.random,
+            venuePitch,
+            difficulty,
+            userFranchiseId,
           );
 
       let finalInn4: InningsState | null = null;
@@ -756,6 +800,10 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
               firstBattingTeam,
               syncedSecond,
               target4,
+              Math.random,
+              venuePitch,
+              difficulty,
+              userFranchiseId,
             );
       }
 
@@ -798,6 +846,7 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
       speed === 'PAUSED' ||
       matchResult ||
       showSubModal ||
+      showOrderModal ||
       awaitingBowlerPick ||
       isInningsBreak
     ) {
@@ -924,6 +973,20 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
     userSubs.length > 0 &&
     !userTeamUsedImpact;
 
+  const unbattedEligibleBatters = useMemo(() => {
+    if (userSide !== 'BATTING' || matchResult || isInningsBreak) return [];
+    return activeInnings.battingCard.filter(
+      (b, idx) =>
+        idx !== activeInnings.strikerIndex &&
+        idx !== activeInnings.nonStrikerIndex &&
+        !b.out &&
+        !b.subbedOut &&
+        b.balls === 0,
+    );
+  }, [userSide, matchResult, isInningsBreak, activeInnings]);
+
+  const canChangeBattingOrder = unbattedEligibleBatters.length >= 2;
+
   const displayInnings =
     scorecardTab === 4 && innings4
       ? innings4
@@ -983,6 +1046,21 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
         franchiseAccentHex={battingTeam.accentHex}
         rightActions={
           <div className="flex flex-wrap items-center gap-1.5">
+            {canChangeBattingOrder && (
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playButtonTouch();
+                  setSpeed('PAUSED');
+                  setShowOrderModal(true);
+                }}
+                className="neu-pill neu-press inline-flex items-center gap-1 border-[#00E5FF]/50 px-2.5 py-1 text-[11px] font-bold text-[#00E5FF] hover:bg-[#00E5FF] hover:text-[#090D1A]"
+              >
+                <ListOrdered className="h-3 w-3" />
+                <span>CHANGE BATTING ORDER</span>
+              </button>
+            )}
+
             {canTriggerUserSub && (
               <button
                 type="button"
@@ -1086,13 +1164,21 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
           {/* Split Team Crest VS Arena Header */}
           <header className="neu-card-highlight p-4 sm:p-5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold uppercase tracking-wider text-[#00E5FF]">
-              <span>
-                {fixture.label} · {isTestMatch ? 'Test Format · ' : ''}
-                {mode.oversPerInnings} Ov · Max {mode.maxOversPerBowler} Ov/Bowler
-                {tossWinnerTeam && fixture.tossDecision
-                  ? ` · Toss: ${tossWinnerTeam.shortCode} (${fixture.tossDecision})`
-                  : ''}
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <span>
+                  {fixture.label} · {isTestMatch ? 'Test Format · ' : ''}
+                  {mode.oversPerInnings} Ov · Max {mode.maxOversPerBowler} Ov/Bowler
+                  {tossWinnerTeam && fixture.tossDecision
+                    ? ` · Toss: ${tossWinnerTeam.shortCode} (${fixture.tossDecision})`
+                    : ''}
+                </span>
+                <span className="neu-inset inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold text-[#F5B82E] normal-case">
+                  <MapPin className="h-3 w-3 shrink-0" />
+                  <span>
+                    {venuePitch.name} ({pitchBadges[0]?.label ?? venuePitch.tagline})
+                  </span>
+                </span>
+              </div>
               {(activeInnings.impactSubUsed || activeInnings.bowlingImpactSubUsed) && (
                 <span className="neu-pill inline-flex items-center gap-1 px-2.5 py-0.5 text-[11px] font-bold text-[#F5B82E]">
                   <Zap className="h-3 w-3" />
@@ -1560,9 +1646,25 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
 
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
               <div className="lg:col-span-7 neu-card p-5 overflow-x-auto">
-                <h2 className="text-sm font-bold text-white mb-3">
-                  {displayBattingTeam.name} Batting — Active &amp; Dismissed Batters
-                </h2>
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                  <h2 className="text-sm font-bold text-white">
+                    {displayBattingTeam.name} Batting — Active &amp; Dismissed Batters
+                  </h2>
+                  {canChangeBattingOrder && scorecardTab === inningsNum && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundEngine.playButtonTouch();
+                        setSpeed('PAUSED');
+                        setShowOrderModal(true);
+                      }}
+                      className="neu-inset neu-press inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-bold text-[#00E5FF] hover:border-[#00E5FF]/50"
+                    >
+                      <ListOrdered className="h-3 w-3" />
+                      <span>CHANGE BATTING ORDER</span>
+                    </button>
+                  )}
+                </div>
                 <table className="w-full text-left text-xs">
                   <thead>
                     <tr className="border-b border-white/10 text-slate-400">
@@ -1985,6 +2087,122 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
                 className="gold-metallic-btn neu-press rounded-xl px-5 py-2 text-xs font-extrabold"
               >
                 Execute Substitution
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Mid-Innings Live Batting Order Editor Modal */}
+      {showOrderModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Change Batting Order"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4"
+        >
+          <div className="neu-card-highlight w-full max-w-md p-6 space-y-4">
+            <div className="flex items-start justify-between gap-3 border-b border-white/10 pb-3">
+              <div>
+                <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#00E5FF]">
+                  Live Tactical Order · {battingTeam.shortCode}
+                </div>
+                <h2 className="font-display text-2xl font-bold text-white">
+                  Change Batting Order
+                </h2>
+                <p className="text-xs text-slate-400">
+                  Reorder unbatted squad batters dynamically. Current crease pair and dismissed batters stay locked.
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close Batting Order Editor"
+                onClick={() => {
+                  soundEngine.playButtonTouch();
+                  setShowOrderModal(false);
+                }}
+                className="neu-inset neu-press inline-flex h-8 w-8 items-center justify-center text-slate-300 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {unbattedEligibleBatters.length === 0 ? (
+              <p className="text-xs text-slate-400 py-4 text-center">
+                No unbatted batters remaining to reorder in this innings.
+              </p>
+            ) : (
+              <div className="space-y-2 max-h-72 overflow-y-auto neu-scroll pr-1">
+                {unbattedEligibleBatters.map((bat, idx) => (
+                  <div
+                    key={bat.playerId}
+                    className="neu-inset flex items-center justify-between gap-2 px-3.5 py-2.5"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-white truncate">
+                        <span className="font-mono-num text-[#F5B82E] mr-2">
+                          #{idx + 1}
+                        </span>
+                        {bat.name}
+                        {bat.playerId === battingTeam.captainId ? ' [C]' : ''}
+                      </div>
+                      <div className="text-[11px] text-slate-400">
+                        {bat.role}
+                        {bat.isOverseas ? ' · Overseas' : ''}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        disabled={idx === 0}
+                        aria-label={`Move ${bat.name} up`}
+                        onClick={() => {
+                          soundEngine.playButtonTouch();
+                          setActiveInningsState(
+                            reorderUnbattedBatter(activeInnings, bat.playerId, 'UP'),
+                          );
+                        }}
+                        className="neu-card neu-press inline-flex h-8 w-8 items-center justify-center text-slate-200 hover:text-[#00E5FF] disabled:opacity-30"
+                      >
+                        <ArrowUp className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={idx === unbattedEligibleBatters.length - 1}
+                        aria-label={`Move ${bat.name} down`}
+                        onClick={() => {
+                          soundEngine.playButtonTouch();
+                          setActiveInningsState(
+                            reorderUnbattedBatter(activeInnings, bat.playerId, 'DOWN'),
+                          );
+                        }}
+                        className="neu-card neu-press inline-flex h-8 w-8 items-center justify-center text-slate-200 hover:text-[#00E5FF] disabled:opacity-30"
+                      >
+                        <ArrowDown className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="flex justify-end pt-2">
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playButtonTouch();
+                  setShowOrderModal(false);
+                  if (!awaitingBowlerPick && !isInningsBreak) {
+                    setSpeed(
+                      soundEngine.getSettings().simSpeed === 'FAST'
+                        ? '5X'
+                        : '1X',
+                    );
+                  }
+                }}
+                className="gold-metallic-btn neu-press rounded-xl px-5 py-2 text-xs font-extrabold"
+              >
+                Done &amp; Resume
               </button>
             </div>
           </div>

@@ -109,6 +109,11 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
                       </span>
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
+                          {season.careerYear !== undefined && (
+                            <span className="rounded bg-[#00E5FF]/15 px-1.5 py-0.5 text-[10px] font-bold uppercase text-[#00E5FF]">
+                              Yr {season.careerYear}/16
+                            </span>
+                          )}
                           <span className="font-display text-lg font-extrabold text-white truncate">
                             {season.champion.name}
                           </span>

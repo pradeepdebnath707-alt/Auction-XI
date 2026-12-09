@@ -1,19 +1,23 @@
 import { getRequiredBowlersCount } from './auctionEngine';
 import {
+  calculateBowlerBaseScore,
   EnginePlayerInput,
   MatchDeliveryContext,
   resolveDelivery,
+  resolveMatchPhase,
 } from './ballResolutionEngine';
 import {
   BallOutcomeEvent,
   BattingLine,
   BowlingLine,
+  DifficultyLevel,
   Franchise,
   GameModeSpec,
   InningsState,
   ManOfTheMatchAward,
   MatchLineup,
   OverSummary,
+  PitchProfile,
   Player,
 } from './types';
 
@@ -313,6 +317,7 @@ export function createInitialInnings(
     isDesignatedWk: p.id === resolvedDesignatedWkId || p.role === 'WK',
     oversBalls: 0,
     maidens: 0,
+    dotsBowled: 0,
     runsConceded: 0,
     wickets: 0,
     foursConceded: 0,
@@ -394,10 +399,76 @@ export function getBowlerEligibility(
   });
 }
 
-export function pickAutoEligibleBowlerIndex(innings: InningsState): number {
+export function pickAutoEligibleBowlerIndex(
+  innings: InningsState,
+  options?: {
+    bowlingFranchise?: Franchise;
+    difficulty?: DifficultyLevel;
+    pitch?: PitchProfile;
+  },
+): number {
   const list = getBowlerEligibility(innings);
   const eligible = list.filter((x) => x.eligible);
+  const difficulty = options?.difficulty ?? 'NORMAL';
+  const bowlingFranchise = options?.bowlingFranchise;
+  const pitch = options?.pitch;
+
   if (eligible.length > 0) {
+    if (
+      (difficulty === 'HARD' || difficulty === 'INDIAN_LEVEL') &&
+      bowlingFranchise
+    ) {
+      const nextOver = Math.floor(innings.ballsBowled / 6) + 1;
+      const { phase } = resolveMatchPhase(nextOver, innings.maxOvers);
+
+      const scoreBowler = (line: BowlingLine): number => {
+        const player = getPlayerById(bowlingFranchise, line.playerId);
+        const roleScore =
+          line.role === 'BOWL' ? 40 : line.role === 'AR' ? 24 : -25;
+        if (!player) {
+          return roleScore - line.oversBalls * 0.5;
+        }
+        const bowlBase = calculateBowlerBaseScore(player).BowlBase;
+        const ab = (player.abilities ?? []).join(' ').toLowerCase();
+        const isSpin = player.bowlingStyle === 'SPIN';
+        const isPace = !isSpin;
+
+        let tacticalScore = roleScore + bowlBase * 0.65;
+        if (pitch) {
+          tacticalScore *= isSpin ? pitch.spinMultiplier : pitch.paceMultiplier;
+        }
+        if (phase === 'PP' && isPace) tacticalScore += 14;
+        if (phase === 'PP' && (ab.includes('powerplay') || ab.includes('swing'))) {
+          tacticalScore += 16;
+        }
+        if (phase === 'MID' && isSpin) tacticalScore += 15;
+        if (
+          phase === 'DEATH' &&
+          (ab.includes('death') || ab.includes('yorker') || line.role === 'BOWL')
+        ) {
+          tacticalScore += 18;
+        }
+
+        // Prefer freshest quota in key overs
+        const remainingBalls = innings.maxOversPerBowler * 6 - line.oversBalls;
+        tacticalScore += remainingBalls * 0.4;
+
+        // Slight penalty if already leaking lots of runs today
+        if (line.oversBalls >= 6) {
+          const todayEcon = line.runsConceded / (line.oversBalls / 6);
+          if (todayEcon > 10.5 && line.wickets === 0) tacticalScore -= 12;
+        }
+        return tacticalScore;
+      };
+
+      const smartSorted = [...eligible].sort(
+        (a, b) => scoreBowler(b.bowler) - scoreBowler(a.bowler),
+      );
+      return innings.bowlingCard.findIndex(
+        (b) => b.playerId === smartSorted[0].bowler.playerId,
+      );
+    }
+
     const sorted = [...eligible].sort((a, b) => {
       const roleRank = (r: Player['role']) =>
         r === 'BOWL' ? 3 : r === 'AR' ? 2 : 1;
@@ -437,6 +508,60 @@ export function selectNextBowler(
   return {
     ...innings,
     currentBowlerIndex: idx,
+  };
+}
+
+/**
+ * Reorders batters who have NOT yet batted (`balls === 0 && !out && !subbedOut`)
+ * and are NOT currently at the crease (`strikerIndex` / `nonStrikerIndex`).
+ * Swaps cleanly with the nearest eligible unbatted batter in `direction`, keeping
+ * crease indices (`strikerIndex`, `nonStrikerIndex`) completely invariant.
+ */
+export function reorderUnbattedBatter(
+  innings: InningsState,
+  playerId: string,
+  direction: 'UP' | 'DOWN',
+): InningsState {
+  const isUnbattedEligible = (line: BattingLine, idx: number) =>
+    idx !== innings.strikerIndex &&
+    idx !== innings.nonStrikerIndex &&
+    !line.out &&
+    !line.subbedOut &&
+    line.balls === 0;
+
+  const currentIdx = innings.battingCard.findIndex(
+    (b, idx) => b.playerId === playerId && isUnbattedEligible(b, idx),
+  );
+  if (currentIdx < 0) return innings;
+
+  let targetIdx = -1;
+  if (direction === 'UP') {
+    for (let i = currentIdx - 1; i >= 0; i--) {
+      if (isUnbattedEligible(innings.battingCard[i], i)) {
+        targetIdx = i;
+        break;
+      }
+    }
+  } else {
+    for (let i = currentIdx + 1; i < innings.battingCard.length; i++) {
+      if (isUnbattedEligible(innings.battingCard[i], i)) {
+        targetIdx = i;
+        break;
+      }
+    }
+  }
+
+  if (targetIdx < 0) return innings;
+
+  const nextCard = innings.battingCard.map((b) => ({ ...b }));
+  [nextCard[currentIdx], nextCard[targetIdx]] = [
+    nextCard[targetIdx],
+    nextCard[currentIdx],
+  ];
+
+  return {
+    ...innings,
+    battingCard: nextCard,
   };
 }
 
@@ -660,6 +785,7 @@ export function applyInteractiveBowlingImpactSub(
     isDesignatedWk: replacingDesignatedWk || subPlayer.role === 'WK',
     oversBalls: 0,
     maidens: 0,
+    dotsBowled: 0,
     runsConceded: 0,
     wickets: 0,
     foursConceded: 0,
@@ -775,6 +901,9 @@ export function simulateNextBall(
   targetRuns: number | null,
   rng: () => number = Math.random,
   allowAutoImpact = true,
+  pitch?: PitchProfile,
+  difficulty: DifficultyLevel = 'NORMAL',
+  userFranchiseId?: string | null,
 ): InningsState {
   if (isInningsComplete(innings, targetRuns)) {
     return innings;
@@ -927,6 +1056,22 @@ export function simulateNextBall(
       ? Math.max(0, targetRuns - next.runs) / (ballsRemaining / 6)
       : 0;
 
+  const userIsBatting =
+    userFranchiseId !== undefined && userFranchiseId !== null
+      ? battingFranchise.id === userFranchiseId
+      : !battingFranchise.isBot;
+  const userIsBowling =
+    userFranchiseId !== undefined && userFranchiseId !== null
+      ? bowlingFranchise.id === userFranchiseId
+      : !bowlingFranchise.isBot;
+
+  const aiAdvantageSide: 'BAT' | 'BOWL' | null =
+    battingFranchise.isBot && userIsBowling
+      ? 'BAT'
+      : bowlingFranchise.isBot && userIsBatting
+        ? 'BOWL'
+        : null;
+
   const matchContext: MatchDeliveryContext = {
     overNumber: Math.floor(next.ballsBowled / 6) + 1,
     ballInOver: (next.ballsBowled % 6) + 1,
@@ -940,7 +1085,10 @@ export function simulateNextBall(
     dotsInCurrentOver: next.currentOverBalls.filter((b) => b === '0').length,
     consecutiveWickets,
     consecutiveSixes,
-    pitchType: 'BALANCED',
+    pitchType: pitch?.pitchType ?? 'BALANCED',
+    pitch,
+    difficulty,
+    aiAdvantageSide,
   };
 
   const resolvedStriker: EnginePlayerInput = batter ?? {
@@ -1031,6 +1179,7 @@ export function simulateNextBall(
     runs = 0;
     ballSymbol = '0';
     strikerLine.balls += 1;
+    bowlerLine.dotsBowled = (bowlerLine.dotsBowled ?? 0) + 1;
     commentary = `Dot ball. Tight line from ${bowlerLine.name}, ${strikerLine.name} defends.`;
   } else {
     runs = Number(resolution.outcome);
@@ -1106,7 +1255,11 @@ export function simulateNextBall(
       next.nonStrikerIndex,
       next.strikerIndex,
     ];
-    next.currentBowlerIndex = pickAutoEligibleBowlerIndex(next);
+    next.currentBowlerIndex = pickAutoEligibleBowlerIndex(next, {
+      bowlingFranchise,
+      difficulty,
+      pitch,
+    });
   }
 
   const overDisplay = Math.floor((next.ballsBowled - 1) / 6);
@@ -1141,6 +1294,9 @@ export function simulateFullInnings(
   battingLineup: MatchLineup,
   targetRuns: number | null,
   rng: () => number = Math.random,
+  pitch?: PitchProfile,
+  difficulty: DifficultyLevel = 'NORMAL',
+  userFranchiseId?: string | null,
 ): InningsState {
   let curr = innings;
   while (!isInningsComplete(curr, targetRuns)) {
@@ -1153,6 +1309,9 @@ export function simulateFullInnings(
       targetRuns,
       rng,
       true,
+      pitch,
+      difficulty,
+      userFranchiseId,
     );
   }
   return curr;

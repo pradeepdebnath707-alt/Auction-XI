@@ -5,12 +5,14 @@ import {
   Check,
   Crown,
   Lock,
+  MapPin,
   Play,
   ShieldAlert,
   Star,
   Users,
 } from 'lucide-react';
 import { autoSelectLineup, validateLineupSelection } from '../engine/matchSimulator';
+import { getPitchBadges, getPitchById } from '../engine/pitchDatabase';
 import {
   Franchise,
   MatchFixture,
@@ -32,12 +34,6 @@ interface LineupScreenProps {
 }
 
 type LineupTab = 'BATTING_ORDER' | 'SUBSTITUTES';
-
-function formatCountdown(totalSec: number): string {
-  const mins = Math.floor(totalSec / 60);
-  const secs = totalSec % 60;
-  return `${mins}:${String(secs).padStart(2, '0')}`;
-}
 
 export const LineupScreen: React.FC<LineupScreenProps> = ({
   config,
@@ -61,8 +57,12 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
   const [primaryImpactId, setPrimaryImpactId] = useState<string | null>(
     initialAuto.primaryImpactId,
   );
-  const [secondsLeft, setSecondsLeft] = useState<number>(120);
   const [error, setError] = useState<string | null>(null);
+  const venuePitch = useMemo(
+    () => fixture.pitch ?? getPitchById(),
+    [fixture.pitch],
+  );
+  const pitchBadges = useMemo(() => getPitchBadges(venuePitch), [venuePitch]);
 
   const squadPlayers = userFranchise.squad.map((s) => s.player);
   const playingPlayers: Player[] = selectedIds
@@ -167,46 +167,6 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
 
   const lockedRef = useRef(false);
 
-  useEffect(() => {
-    if (secondsLeft <= 0) return;
-    const id = window.setInterval(() => {
-      setSecondsLeft((prev) => Math.max(0, prev - 1));
-    }, 1000);
-    return () => window.clearInterval(id);
-  }, [secondsLeft <= 0]);
-
-  useEffect(() => {
-    if (secondsLeft !== 0 || lockedRef.current) return;
-    lockedRef.current = true;
-    const fallback = autoSelectLineup(userFranchise, mode);
-    const validBenchIds = benchPlayers
-      .slice(0, mode.maxNamedSubs)
-      .map((p) => p.id);
-    const resolvedSubs = namedSubIds.length > 0 ? namedSubIds : validBenchIds;
-    onLockLineup(
-      validation.valid
-        ? {
-            franchiseId: userFranchise.id,
-            playingIds: selectedIds,
-            designatedWkId,
-            namedSubIds: resolvedSubs,
-            primaryImpactId: primaryImpactId ?? resolvedSubs[0] ?? null,
-          }
-        : fallback,
-    );
-  }, [
-    secondsLeft,
-    userFranchise,
-    mode,
-    selectedIds,
-    designatedWkId,
-    namedSubIds,
-    primaryImpactId,
-    benchPlayers,
-    validation.valid,
-    onLockLineup,
-  ]);
-
   const handleConfirm = () => {
     if (lockedRef.current) return;
     if (!validation.valid) {
@@ -238,10 +198,10 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
         franchiseShortCode={userFranchise.shortCode}
         franchiseAccentHex={userFranchise.accentHex}
         rightActions={
-          <div className="neu-pill inline-flex items-center gap-2 px-3 py-1.5 text-xs">
-            <span className="text-slate-400">Strategy Timer</span>
-            <span className="font-mono-num font-bold text-[#F5B82E]">
-              {formatCountdown(secondsLeft)} ({secondsLeft}s)
+          <div className="neu-pill inline-flex items-center gap-1.5 px-3 py-1.5 text-xs">
+            <MapPin className="h-3.5 w-3.5 text-[#00E5FF]" />
+            <span className="font-semibold text-slate-200 truncate max-w-[180px]">
+              {venuePitch.name}
             </span>
           </div>
         }
@@ -255,10 +215,49 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
                 {fixture.label} · vs {opponentFranchise.name} · {mode.oversPerInnings} Overs (Max {mode.maxOversPerBowler} Ov/Bowler)
               </p>
               <h1 className="font-display text-3xl sm:text-4xl font-bold text-white">
-                Pre-Match Strategy Window
+                Pre-Match Lineup &amp; Pitch Report
               </h1>
             </div>
           </div>
+
+          {/* World Venue & Pitch Intelligence Card */}
+          <section
+            aria-label="Venue and Pitch Conditions"
+            className="neu-card-highlight p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+          >
+            <div className="space-y-1 min-w-0">
+              <div className="flex flex-wrap items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-[#F5B82E]">
+                <MapPin className="h-3.5 w-3.5 shrink-0" />
+                <span>
+                  {venuePitch.name} · {venuePitch.city}
+                </span>
+              </div>
+              <div className="text-sm font-bold text-white">
+                {venuePitch.tagline}
+              </div>
+              <p className="text-xs text-slate-300 leading-relaxed">
+                {venuePitch.description}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+              {pitchBadges.map((badge) => (
+                <span
+                  key={badge.label}
+                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-extrabold whitespace-nowrap ${
+                    badge.tone === 'GOLD'
+                      ? 'border-[#F5B82E]/50 bg-[#F5B82E]/15 text-[#F5B82E]'
+                      : badge.tone === 'EMERALD'
+                        ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300'
+                        : badge.tone === 'ROSE'
+                          ? 'border-rose-500/50 bg-rose-500/15 text-rose-300'
+                          : 'border-[#00E5FF]/50 bg-[#00E5FF]/15 text-[#00E5FF]'
+                  }`}
+                >
+                  {badge.label}
+                </span>
+              ))}
+            </div>
+          </section>
 
           {/* Summary Status Strip */}
           <div className="neu-inset flex flex-wrap items-center gap-4 px-4 py-3 text-xs sm:text-sm text-slate-300">
@@ -648,7 +647,7 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
             className="gold-metallic-btn neu-press inline-flex min-h-[44px] items-center gap-2 rounded-xl px-7 py-2.5 text-sm font-extrabold"
           >
             <Play className="h-4 w-4 fill-current" />
-            <span>Lock In &amp; Ready</span>
+            <span>START MATCH</span>
           </button>
         </div>
       </footer>

@@ -38,9 +38,9 @@ import {
   pickRandomRoastQuote,
 } from './roastQuotes';
 import {
+  autoSelectLineup,
   applyInteractiveBattingImpactSub,
   applyInteractiveBowlingImpactSub,
-  autoSelectLineup,
   calculateMatchImpactBreakdown,
   computeMatchManOfTheMatch,
   computeTestMatchLiveStatus,
@@ -49,6 +49,8 @@ import {
   decideBotToss,
   getBowlerEligibility,
   isTestInnings3EndsMatch,
+  pickAutoEligibleBowlerIndex,
+  reorderUnbattedBatter,
   simulateFullInnings,
   simulateNextBall,
   syncLineupAfterImpactSub,
@@ -86,6 +88,30 @@ import {
   isLowerOrderFighterProfile,
   resolveDelivery,
 } from './ballResolutionEngine';
+import {
+  computePlayerStarRating,
+  evaluatePlayerForBot,
+  pickBotBidder,
+} from './botBidderAI';
+import {
+  getPitchBadges,
+  getPitchById,
+  PITCH_DATABASE,
+} from './pitchDatabase';
+import {
+  autoReleaseBotPlayersForOffseason,
+  buildMegaAuctionRetentionState,
+  buildMiniAuctionState,
+  calculateRetentionCostCr,
+  createInitialCareerState,
+  generateIncomingTradeOffers,
+  isMegaAuctionTriggerYear,
+  loadCareerSnapshot,
+  proposeUserTrade,
+  releasePlayerFromSquad,
+  respondToTradeOffer,
+  saveCareerSnapshot,
+} from './careerEngine';
 
 test('mode budgets, Blitz 7-player squad, match overs, and universal 3-over bowler cap strictly match specification', () => {
   assert.equal(GAME_MODES.BLITZ.startingPurseCr, 20);
@@ -1853,6 +1879,481 @@ test('Ball-by-Ball Engine Section 6 Tests 1-4: Kohli vs Bumrah, Abhishek Early S
     'Yorker King negates Big Hitter 3-ball six streak bonus in Death overs',
   );
 });
+
+function makeBlitzTestConfig(): RoomConfig {
+  return {
+    roomId: 'TEST-ROOM',
+    roomPin: '1234',
+    hostFranchiseName: 'Chennai Super Kings',
+    totalTeams: 4,
+    botAllowance: 3,
+    mode: 'BLITZ',
+    selectedEras: ALL_ERAS,
+    matchesPerTeam: 2,
+    leagueRounds: 1,
+    rtmEnabled: false,
+  };
+}
+
+test('pure random balanced shuffle deck produces exact role totals and varies across seeds', () => {
+  const cfg = makeBlitzTestConfig();
+  let s1 = 101;
+  const rng1 = () => {
+    s1 = (s1 * 1664525 + 1013904223) >>> 0;
+    return s1 / 0x100000000;
+  };
+  let s2 = 9091;
+  const rng2 = () => {
+    s2 = (s2 * 1664525 + 1013904223) >>> 0;
+    return s2 / 0x100000000;
+  };
+
+  const spec = computeBalancedDeckSpec(cfg);
+  const res1 = buildDynamicBalancedDeck(cfg, undefined, rng1);
+  const res2 = buildDynamicBalancedDeck(cfg, undefined, rng2);
+
+  assert.equal(res1.deck.length, spec.deckSize);
+  assert.equal(res2.deck.length, spec.deckSize);
+  assert.equal(res1.deck.filter((p) => p.role === 'WK').length, spec.wkCount);
+  assert.equal(res1.deck.filter((p) => p.role === 'BAT').length, spec.batCount);
+  assert.equal(res1.deck.filter((p) => p.role === 'AR').length, spec.allCount);
+  assert.equal(res1.remainingPool.length, 0);
+
+  const ids1 = res1.deck.map((p) => p.id).join(',');
+  const ids2 = res2.deck.map((p) => p.id).join(',');
+  assert.notEqual(ids1, ids2, 'Pure random deck must yield distinct player pools across RNG seeds');
+});
+
+test('star-chasing bot AI bids aggressively on marquee stars while reserving 0.20 Cr per mandatory slot', () => {
+  const all = getBasePlayers();
+  const kohli = all.find((p) => p.name.toLowerCase().includes('virat kohli')) ?? all[0];
+  const filler =
+    all.find((p) => p.role === 'BAT' && p.basePriceCr <= 0.5 && p.id !== kohli.id) ?? all[1];
+
+  assert.ok(
+    computePlayerStarRating(kohli) > computePlayerStarRating(filler),
+    'Marquee star rating must exceed budget filler rating',
+  );
+
+  const cfg = makeBlitzTestConfig();
+  const franchises = createInitialFranchises(cfg);
+  const bot = franchises.find((f) => f.isBot)!;
+  const kohliEval = evaluatePlayerForBot(bot, kohli, GAME_MODES.BLITZ, 1.0);
+  const fillerEval = evaluatePlayerForBot(bot, filler, GAME_MODES.BLITZ, 1.0);
+  assert.ok(
+    kohliEval.maxWillingCr > fillerEval.maxWillingCr,
+    'Star-chasing bot max willingness must be significantly higher for marquee icon',
+  );
+
+  const lowPurseBot = {
+    ...bot,
+    purseRemainingCr: 2.0,
+    squad: [],
+  };
+  const cappedEval = evaluatePlayerForBot(lowPurseBot, kohli, GAME_MODES.BLITZ, 1.0);
+  assert.ok(
+    cappedEval.maxWillingCr <= 0.8 + 1e-6 || lowPurseBot.purseRemainingCr < kohli.basePriceCr,
+    'Bot valuation must reserve 0.20 Cr per remaining mandatory squad slot',
+  );
+
+  const decision = pickBotBidder(
+    franchises,
+    kohli,
+    kohli.basePriceCr,
+    null,
+    GAME_MODES.BLITZ,
+    Object.fromEntries(franchises.map((f) => [f.id, 10])),
+    () => 0.2,
+  );
+  assert.ok(decision && decision.bidAmountCr >= kohli.basePriceCr);
+});
+
+test('world pitch database contains 10 iconic venues that measurably shape match simulation', () => {
+  assert.equal(PITCH_DATABASE.length, 10);
+  for (const pitch of PITCH_DATABASE) {
+    assert.ok(getPitchBadges(pitch).length >= 1);
+  }
+
+  const all = getBasePlayers();
+  const byName = (sub: string) =>
+    all.find((p) => p.name.toLowerCase().includes(sub.toLowerCase()))!;
+  const kohli = byName('virat kohli');
+  const chahal = byName('yuzvendra chahal');
+  const bumrah = byName('jasprit bumrah');
+
+  const chepauk = getPitchById('chepauk');
+  const chinnaswamy = getPitchById('chinnaswamy');
+  const lords = getPitchById('lords');
+  const mcg = getPitchById('mcg');
+  const dubai = getPitchById('dubai');
+
+  const chepaukSpin = resolveDelivery(
+    kohli,
+    chahal,
+    { overNumber: 10, slot: 3, pitch: chepauk, inningsNumber: 1 },
+    () => 0.5,
+  );
+  const belterSpin = resolveDelivery(
+    kohli,
+    chahal,
+    { overNumber: 10, slot: 3, pitch: chinnaswamy, inningsNumber: 1 },
+    () => 0.5,
+  );
+  assert.ok(
+    chepaukSpin.probabilities.W > belterSpin.probabilities.W,
+    'Chepauk rank turner must raise spinner wicket probability above Chinnaswamy belter',
+  );
+
+  const lordsPace = resolveDelivery(
+    kohli,
+    bumrah,
+    { overNumber: 3, slot: 3, pitch: lords, inningsNumber: 1 },
+    () => 0.5,
+  );
+  const belterPace = resolveDelivery(
+    kohli,
+    bumrah,
+    { overNumber: 3, slot: 3, pitch: chinnaswamy, inningsNumber: 1 },
+    () => 0.5,
+  );
+  assert.ok(
+    lordsPace.probabilities.W > belterPace.probabilities.W,
+    "Lord's slope must boost fast bowler wicket threat over Chinnaswamy",
+  );
+
+  const mcgHit = resolveDelivery(
+    kohli,
+    chahal,
+    { overNumber: 16, slot: 3, pitch: mcg, inningsNumber: 1 },
+    () => 0.5,
+  );
+  assert.ok(
+    mcgHit.probabilities['6'] < belterSpin.probabilities['6'],
+    'MCG big boundaries must curb six-hitting rate compared to Chinnaswamy',
+  );
+
+  const dubai1st = resolveDelivery(
+    kohli,
+    bumrah,
+    { overNumber: 15, slot: 3, pitch: dubai, inningsNumber: 1 },
+    () => 0.5,
+  );
+  const dubai2nd = resolveDelivery(
+    kohli,
+    bumrah,
+    { overNumber: 15, slot: 3, pitch: dubai, inningsNumber: 2 },
+    () => 0.5,
+  );
+  assert.ok(
+    dubai2nd.BatEffective > dubai1st.BatEffective,
+    'Dubai 2nd-innings dew must boost chasing batting effectiveness',
+  );
+});
+
+test('3-tier difficulty settings sharpen AI tactical edge and bowler selection', () => {
+  const all = getBasePlayers();
+  const byName = (sub: string) =>
+    all.find((p) => p.name.toLowerCase().includes(sub.toLowerCase()))!;
+  const kohli = byName('virat kohli');
+  const bumrah = byName('jasprit bumrah');
+
+  const normalUserBat = resolveDelivery(
+    kohli,
+    bumrah,
+    { overNumber: 18, slot: 3, difficulty: 'NORMAL', aiAdvantageSide: 'BOWL' },
+    () => 0.5,
+  );
+  const indianUserBat = resolveDelivery(
+    kohli,
+    bumrah,
+    { overNumber: 18, slot: 3, difficulty: 'INDIAN_LEVEL', aiAdvantageSide: 'BOWL' },
+    () => 0.5,
+  );
+  assert.ok(
+    indianUserBat.BowlEffective > normalUserBat.BowlEffective,
+    'INDIAN_LEVEL difficulty must sharpen AI bowling execution against user batters',
+  );
+
+  const franchises = createInitialFranchises(makeBlitzTestConfig());
+  const wkPool = all.filter((p) => p.role === 'WK');
+  const batPool = all.filter((p) => p.role === 'BAT');
+  const bowlPool = all.filter((p) => p.role === 'BOWL' || p.role === 'AR');
+  franchises.forEach((f, idx) => {
+    f.squad = [
+      { player: wkPool[idx], boughtPriceCr: 2 },
+      { player: batPool[idx * 2], boughtPriceCr: 2 },
+      { player: batPool[idx * 2 + 1], boughtPriceCr: 2 },
+      { player: bowlPool[idx * 4], boughtPriceCr: 2 },
+      { player: bowlPool[idx * 4 + 1], boughtPriceCr: 2 },
+      { player: bowlPool[idx * 4 + 2], boughtPriceCr: 2 },
+      { player: bowlPool[idx * 4 + 3], boughtPriceCr: 2 },
+    ];
+    f.captainId = f.squad[0].player.id;
+  });
+
+  const lineups = autoSelectLineup(franchises[1], GAME_MODES.BLITZ);
+  const batLineup = autoSelectLineup(franchises[0], GAME_MODES.BLITZ);
+  const inn = createInitialInnings(
+    franchises[0],
+    franchises[1],
+    batLineup,
+    lineups,
+    GAME_MODES.BLITZ,
+  );
+  const pickedIdx = pickAutoEligibleBowlerIndex(inn, {
+    bowlingFranchise: franchises[1],
+    difficulty: 'INDIAN_LEVEL',
+    pitch: getPitchById('chepauk'),
+  });
+  assert.ok(pickedIdx >= 0 && pickedIdx < inn.bowlingCard.length);
+});
+
+test('live in-match reorderUnbattedBatter swaps only unbatted batters while leaving crease batters invariant', () => {
+  const all = getBasePlayers();
+  const franchises = createInitialFranchises(makeBlitzTestConfig());
+  const wkPool = all.filter((p) => p.role === 'WK');
+  const bowlPool = all.filter((p) => p.role === 'BOWL' || p.role === 'AR');
+  const batPool = all.filter((p) => p.role === 'BAT');
+
+  franchises.forEach((f, idx) => {
+    f.squad = [
+      { player: wkPool[idx], boughtPriceCr: 2 },
+      { player: batPool[idx * 2], boughtPriceCr: 2 },
+      { player: batPool[idx * 2 + 1], boughtPriceCr: 2 },
+      { player: bowlPool[idx * 4], boughtPriceCr: 2 },
+      { player: bowlPool[idx * 4 + 1], boughtPriceCr: 2 },
+      { player: bowlPool[idx * 4 + 2], boughtPriceCr: 2 },
+      { player: bowlPool[idx * 4 + 3], boughtPriceCr: 2 },
+    ];
+    f.captainId = f.squad[0].player.id;
+  });
+
+  const l0 = autoSelectLineup(franchises[0], GAME_MODES.BLITZ);
+  const l1 = autoSelectLineup(franchises[1], GAME_MODES.BLITZ);
+  const inn = createInitialInnings(franchises[0], franchises[1], l0, l1, GAME_MODES.BLITZ);
+
+  const opener0Id = inn.battingCard[0].playerId;
+  const opener1Id = inn.battingCard[1].playerId;
+  const pos3Id = inn.battingCard[3].playerId;
+  const pos4Id = inn.battingCard[4].playerId;
+
+  const blocked = reorderUnbattedBatter(inn, opener0Id, 'DOWN');
+  assert.equal(blocked.battingCard[0].playerId, opener0Id);
+
+  const reordered = reorderUnbattedBatter(inn, pos4Id, 'UP');
+  assert.equal(reordered.battingCard[0].playerId, opener0Id);
+  assert.equal(reordered.battingCard[1].playerId, opener1Id);
+  assert.equal(reordered.battingCard[3].playerId, pos4Id);
+  assert.equal(reordered.battingCard[4].playerId, pos3Id);
+});
+
+test('Tournament MVP applies dot-ball bonus, negative penalties, and strict 1,000 point cap', () => {
+  const all = getBasePlayers();
+  const franchises = createInitialFranchises(makeBlitzTestConfig());
+  const wkPool = all.filter((p) => p.role === 'WK');
+  const batPool = all.filter((p) => p.role === 'BAT');
+  const bowlPool = all.filter((p) => p.role === 'BOWL' || p.role === 'AR');
+  franchises.forEach((f, idx) => {
+    f.squad = [
+      { player: wkPool[idx], boughtPriceCr: 2 },
+      { player: batPool[idx * 2], boughtPriceCr: 2 },
+      { player: batPool[idx * 2 + 1], boughtPriceCr: 2 },
+      { player: bowlPool[idx * 4], boughtPriceCr: 2 },
+      { player: bowlPool[idx * 4 + 1], boughtPriceCr: 2 },
+      { player: bowlPool[idx * 4 + 2], boughtPriceCr: 2 },
+      { player: bowlPool[idx * 4 + 3], boughtPriceCr: 2 },
+    ];
+    f.captainId = f.squad[0].player.id;
+  });
+
+  const l0 = autoSelectLineup(franchises[0], GAME_MODES.BLITZ);
+  const l1 = autoSelectLineup(franchises[1], GAME_MODES.BLITZ);
+  const inn1 = createInitialInnings(franchises[0], franchises[1], l0, l1, GAME_MODES.BLITZ);
+  const inn2 = createInitialInnings(franchises[1], franchises[0], l1, l0, GAME_MODES.BLITZ);
+
+  const starBatter = inn1.battingCard[0];
+  starBatter.runs = 950;
+  starBatter.balls = 200;
+  starBatter.fours = 80;
+  starBatter.sixes = 90;
+
+  const duckBatter = inn1.battingCard[1];
+  duckBatter.runs = 0;
+  duckBatter.balls = 4;
+  duckBatter.out = true;
+
+  const starBowler = inn1.bowlingCard[0];
+  starBowler.oversBalls = 18;
+  starBowler.dotsBowled = 10;
+  starBowler.runsConceded = 15;
+  starBowler.wickets = 4;
+
+  const bwExpensive = inn2.bowlingCard[0];
+  bwExpensive.oversBalls = 12;
+  bwExpensive.runsConceded = 40;
+  bwExpensive.wickets = 0;
+
+  const syntheticFixture: ReturnType<typeof generateLeagueSchedule>[number] = {
+    id: 'fx_mvp_cap',
+    label: 'League Match 1',
+    stage: 'LEAGUE',
+    homeFranchiseId: franchises[0].id,
+    awayFranchiseId: franchises[1].id,
+    completed: true,
+    innings1: inn1,
+    innings2: inn2,
+    winnerId: franchises[0].id,
+    resultSummary: 'CSK won',
+  };
+
+  const boards = computeTournamentLeaderboards([syntheticFixture], franchises);
+  const starEntry = boards.mvpLeaderboard.find((m) => m.playerId === starBatter.playerId)!;
+  assert.equal(starEntry.mvpPoints, 1000, 'MVP points must be strictly capped at 1,000');
+
+  const expensiveEntry = boards.mvpLeaderboard.find((m) => m.playerId === bwExpensive.playerId)!;
+  assert.ok(expensiveEntry.mvpPoints >= 0, 'Negative penalties floor gracefully at 0');
+
+  const bowlerEntry = boards.mvpLeaderboard.find((m) => m.playerId === starBowler.playerId)!;
+  assert.ok(bowlerEntry.mvpPoints >= 105, 'Bowler MVP must include +0.5 per dot ball');
+});
+
+test('16-year career engine handles releases, incoming/user trades, mini-auctions, 3-year mega retentions (+20%), and localStorage resume', () => {
+  assert.equal(isMegaAuctionTriggerYear(1), false);
+  assert.equal(isMegaAuctionTriggerYear(2), false);
+  assert.equal(isMegaAuctionTriggerYear(3), true);
+  assert.equal(isMegaAuctionTriggerYear(6), true);
+  assert.equal(isMegaAuctionTriggerYear(9), true);
+  assert.equal(isMegaAuctionTriggerYear(12), true);
+  assert.equal(isMegaAuctionTriggerYear(15), true);
+  assert.equal(isMegaAuctionTriggerYear(16), false);
+
+  assert.equal(calculateRetentionCostCr(10), 12);
+
+  const cfg = makeBlitzTestConfig();
+  const all = getBasePlayers();
+  const wkPool = all.filter((p) => p.role === 'WK');
+  const pacers = all.filter((p) => p.role === 'BOWL' || p.role === 'AR');
+  const bats = all.filter((p) => p.role === 'BAT');
+
+  const franchises = createInitialFranchises(cfg);
+  franchises.forEach((f, idx) => {
+    f.purseRemainingCr = 5;
+    f.squad = [
+      { player: wkPool[idx], boughtPriceCr: 2.0 },
+      { player: bats[idx * 2], boughtPriceCr: 3.0 },
+      { player: bats[idx * 2 + 1], boughtPriceCr: 1.5 },
+      { player: pacers[idx * 4], boughtPriceCr: 2.5 },
+      { player: pacers[idx * 4 + 1], boughtPriceCr: 2.0 },
+      { player: pacers[idx * 4 + 2], boughtPriceCr: 1.0 },
+      { player: pacers[idx * 4 + 3], boughtPriceCr: 1.0 },
+    ];
+    f.captainId = f.squad[0].player.id;
+  });
+
+  // 1. Release refunds exact boughtPriceCr
+  const relRes = releasePlayerFromSquad(
+    franchises,
+    franchises[0].id,
+    franchises[0].squad[6].player.id,
+  );
+  assert.equal(relRes.error, null);
+  assert.equal(relRes.franchises[0].purseRemainingCr, 6.0);
+  assert.equal(relRes.franchises[0].squad.length, 6);
+
+  // 2. Incoming trade offers & accept cash deal
+  const offers = generateIncomingTradeOffers(
+    relRes.franchises,
+    franchises[0].id,
+    GAME_MODES.BLITZ,
+    () => 0.3,
+  );
+  assert.ok(offers.length >= 1, 'AI franchises generate off-season trade offers');
+  const accepted = respondToTradeOffer(
+    offers[0],
+    true,
+    relRes.franchises,
+    offers,
+    GAME_MODES.BLITZ,
+  );
+  assert.equal(accepted.accepted, true);
+
+  // 3. User trade proposal checks fair value
+  const aiTarget = accepted.franchises[1].squad[3];
+  const lowBall = proposeUserTrade({
+    franchises: accepted.franchises,
+    userFranchiseId: franchises[0].id,
+    targetFranchiseId: franchises[1].id,
+    targetPlayerId: aiTarget.player.id,
+    offerType: 'ALL_CASH',
+    cashOfferCr: 0.25,
+    mode: GAME_MODES.BLITZ,
+  });
+  assert.equal(lowBall.accepted, false);
+
+  // 4. Bot auto-release + Mini-Auction builder
+  const botReleases = autoReleaseBotPlayersForOffseason(
+    accepted.franchises,
+    franchises[0].id,
+    GAME_MODES.BLITZ,
+    () => 0.1,
+  );
+  const miniState = buildMiniAuctionState(
+    botReleases.franchises,
+    botReleases.releasedPlayers,
+    cfg,
+    () => 0.4,
+  );
+  assert.ok(miniState.pool.length > 0);
+  const retainedId = botReleases.franchises[0].squad[0].player.id;
+
+  // 5. Year 3 Mega Auction retention (+20% price, reset purse = 20 - retainedCost)
+  const retainRes = buildMegaAuctionRetentionState({
+    franchises: botReleases.franchises,
+    userFranchiseId: franchises[0].id,
+    retainedUserPlayerIds: [retainedId],
+    config: cfg,
+    rng: () => 0.5,
+  });
+  assert.equal(retainRes.error, null);
+  const retainedCost = calculateRetentionCostCr(
+    botReleases.franchises[0].squad[0].boughtPriceCr,
+  );
+  assert.equal(retainRes.franchises[0].squad.length, 1);
+  assert.equal(retainRes.franchises[0].squad[0].boughtPriceCr, retainedCost);
+  assert.equal(
+    retainRes.franchises[0].purseRemainingCr,
+    subCr(GAME_MODES.BLITZ.startingPurseCr, retainedCost),
+  );
+
+  // 6. Save & load career snapshot in storage mock
+  const store: Record<string, string> = {};
+  const mockStorage = {
+    getItem: (k: string) => store[k] ?? null,
+    setItem: (k: string, v: string) => {
+      store[k] = v;
+    },
+  };
+  const career = createInitialCareerState();
+  saveCareerSnapshot(
+    {
+      career,
+      config: cfg,
+      franchises: retainRes.franchises,
+      userFranchiseId: franchises[0].id,
+      fixtures: [],
+      teamLineups: {},
+      difficulty: 'HARD',
+      savedAtIso: new Date().toISOString(),
+    },
+    mockStorage,
+  );
+  const loaded = loadCareerSnapshot(mockStorage);
+  assert.ok(loaded);
+  assert.equal(loaded?.difficulty, 'HARD');
+  assert.equal(loaded?.career.maxYears, 16);
+});
+
+
 
 
 
