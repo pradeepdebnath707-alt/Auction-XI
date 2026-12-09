@@ -70,7 +70,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const [blitzMatches, setBlitzMatches] = useState<2 | 3>(2);
   const [standardMatches, setStandardMatches] = useState<number>(4);
   const [leagueRounds, setLeagueRounds] = useState<1 | 2>(1);
-  const [deckMode, setDeckMode] = useState<AuctionDeckMode>('SET_WISE');
+  const [deckMode, setDeckMode] = useState<AuctionDeckMode>('BALANCED_SHUFFLE');
   const [difficulty, setDifficulty] = useState<DifficultyLevel>('NORMAL');
   const [freestyle, setFreestyle] = useState<FreestyleRules>(
     DEFAULT_FREESTYLE_RULES,

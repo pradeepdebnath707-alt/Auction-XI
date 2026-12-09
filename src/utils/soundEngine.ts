@@ -1,5 +1,5 @@
 /**
- * Procedural Web Audio API Sound Engine for Auction XI.
+ * Procedural Web Audio API Sound Engine for My Auction Squad.
  * Zero external assets required; safe for Android WebView / Capacitor & headless browsers.
  */
 

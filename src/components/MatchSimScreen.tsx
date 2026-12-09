@@ -69,6 +69,7 @@ import {
 } from '../utils/leagueHistory';
 import { useSaveSystem } from '../utils/SaveSlotsContext';
 import { soundEngine } from '../utils/soundEngine';
+import { BrandLogo } from './BrandLogo';
 import { ArcadeSettingsModal } from './GameHudChrome';
 import { HistoryDrawer } from './HistoryDrawer';
 
@@ -1497,7 +1498,7 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
           aria-label="Live Match Broadcast Header"
           className="relative z-40 mx-auto flex max-w-3xl items-center justify-between gap-2 rounded-2xl border border-white/25 bg-slate-950/45 px-2.5 py-1.5 sm:px-4 sm:py-2 backdrop-blur-xl shadow-[0_8px_32px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.22)]"
         >
-          <div className="flex items-center gap-2 min-w-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
             <button
               type="button"
               onClick={() => {
@@ -1511,11 +1512,16 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
               <ArrowLeft className="h-4 w-4" />
             </button>
 
-            <span className="font-display text-base sm:text-xl font-extrabold tracking-wider text-white whitespace-nowrap">
-              AUCTION 11
+            <BrandLogo
+              className="h-6 w-6 rounded-lg object-cover shrink-0 border border-[#F5B82E]/45"
+              alt="My Auction Squad"
+            />
+
+            <span className="font-display text-[13px] sm:text-xl font-extrabold tracking-normal sm:tracking-wider text-white whitespace-nowrap">
+              MY AUCTION SQUAD
             </span>
 
-            <span className="inline-flex items-center gap-1 rounded-full border border-rose-400/60 bg-rose-600/35 px-2 py-0.5 text-[10px] font-extrabold tracking-widest text-rose-100 shadow-[0_0_12px_rgba(244,63,94,0.5)]">
+            <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-rose-400/60 bg-rose-600/35 px-1.5 sm:px-2 py-0.5 text-[9px] sm:text-[10px] font-extrabold tracking-wider sm:tracking-widest text-rose-100 shadow-[0_0_12px_rgba(244,63,94,0.5)]">
               <span className="h-1.5 w-1.5 rounded-full bg-rose-400 animate-ping" />
               <span>LIVE</span>
             </span>

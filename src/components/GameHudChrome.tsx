@@ -27,6 +27,7 @@ import {
 } from '../utils/leagueHistory';
 import { useSaveSystem } from '../utils/SaveSlotsContext';
 import { AudioSettings, SimSpeedPref, soundEngine } from '../utils/soundEngine';
+import { BrandLogo } from './BrandLogo';
 import { HistoryDrawer } from './HistoryDrawer';
 
 export type DockTabId = 'AUCTION' | 'SQUAD' | 'MATCHES' | 'STANDINGS' | 'AWARDS';
@@ -94,7 +95,11 @@ export const TopHudBar: React.FC<TopHudBarProps> = ({
         <div className="mx-auto flex max-w-[1340px] flex-wrap items-center justify-between gap-1.5 sm:gap-2">
           {/* Left: Minimal Mode / Franchise Pill */}
           <div className="flex items-center gap-1.5 min-w-0 max-w-full">
-            <div className="neu-pill inline-flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1.5 text-xs min-w-0">
+            <div className="neu-pill inline-flex items-center gap-1.5 sm:gap-2 px-2 sm:px-3 py-1.5 text-xs min-w-0">
+              <BrandLogo
+                className="h-5 w-5 rounded-md object-cover shrink-0 border border-[#F5B82E]/40"
+                alt="My Auction Squad"
+              />
               {franchiseShortCode && (
                 <span
                   className="inline-flex h-5 items-center justify-center rounded-full px-1.5 font-display text-[10px] sm:text-[11px] font-extrabold text-white shrink-0"
@@ -105,13 +110,13 @@ export const TopHudBar: React.FC<TopHudBarProps> = ({
                   {franchiseShortCode}
                 </span>
               )}
-              <span className="font-display text-xs sm:text-sm font-extrabold tracking-wide gold-metallic-text whitespace-nowrap shrink-0">
-                AUCTION XI
+              <span className="font-display text-[11px] sm:text-sm font-extrabold tracking-wide gold-metallic-text whitespace-nowrap shrink-0">
+                MY AUCTION SQUAD
               </span>
-              <span className="text-slate-600 shrink-0" aria-hidden="true">
+              <span className="text-slate-600 shrink-0 hidden xs:inline sm:inline" aria-hidden="true">
                 ·
               </span>
-              <span className="truncate max-w-[110px] sm:max-w-xs text-[11px] sm:text-xs font-semibold text-slate-200">
+              <span className="truncate max-w-[78px] sm:max-w-xs text-[10px] sm:text-xs font-semibold text-slate-200">
                 {roomBadge}
               </span>
             </div>

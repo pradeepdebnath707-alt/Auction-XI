@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { soundEngine } from '../utils/soundEngine';
+import { BrandLogo } from './BrandLogo';
 
 interface BootLoadingScreenProps {
   onComplete: () => void;
@@ -54,13 +55,13 @@ export const BootLoadingScreen: React.FC<BootLoadingScreenProps> = ({
 
   return (
     <main
-      aria-label="Loading Auction XI Stadium Arena"
+      aria-label="Loading My Auction Squad Stadium Arena"
       className="h-[100dvh] w-full overflow-hidden flex flex-col justify-between stadium-canvas px-6 py-8 text-slate-100"
     >
       {/* Top quiet header */}
       <div className="flex items-center justify-between max-w-4xl w-full mx-auto">
         <span className="font-display text-xl font-extrabold tracking-widest gold-metallic-text">
-          AUCTION XI
+          MY AUCTION SQUAD
         </span>
         <button
           type="button"
@@ -132,56 +133,16 @@ export const BootLoadingScreen: React.FC<BootLoadingScreenProps> = ({
           </svg>
 
           {/* Inner Neumorphic Emblem Medallion */}
-          <div className="neu-card flex h-28 w-28 items-center justify-center rounded-full border border-[#F5B82E]/40">
-            <svg
-              viewBox="0 0 64 64"
-              className="h-14 w-14"
-              role="img"
-              aria-label="Cricket Ball and Auction Gavel Emblem"
-            >
-              <defs>
-                <radialGradient id="ballGlow" cx="35%" cy="30%" r="70%">
-                  <stop offset="0%" stopColor="#FDE047" />
-                  <stop offset="55%" stopColor="#F5B82E" />
-                  <stop offset="100%" stopColor="#B45309" />
-                </radialGradient>
-              </defs>
-              {/* Gavel Handle & Head */}
-              <g transform="rotate(-24 32 32)">
-                <rect x="29" y="28" width="6" height="24" rx="3" fill="#00E5FF" />
-                <rect
-                  x="16"
-                  y="14"
-                  width="32"
-                  height="13"
-                  rx="4"
-                  fill="url(#ballGlow)"
-                />
-                <rect x="14" y="16" width="4" height="9" rx="2" fill="#FDE047" />
-                <rect x="46" y="16" width="4" height="9" rx="2" fill="#FDE047" />
-              </g>
-              {/* Glowing Cricket Seam Accent */}
-              <circle
-                cx="47"
-                cy="47"
-                r="9"
-                fill="#090D1A"
-                stroke="#00E5FF"
-                strokeWidth="2"
-              />
-              <path
-                d="M42 42 Q47 47 52 52"
-                stroke="#F5B82E"
-                strokeWidth="1.6"
-                fill="none"
-                strokeDasharray="2 1.5"
-              />
-            </svg>
+          <div className="neu-card flex h-28 w-28 items-center justify-center overflow-hidden rounded-full border border-[#F5B82E]/40 p-1">
+            <BrandLogo
+              className="h-full w-full rounded-full object-cover"
+              alt="My Auction Squad Logo"
+            />
           </div>
         </div>
 
         <h1 className="mt-6 font-display text-4xl sm:text-5xl font-extrabold tracking-wider text-white">
-          AUCTION <span className="gold-metallic-text">XI</span>
+          MY AUCTION <span className="gold-metallic-text">SQUAD</span>
         </h1>
         <p className="mt-1.5 text-xs sm:text-sm font-medium tracking-wide text-slate-400">
           Initializing Franchise Purses, Scouting Archive &amp; Match Engine
