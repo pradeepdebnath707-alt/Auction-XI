@@ -289,6 +289,7 @@ export function wipeAllAuctionXiStorage(
     storage.removeItem(LEAGUE_HISTORY_STORAGE_KEY);
     storage.removeItem(ACTIVE_SEASON_STORAGE_KEY);
     storage.removeItem(CAREER_STORAGE_KEY);
+    storage.removeItem('auction_xi_save_slots_v1');
   } catch {
     // Ignore storage removal errors
   }

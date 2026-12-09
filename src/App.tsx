@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AuctionArenaScreen } from './components/AuctionArenaScreen';
 import { BootLoadingScreen } from './components/BootLoadingScreen';
 import { CaptainSelectScreen } from './components/CaptainSelectScreen';
@@ -12,6 +12,7 @@ import { HomeScreen } from './components/HomeScreen';
 import { LineupScreen } from './components/LineupScreen';
 import { MatchSimScreen } from './components/MatchSimScreen';
 import { OffseasonCareerScreen } from './components/OffseasonCareerScreen';
+import { SaveSlotsModal } from './components/SaveSlotsModal';
 import { TossResultPayload, TossScreen } from './components/TossScreen';
 import { TournamentHubScreen } from './components/TournamentHubScreen';
 import {
@@ -46,36 +47,27 @@ import {
 import {
   ALL_ERAS,
   AuctionDeckMode,
-  AuctionState,
   CareerState,
   Franchise,
+  LiveMatchSnapshot,
   MatchFixture,
   MatchLineup,
-  Player,
   RoomConfig,
   ScreenRoute,
-  TradeOffer,
+  SessionState,
   resolveModeSpec,
 } from './engine/types';
 import { subscribeWipeAllData } from './utils/leagueHistory';
+import {
+  SaveSlotsArray,
+  deleteSaveSlotByNumber,
+  loadSaveSlots,
+  saveSessionToSlot,
+  subscribeSaveSlots,
+} from './utils/saveSlots';
+import { SaveSystemContext } from './utils/SaveSlotsContext';
 import { soundEngine } from './utils/soundEngine';
 import { soundFx } from './utils/soundFx';
-
-interface SessionState {
-  seasonId: string;
-  route: ScreenRoute;
-  career: CareerState;
-  config: RoomConfig | null;
-  franchises: Franchise[];
-  userFranchiseId: string;
-  auction: AuctionState | null;
-  fixtures: MatchFixture[];
-  releasedPlayers: Player[];
-  incomingOffers: TradeOffer[];
-  activeFixtureId: string | null;
-  activeHomeLineup: MatchLineup | null;
-  activeAwayLineup: MatchLineup | null;
-}
 
 function makeSeasonId(): string {
   return `season_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
@@ -96,6 +88,7 @@ function createInitialSession(): SessionState {
     activeFixtureId: null,
     activeHomeLineup: null,
     activeAwayLineup: null,
+    restoredMatchSnapshot: null,
   };
 }
 
@@ -131,6 +124,7 @@ function createAutostartSession(): SessionState {
     activeFixtureId: null,
     activeHomeLineup: null,
     activeAwayLineup: null,
+    restoredMatchSnapshot: null,
   };
 }
 
@@ -148,6 +142,10 @@ export default function App() {
   });
 
   const [muted, setMuted] = useState<boolean>(() => soundEngine.muted);
+  const [slots, setSlots] = useState<SaveSlotsArray>(() => loadSaveSlots());
+  const [saveLoadModalOpen, setSaveLoadModalOpen] = useState<boolean>(false);
+  const [saveLoadMode, setSaveLoadMode] = useState<'SAVE' | 'LOAD'>('LOAD');
+  const liveMatchProviderRef = useRef<(() => LiveMatchSnapshot) | null>(null);
 
   useEffect(() => {
     return soundEngine.subscribe(() => {
@@ -156,8 +154,15 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    return subscribeSaveSlots((updated) => {
+      setSlots(updated);
+    });
+  }, []);
+
+  useEffect(() => {
     return subscribeWipeAllData(() => {
       setSession(createInitialSession());
+      setSlots(loadSaveSlots());
     });
   }, []);
 
@@ -199,7 +204,7 @@ export default function App() {
     [session.franchises, session.fixtures],
   );
 
-  const persistCareer = (next: SessionState) => {
+  const persistCareer = useCallback((next: SessionState) => {
     if (!next.config || next.franchises.length === 0) return;
     saveCareerSnapshot({
       career: next.career,
@@ -211,7 +216,87 @@ export default function App() {
       difficulty: next.config.difficulty ?? 'NORMAL',
       savedAtIso: new Date().toISOString(),
     });
-  };
+  }, []);
+
+  const canSaveCurrentGame =
+    session.route !== 'HOME' &&
+    session.franchises.length > 0 &&
+    Boolean(session.config);
+
+  const openSaveLoadModal = useCallback(
+    (mode?: 'SAVE' | 'LOAD') => {
+      setSaveLoadMode(mode ?? (canSaveCurrentGame ? 'SAVE' : 'LOAD'));
+      setSaveLoadModalOpen(true);
+    },
+    [canSaveCurrentGame],
+  );
+
+  const closeSaveLoadModal = useCallback(() => {
+    setSaveLoadModalOpen(false);
+  }, []);
+
+  const saveToSlot = useCallback(
+    (slotNumber: 1 | 2 | 3 | 4 | 5 | 6) => {
+      const liveSnap =
+        session.route === 'MATCH_SIM'
+          ? (liveMatchProviderRef.current?.() ?? null)
+          : null;
+      saveSessionToSlot(slotNumber, session, liveSnap);
+    },
+    [session],
+  );
+
+  const loadFromSlot = useCallback(
+    (slotNumber: 1 | 2 | 3 | 4 | 5 | 6) => {
+      const currentSlots = loadSaveSlots();
+      const record = currentSlots[slotNumber - 1];
+      if (!record) return;
+      setSession(record.session);
+      if (record.session.route !== 'HOME') {
+        persistCareer(record.session);
+      }
+      setSaveLoadModalOpen(false);
+    },
+    [persistCareer],
+  );
+
+  const deleteSlot = useCallback((slotNumber: 1 | 2 | 3 | 4 | 5 | 6) => {
+    deleteSaveSlotByNumber(slotNumber);
+  }, []);
+
+  const registerLiveMatchProvider = useCallback(
+    (provider: (() => LiveMatchSnapshot) | null) => {
+      liveMatchProviderRef.current = provider;
+    },
+    [],
+  );
+
+  const saveSystemValue = useMemo(
+    () => ({
+      slots,
+      canSaveCurrentGame,
+      saveLoadModalOpen,
+      saveLoadMode,
+      openSaveLoadModal,
+      closeSaveLoadModal,
+      saveToSlot,
+      loadFromSlot,
+      deleteSlot,
+      registerLiveMatchProvider,
+    }),
+    [
+      slots,
+      canSaveCurrentGame,
+      saveLoadModalOpen,
+      saveLoadMode,
+      openSaveLoadModal,
+      closeSaveLoadModal,
+      saveToSlot,
+      loadFromSlot,
+      deleteSlot,
+      registerLiveMatchProvider,
+    ],
+  );
 
   const handleStartOfflineAuction = (
     cfg: RoomConfig,
@@ -403,6 +488,7 @@ export default function App() {
         activeFixtureId: null,
         activeHomeLineup: null,
         activeAwayLineup: null,
+        restoredMatchSnapshot: null,
       };
       persistCareer(next);
       return next;
@@ -580,7 +666,7 @@ export default function App() {
   }
 
   return (
-    <>
+    <SaveSystemContext.Provider value={saveSystemValue}>
       {session.route === 'HOME' && (
         <HomeScreen
           onStartOfflineAuction={handleStartOfflineAuction}
@@ -717,6 +803,18 @@ export default function App() {
               difficulty={session.config.difficulty ?? 'NORMAL'}
               muted={muted}
               onToggleMute={toggleMute}
+              initialMatchSnapshot={session.restoredMatchSnapshot ?? null}
+              onBackToHub={() => {
+                persistCareer(session);
+                setSession((prev) => ({
+                  ...prev,
+                  route: 'TOURNAMENT_HUB',
+                  activeFixtureId: null,
+                  activeHomeLineup: null,
+                  activeAwayLineup: null,
+                  restoredMatchSnapshot: null,
+                }));
+              }}
               onMatchComplete={applyCompletedFixture}
             />
           );
@@ -909,6 +1007,8 @@ export default function App() {
           onReturnToSetup={handleReturnToSetup}
         />
       )}
-    </>
+
+      <SaveSlotsModal />
+    </SaveSystemContext.Provider>
   );
 }

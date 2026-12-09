@@ -180,7 +180,7 @@ export const FranchiseCoverflowPicker: React.FC<FranchiseCoverflowPickerProps> =
                         : '#00E5FF'
                       : 'rgba(255,255,255,0.08)',
                   }}
-                  className={`absolute flex w-[238px] sm:w-[264px] flex-col items-center justify-between rounded-2xl border bg-[#12192E] p-4 sm:p-5 text-center transition-[transform,opacity,border-color,box-shadow] duration-300 ease-out ${
+                  className={`absolute flex w-[224px] sm:w-[264px] flex-col items-center justify-between rounded-2xl border bg-[#12192E] p-4 sm:p-5 text-center transition-[transform,opacity,border-color,box-shadow] duration-300 ease-out ${
                     !isCenter ? 'cursor-pointer' : ''
                   }`}
                 >
@@ -245,33 +245,6 @@ export const FranchiseCoverflowPicker: React.FC<FranchiseCoverflowPickerProps> =
               );
             })}
           </div>
-        </div>
-
-        {/* Compact Quick-Jump Team Strip */}
-        <div className="mt-1 flex items-center justify-center gap-1 overflow-x-auto neu-scroll py-1 px-2">
-          {OFFICIAL_IPL_FRANCHISES.map((team, idx) => {
-            const active = idx === activeIndex;
-            const chosen =
-              team.name.toLowerCase() === selectedName.trim().toLowerCase();
-            return (
-              <button
-                key={team.id}
-                type="button"
-                aria-label={`Select ${team.name}`}
-                aria-pressed={active}
-                onClick={() => snapToIndex(idx, true)}
-                className={`neu-press rounded-lg px-2 py-1 font-display text-[11px] font-extrabold tracking-wider whitespace-nowrap shrink-0 transition-all ${
-                  active
-                    ? 'bg-[#00E5FF] text-[#090D1A] shadow-[0_0_10px_rgba(0,229,255,0.45)]'
-                    : chosen
-                      ? 'bg-[#F5B82E]/20 text-[#F5B82E] border border-[#F5B82E]/50'
-                      : 'bg-[#090D1A] text-slate-400 hover:text-white border border-white/[0.06]'
-                }`}
-              >
-                {team.shortCode}
-              </button>
-            );
-          })}
         </div>
 
         <div className="sr-only" aria-live="polite">

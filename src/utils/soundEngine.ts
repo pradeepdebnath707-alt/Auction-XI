@@ -123,7 +123,13 @@ class ProceduralSoundEngine {
       }
     }
     if (this.settings.musicEnabled && !this._muted) {
-      this.startAmbientBed();
+      if (
+        patch.musicVolume !== undefined ||
+        patch.musicEnabled === true
+      ) {
+        this.stopAmbientBed();
+        this.startAmbientBed();
+      }
     } else {
       this.stopAmbientBed();
     }
@@ -382,36 +388,132 @@ class ProceduralSoundEngine {
   }
 
   /**
-   * Subtle ambient stadium pad when Music toggle is enabled by user.
+   * Original copyright-safe T20 Stadium Anthem (brass trumpet fanfare + dhol groove)
+   * played procedurally when Music toggle is enabled by the user.
    */
   private startAmbientBed() {
     if (typeof window === 'undefined' || this.musicTimer !== null) return;
-    const playPadChord = () => {
+
+    const scheduleBar = () => {
       const ctx = this.ensureContext(true);
       if (!ctx) return;
       const now = ctx.currentTime;
-      const freqs = [130.81, 196.0, 246.94, 293.66];
-      const level = Math.max(0.0001, 0.016 * this.settings.musicVolume);
-      freqs.forEach((f, idx) => {
+      const vol = this.settings.musicVolume;
+      const step = 0.28; // ~107 BPM upbeat T20 stadium pulse (8 eighth-steps = 2.24s)
+
+      // Original D-Mixolydian stadium brass fanfare motif (copyright-safe original notes)
+      const brassPhrase: Array<{ offset: number; freq: number; dur: number }> = [
+        { offset: 0, freq: 293.66, dur: 0.24 }, // D4
+        { offset: 1, freq: 369.99, dur: 0.22 }, // F#4
+        { offset: 2, freq: 440.0, dur: 0.26 }, // A4
+        { offset: 3.5, freq: 523.25, dur: 0.22 }, // C5
+        { offset: 4.5, freq: 440.0, dur: 0.22 }, // A4
+        { offset: 5.5, freq: 587.33, dur: 0.42 }, // D5
+        { offset: 7, freq: 493.88, dur: 0.24 }, // B4
+      ];
+
+      brassPhrase.forEach(({ offset, freq, dur }) => {
+        const t = now + offset * step;
+        const osc1 = ctx.createOscillator();
+        const osc2 = ctx.createOscillator();
+        const filter = ctx.createBiquadFilter();
+        const gain = ctx.createGain();
+
+        osc1.type = 'sawtooth';
+        osc2.type = 'triangle';
+        osc1.frequency.setValueAtTime(freq, t);
+        osc2.frequency.setValueAtTime(freq * 1.003, t); // Slight chorus brass shimmer
+
+        filter.type = 'lowpass';
+        filter.frequency.setValueAtTime(1150, t);
+        filter.frequency.exponentialRampToValueAtTime(2100, t + 0.06);
+        filter.frequency.exponentialRampToValueAtTime(950, t + dur);
+
+        const level = Math.max(0.0001, 0.026 * vol);
+        gain.gain.setValueAtTime(0.0001, t);
+        gain.gain.linearRampToValueAtTime(level, t + 0.025);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+
+        osc1.connect(filter);
+        osc2.connect(filter);
+        filter.connect(gain);
+        gain.connect(ctx.destination);
+
+        osc1.start(t);
+        osc2.start(t);
+        osc1.stop(t + dur + 0.03);
+        osc2.stop(t + dur + 0.03);
+        this.musicNodes.push(osc1, osc2, filter, gain);
+      });
+
+      // Synthesized Dhol bass thump (steps 0, 2, 3, 4, 6) & high chatni slap (steps 1, 5, 7)
+      const dholBassSteps = [0, 2, 3, 4, 6];
+      dholBassSteps.forEach((s) => {
+        const t = now + s * step;
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
-        osc.type = idx % 2 === 0 ? 'sine' : 'triangle';
-        osc.frequency.setValueAtTime(f, now);
-        gain.gain.setValueAtTime(0.0001, now);
-        gain.gain.linearRampToValueAtTime(level, now + 0.8);
-        gain.gain.linearRampToValueAtTime(0.0001, now + 3.8);
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(118, t);
+        osc.frequency.exponentialRampToValueAtTime(52, t + 0.14);
+
+        const level = Math.max(0.0001, 0.042 * vol);
+        gain.gain.setValueAtTime(0.0001, t);
+        gain.gain.linearRampToValueAtTime(level, t + 0.01);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.17);
+
         osc.connect(gain);
         gain.connect(ctx.destination);
-        osc.start(now);
-        osc.stop(now + 3.9);
+        osc.start(t);
+        osc.stop(t + 0.19);
         this.musicNodes.push(osc, gain);
       });
-      if (this.musicNodes.length > 24) {
-        this.musicNodes = this.musicNodes.slice(-16);
+
+      const dholSlapSteps = [1, 3.5, 5, 7];
+      dholSlapSteps.forEach((s) => {
+        const t = now + s * step;
+        const src = ctx.createBufferSource();
+        src.buffer = this.getNoiseBuffer(ctx);
+        const filter = ctx.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.frequency.setValueAtTime(1450, t);
+        filter.Q.setValueAtTime(1.5, t);
+        const gain = ctx.createGain();
+
+        const level = Math.max(0.0001, 0.022 * vol);
+        gain.gain.setValueAtTime(0.0001, t);
+        gain.gain.linearRampToValueAtTime(level, t + 0.008);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.085);
+
+        src.connect(filter);
+        filter.connect(gain);
+        gain.connect(ctx.destination);
+        src.start(t);
+        src.stop(t + 0.1);
+        this.musicNodes.push(src, filter, gain);
+      });
+
+      // Warm stadium bass sustain root (D2 / C2)
+      const bassOsc = ctx.createOscillator();
+      const bassGain = ctx.createGain();
+      bassOsc.type = 'triangle';
+      bassOsc.frequency.setValueAtTime(73.42, now); // D2
+      bassOsc.frequency.setValueAtTime(65.41, now + 4 * step); // C2
+      bassGain.gain.setValueAtTime(0.0001, now);
+      bassGain.gain.linearRampToValueAtTime(Math.max(0.0001, 0.022 * vol), now + 0.08);
+      bassGain.gain.linearRampToValueAtTime(0.0001, now + 7.8 * step);
+      bassOsc.connect(bassGain);
+      bassGain.connect(ctx.destination);
+      bassOsc.start(now);
+      bassOsc.stop(now + 8 * step);
+      this.musicNodes.push(bassOsc, bassGain);
+
+      if (this.musicNodes.length > 64) {
+        this.musicNodes = this.musicNodes.slice(-40);
       }
     };
-    playPadChord();
-    this.musicTimer = window.setInterval(playPadChord, 3900);
+
+    scheduleBar();
+    this.musicTimer = window.setInterval(scheduleBar, 2240);
   }
 
   private stopAmbientBed() {

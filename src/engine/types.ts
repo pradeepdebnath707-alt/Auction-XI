@@ -479,6 +479,13 @@ export function resolveModeSpec(config: RoomConfig): GameModeSpec {
   };
 }
 
+export function getPresetTeamCount(mode: GameModeId): 4 | 6 | 8 | 10 | null {
+  if (mode === 'BLITZ') return 4;
+  if (mode === 'STANDARD') return 6;
+  if (mode === 'SUPER_REALISTIC') return 10;
+  return null;
+}
+
 export type DifficultyLevel = 'NORMAL' | 'HARD' | 'INDIAN_LEVEL';
 
 export type PitchId =
@@ -673,6 +680,8 @@ export interface InningsState {
   currentOverWicketTexts: string[];
   overSummaries: OverSummary[];
   events: BallOutcomeEvent[];
+  partnershipRuns?: number;
+  partnershipBalls?: number;
 }
 
 export type FixtureStage =
@@ -857,3 +866,46 @@ export type ScreenRoute =
   | 'MATCH_SIM'
   | 'CHAMPION'
   | 'OFFSEASON';
+
+export interface LiveMatchSnapshot {
+  fixtureId: string;
+  inningsNum: 1 | 2 | 3 | 4;
+  scorecardTab: 1 | 2 | 3 | 4;
+  innings1: InningsState;
+  innings2: InningsState | null;
+  innings3: InningsState | null;
+  innings4: InningsState | null;
+  lineupMap: Record<string, MatchLineup>;
+  pickedOverKey: string | null;
+}
+
+export interface SessionState {
+  seasonId: string;
+  route: ScreenRoute;
+  career: CareerState;
+  config: RoomConfig | null;
+  franchises: Franchise[];
+  userFranchiseId: string;
+  auction: AuctionState | null;
+  fixtures: MatchFixture[];
+  releasedPlayers: Player[];
+  incomingOffers: TradeOffer[];
+  activeFixtureId: string | null;
+  activeHomeLineup: MatchLineup | null;
+  activeAwayLineup: MatchLineup | null;
+  restoredMatchSnapshot?: LiveMatchSnapshot | null;
+}
+
+export interface SaveSlotRecord {
+  slotNumber: 1 | 2 | 3 | 4 | 5 | 6;
+  franchiseName: string;
+  franchiseShortCode: string;
+  franchiseAccentHex: string;
+  gameModeLabel: string;
+  currentYear: number;
+  maxYears: number;
+  phaseLabel: string;
+  savedAtIso: string;
+  session: SessionState;
+}
+

@@ -1,0 +1,40 @@
+import React, { createContext, useContext } from 'react';
+import { LiveMatchSnapshot } from '../engine/types';
+import { SaveSlotsArray } from './saveSlots';
+
+export interface SaveSystemContextValue {
+  slots: SaveSlotsArray;
+  canSaveCurrentGame: boolean;
+  saveLoadModalOpen: boolean;
+  saveLoadMode: 'SAVE' | 'LOAD';
+  openSaveLoadModal: (mode?: 'SAVE' | 'LOAD') => void;
+  closeSaveLoadModal: () => void;
+  saveToSlot: (slotNumber: 1 | 2 | 3 | 4 | 5 | 6) => void;
+  loadFromSlot: (slotNumber: 1 | 2 | 3 | 4 | 5 | 6) => void;
+  deleteSlot: (slotNumber: 1 | 2 | 3 | 4 | 5 | 6) => void;
+  registerLiveMatchProvider: (
+    provider: (() => LiveMatchSnapshot) | null,
+  ) => void;
+}
+
+const noop = () => {};
+
+const DEFAULT_CONTEXT: SaveSystemContextValue = {
+  slots: [null, null, null, null, null, null],
+  canSaveCurrentGame: false,
+  saveLoadModalOpen: false,
+  saveLoadMode: 'LOAD',
+  openSaveLoadModal: noop,
+  closeSaveLoadModal: noop,
+  saveToSlot: noop,
+  loadFromSlot: noop,
+  deleteSlot: noop,
+  registerLiveMatchProvider: noop,
+};
+
+export const SaveSystemContext =
+  createContext<SaveSystemContextValue>(DEFAULT_CONTEXT);
+
+export function useSaveSystem(): SaveSystemContextValue {
+  return useContext(SaveSystemContext);
+}

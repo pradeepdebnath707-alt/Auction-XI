@@ -1,0 +1,191 @@
+import {
+  AUCTION_SET_META,
+  LiveMatchSnapshot,
+  OFFICIAL_IPL_FRANCHISES,
+  SaveSlotRecord,
+  SessionState,
+  resolveModeSpec,
+} from '../engine/types';
+
+export const MAX_SAVE_SLOTS = 6;
+export const SAVE_SLOTS_STORAGE_KEY = 'auction_xi_save_slots_v1';
+
+export type SaveSlotsArray = Array<SaveSlotRecord | null>;
+
+type StorageReader = Pick<Storage, 'getItem'>;
+type StorageWriter = Pick<Storage, 'getItem' | 'setItem'>;
+
+function createEmptySlots(): SaveSlotsArray {
+  return [null, null, null, null, null, null];
+}
+
+export function inferSavePhaseLabel(session: SessionState): string {
+  switch (session.route) {
+    case 'AUCTION': {
+      const setMeta = session.auction?.activeSet
+        ? AUCTION_SET_META[session.auction.activeSet]
+        : null;
+      return setMeta ? `Auction · ${setMeta.title.split(':')[0]}` : 'Auction';
+    }
+    case 'CAPTAIN_SELECT':
+      return 'Captain Select';
+    case 'LINEUP':
+      return 'Lineup Prep';
+    case 'TOSS':
+      return 'Match Toss';
+    case 'MATCH_SIM': {
+      const active = session.fixtures.find(
+        (f) => f.id === session.activeFixtureId,
+      );
+      return active ? `Live · ${active.label}` : 'Live Match';
+    }
+    case 'TOURNAMENT_HUB': {
+      const nextUnplayed = session.fixtures.find((f) => !f.completed);
+      if (!nextUnplayed) return 'Tournament Complete';
+      if (nextUnplayed.stage !== 'LEAGUE') {
+        return `Playoffs · ${nextUnplayed.label}`;
+      }
+      return 'League Stage';
+    }
+    case 'CHAMPION':
+      return 'Season Podium';
+    case 'OFFSEASON':
+      if (session.career.phase === 'MEGA_RETENTION') return 'Mega Retention';
+      if (session.career.phase === 'CAREER_COMPLETE') return 'Career Complete';
+      return 'Off-Season';
+    case 'HOME':
+    default:
+      return 'Lobby Setup';
+  }
+}
+
+export function loadSaveSlots(
+  storage: StorageReader | null = typeof window !== 'undefined'
+    ? window.localStorage
+    : null,
+): SaveSlotsArray {
+  const empty = createEmptySlots();
+  if (!storage) return empty;
+  try {
+    const raw = storage.getItem(SAVE_SLOTS_STORAGE_KEY);
+    if (!raw) return empty;
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return empty;
+    return empty.map((_, idx) => {
+      const item = parsed[idx];
+      if (!item || typeof item !== 'object') return null;
+      const rec = item as SaveSlotRecord;
+      if (
+        !rec.session ||
+        typeof rec.franchiseName !== 'string' ||
+        typeof rec.savedAtIso !== 'string'
+      ) {
+        return null;
+      }
+      return {
+        ...rec,
+        slotNumber: (idx + 1) as SaveSlotRecord['slotNumber'],
+      };
+    });
+  } catch {
+    return empty;
+  }
+}
+
+function writeSaveSlots(
+  slots: SaveSlotsArray,
+  storage: StorageWriter | null,
+): void {
+  if (storage) {
+    try {
+      storage.setItem(SAVE_SLOTS_STORAGE_KEY, JSON.stringify(slots));
+    } catch {
+      // Ignore quota exceeded errors
+    }
+  }
+  slotListeners.forEach((fn) => fn(slots));
+}
+
+export function saveSessionToSlot(
+  slotNumber: 1 | 2 | 3 | 4 | 5 | 6,
+  session: SessionState,
+  liveMatchSnapshot: LiveMatchSnapshot | null = null,
+  storage: StorageWriter | null = typeof window !== 'undefined'
+    ? window.localStorage
+    : null,
+): { slots: SaveSlotsArray; savedRecord: SaveSlotRecord } {
+  const existing = loadSaveSlots(storage);
+  const userFranchise =
+    session.franchises.find((f) => f.id === session.userFranchiseId) ??
+    session.franchises[0];
+  const official = OFFICIAL_IPL_FRANCHISES.find(
+    (f) =>
+      f.name.toLowerCase() ===
+      (
+        userFranchise?.name ??
+        session.config?.hostFranchiseName ??
+        'Mumbai Indians'
+      ).toLowerCase(),
+  );
+
+  const franchiseName =
+    userFranchise?.name ??
+    session.config?.hostFranchiseName ??
+    'Mumbai Indians';
+  const franchiseShortCode =
+    userFranchise?.shortCode ?? official?.shortCode ?? 'XI';
+  const franchiseAccentHex =
+    userFranchise?.accentHex ?? official?.primaryHex ?? '#00E5FF';
+  const gameModeLabel = session.config
+    ? resolveModeSpec(session.config).label
+    : 'Blitz Mode';
+
+  const clonedSession: SessionState = JSON.parse(
+    JSON.stringify({
+      ...session,
+      restoredMatchSnapshot: liveMatchSnapshot ?? session.restoredMatchSnapshot ?? null,
+    }),
+  ) as SessionState;
+
+  const record: SaveSlotRecord = {
+    slotNumber,
+    franchiseName,
+    franchiseShortCode,
+    franchiseAccentHex,
+    gameModeLabel,
+    currentYear: session.career.currentYear,
+    maxYears: session.career.maxYears,
+    phaseLabel: inferSavePhaseLabel(session),
+    savedAtIso: new Date().toISOString(),
+    session: clonedSession,
+  };
+
+  const next = [...existing];
+  next[slotNumber - 1] = record;
+  writeSaveSlots(next, storage);
+  return { slots: next, savedRecord: record };
+}
+
+export function deleteSaveSlotByNumber(
+  slotNumber: 1 | 2 | 3 | 4 | 5 | 6,
+  storage: StorageWriter | null = typeof window !== 'undefined'
+    ? window.localStorage
+    : null,
+): SaveSlotsArray {
+  const existing = loadSaveSlots(storage);
+  const next = [...existing];
+  next[slotNumber - 1] = null;
+  writeSaveSlots(next, storage);
+  return next;
+}
+
+const slotListeners = new Set<(slots: SaveSlotsArray) => void>();
+
+export function subscribeSaveSlots(
+  listener: (slots: SaveSlotsArray) => void,
+): () => void {
+  slotListeners.add(listener);
+  return () => {
+    slotListeners.delete(listener);
+  };
+}

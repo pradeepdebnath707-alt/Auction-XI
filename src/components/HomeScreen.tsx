@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Database,
   Layers,
   Play,
   ShieldAlert,
@@ -27,9 +28,11 @@ import {
   GameModeId,
   OFFICIAL_IPL_FRANCHISES,
   RoomConfig,
+  getPresetTeamCount,
   resolveModeSpec,
 } from '../engine/types';
 import { subscribeWipeAllData } from '../utils/leagueHistory';
+import { useSaveSystem } from '../utils/SaveSlotsContext';
 import { soundEngine } from '../utils/soundEngine';
 import { FranchiseCoverflowPicker } from './FranchiseCoverflowPicker';
 import { TopHudBar } from './GameHudChrome';
@@ -81,6 +84,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const [savedCareer, setSavedCareer] = useState<CareerSnapshot | null>(() =>
     loadCareerSnapshot(),
   );
+  const { openSaveLoadModal, slots } = useSaveSystem();
+  const savedSlotsCount = slots.filter(Boolean).length;
 
   useEffect(() => {
     return subscribeWipeAllData(() => {
@@ -334,11 +339,15 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                         soundEngine.playButtonTouch();
                         setError(null);
                         setMode(mId);
+                        const lockedTeams = getPresetTeamCount(mId);
+                        if (lockedTeams !== null) {
+                          setTotalTeams(lockedTeams);
+                        }
                         if (mId === 'FREESTYLE') {
                           setShowFreestyleModal(true);
                         }
                       }}
-                      className={`neu-press rounded-lg px-2.5 sm:px-3 py-1.5 text-[11px] sm:text-xs font-extrabold whitespace-nowrap ${
+                      className={`neu-press rounded-lg px-2 sm:px-3 py-1.5 text-[11px] sm:text-xs font-extrabold whitespace-nowrap ${
                         active
                           ? 'gold-metallic-btn'
                           : 'text-slate-300 hover:text-white'
@@ -364,32 +373,34 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 )}
               </div>
 
-              {/* Teams (4T / 6T / 8T / 10T) */}
-              <div
-                role="group"
-                aria-label="Total Teams"
-                className="neu-inset flex items-center gap-1 p-1"
-              >
-                {([4, 6, 8, 10] as const).map((cnt) => (
-                  <button
-                    key={cnt}
-                    type="button"
-                    aria-pressed={totalTeams === cnt}
-                    onClick={() => {
-                      soundEngine.playButtonTouch();
-                      setError(null);
-                      setTotalTeams(cnt);
-                    }}
-                    className={`neu-press rounded-lg px-2.5 py-1.5 font-mono-num text-[11px] sm:text-xs font-extrabold whitespace-nowrap ${
-                      totalTeams === cnt
-                        ? 'bg-[#00E5FF] text-[#090D1A]'
-                        : 'text-slate-300 hover:text-white'
-                    }`}
-                  >
-                    {cnt}T
-                  </button>
-                ))}
-              </div>
+              {/* Total Teams (Customizable ONLY in Freestyle Mode; locked in Blitz/Standard/Super) */}
+              {mode === 'FREESTYLE' && (
+                <div
+                  role="group"
+                  aria-label="Total Teams"
+                  className="neu-inset flex items-center gap-1 p-1"
+                >
+                  {([4, 6, 8, 10] as const).map((cnt) => (
+                    <button
+                      key={cnt}
+                      type="button"
+                      aria-pressed={totalTeams === cnt}
+                      onClick={() => {
+                        soundEngine.playButtonTouch();
+                        setError(null);
+                        setTotalTeams(cnt);
+                      }}
+                      className={`neu-press rounded-lg px-2.5 py-1.5 font-mono-num text-[11px] sm:text-xs font-extrabold whitespace-nowrap ${
+                        totalTeams === cnt
+                          ? 'bg-[#00E5FF] text-[#090D1A]'
+                          : 'text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      {cnt}T
+                    </button>
+                  ))}
+                </div>
+              )}
 
               {/* Matches / Rounds Pill */}
               {mode === 'BLITZ' && (
@@ -649,15 +660,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       </section>
 
       {/* Pinned Thumb-Zone Start CTA */}
-      <footer className="relative z-10 shrink-0 border-t border-white/[0.07] bg-[#0A0F1E]/95 backdrop-blur-md px-3 py-2.5 sm:px-8">
-        <div className="mx-auto flex max-w-[1060px] items-center justify-between gap-3">
-          <div
-            className={`${
-              savedCareer && savedCareer.career.phase !== 'CAREER_COMPLETE'
-                ? 'hidden sm:flex'
-                : 'flex'
-            } items-center gap-2.5 min-w-0`}
-          >
+      <footer className="relative z-10 shrink-0 border-t border-white/[0.07] bg-[#0A0F1E]/95 backdrop-blur-md px-2.5 py-2 sm:px-8 sm:py-2.5">
+        <div className="mx-auto flex max-w-[1060px] flex-wrap items-center justify-between gap-2 sm:gap-3">
+          <div className="hidden md:flex items-center gap-2.5 min-w-0">
             <span
               className="inline-flex h-8 w-10 shrink-0 items-center justify-center rounded-xl font-display text-sm font-extrabold text-white shadow"
               style={{
@@ -680,13 +685,23 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             </div>
           </div>
 
-          <div
-            className={`flex items-center gap-2 shrink-0 ${
-              savedCareer && savedCareer.career.phase !== 'CAREER_COMPLETE'
-                ? 'w-full sm:w-auto justify-between sm:justify-end'
-                : ''
-            }`}
-          >
+          <div className="flex flex-1 md:flex-initial flex-wrap items-center justify-end gap-1.5 sm:gap-2 min-w-0">
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playButtonTouch();
+                openSaveLoadModal('LOAD');
+              }}
+              className="neu-pill neu-press inline-flex min-h-[44px] items-center justify-center gap-1.5 border-[#00E5FF]/40 px-3 py-2 text-[11px] sm:text-xs font-extrabold text-[#00E5FF] hover:border-[#00E5FF] whitespace-nowrap shrink-0"
+            >
+              <Database className="h-3.5 w-3.5 shrink-0" />
+              <span>
+                <span className="sm:hidden">Slots</span>
+                <span className="hidden sm:inline">Save &amp; Load</span>
+                {savedSlotsCount > 0 ? ` (${savedSlotsCount}/6)` : ''}
+              </span>
+            </button>
+
             {savedCareer &&
               savedCareer.career.phase !== 'CAREER_COMPLETE' &&
               onResumeCareer && (
@@ -696,7 +711,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                     soundEngine.playButtonTouch();
                     onResumeCareer(savedCareer);
                   }}
-                  className="neu-press inline-flex flex-1 sm:flex-initial min-h-[46px] items-center justify-center gap-1.5 rounded-xl border border-[#00E5FF]/50 bg-[#00E5FF]/15 px-3 sm:px-4 py-2.5 text-xs font-extrabold text-[#00E5FF] hover:bg-[#00E5FF] hover:text-[#090D1A] whitespace-nowrap shrink-0"
+                  className="neu-press inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[#00E5FF]/50 bg-[#00E5FF]/15 px-3 sm:px-4 py-2 text-[11px] sm:text-xs font-extrabold text-[#00E5FF] hover:bg-[#00E5FF] hover:text-[#090D1A] whitespace-nowrap shrink-0"
                 >
                   <span>Resume Yr {savedCareer.career.currentYear}/16</span>
                 </button>
@@ -706,10 +721,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               type="button"
               data-start="true"
               onClick={launchOfflineAuction}
-              className="gold-metallic-btn neu-press inline-flex flex-1 sm:flex-initial min-h-[46px] items-center justify-center gap-1.5 sm:gap-2 rounded-xl px-3.5 sm:px-7 py-2.5 text-xs sm:text-sm font-extrabold tracking-wide whitespace-nowrap shrink-0"
+              className="gold-metallic-btn neu-press inline-flex flex-1 sm:flex-initial min-h-[44px] items-center justify-center gap-1.5 sm:gap-2 rounded-xl px-3.5 sm:px-7 py-2 text-xs sm:text-sm font-extrabold tracking-wide whitespace-nowrap shrink-0"
             >
               <Play className="h-4 w-4 fill-current shrink-0" />
-              <span>START OFFLINE AUCTION</span>
+              <span className="sm:hidden">START AUCTION</span>
+              <span className="hidden sm:inline">START OFFLINE AUCTION</span>
             </button>
           </div>
         </div>

@@ -365,6 +365,8 @@ export function createInitialInnings(
     currentOverWicketTexts: [],
     overSummaries: [],
     events: [],
+    partnershipRuns: 0,
+    partnershipBalls: 0,
   };
 }
 
@@ -996,7 +998,22 @@ export function simulateNextBall(
 
   const eCtrl = bowler?.hiddenEngine.economyControl ?? 0.65;
 
-  // Occasional Wide delivery (does not count as a legal ball)
+  let partnershipRuns = 0;
+  let inferredPartnershipBalls = 0;
+  for (const ev of next.events) {
+    if (ev.isWicket) break;
+    partnershipRuns += ev.runs;
+    if (!ev.isExtra) inferredPartnershipBalls += 1;
+  }
+  const prevPartnershipRuns =
+    innings.partnershipRuns !== undefined
+      ? innings.partnershipRuns
+      : partnershipRuns;
+  const prevPartnershipBalls =
+    innings.partnershipBalls !== undefined
+      ? innings.partnershipBalls
+      : inferredPartnershipBalls;
+
   const wideProb = Math.max(0.012, 0.036 - eCtrl * 0.02);
   const roll = rng();
 
@@ -1005,6 +1022,8 @@ export function simulateNextBall(
     bowlerLine.runsConceded += 1;
     next.currentOverRuns += 1;
     next.currentOverBalls.push('WD');
+    next.partnershipRuns = prevPartnershipRuns + 1;
+    next.partnershipBalls = prevPartnershipBalls;
 
     const overDisplay = Math.floor(next.ballsBowled / 6);
     const ballInOver = (next.ballsBowled % 6) + 1;
@@ -1042,12 +1061,6 @@ export function simulateNextBall(
     if (ev.isExtra || ev.batterName !== strikerLine.name) continue;
     if (ev.isBoundarySix) consecutiveSixes++;
     else break;
-  }
-
-  let partnershipRuns = 0;
-  for (const ev of next.events) {
-    if (ev.isWicket) break;
-    partnershipRuns += ev.runs;
   }
 
   const ballsRemaining = Math.max(1, next.maxOvers * 6 - next.ballsBowled);
@@ -1200,6 +1213,11 @@ export function simulateNextBall(
     next.currentOverWicketTexts.push(
       `${strikerLine.name} ${strikerLine.runs} (${strikerLine.balls})`,
     );
+    next.partnershipRuns = 0;
+    next.partnershipBalls = 0;
+  } else {
+    next.partnershipRuns = prevPartnershipRuns + runs;
+    next.partnershipBalls = prevPartnershipBalls + 1;
   }
   if (isFour) next.currentOverFours += 1;
   if (isSix) next.currentOverSixes += 1;
@@ -1732,4 +1750,53 @@ export function computeMatchManOfTheMatch(
     fieldingFigures,
   };
 }
+
+export interface WormDataPoint {
+  over: number;
+  runs: number;
+  wickets: number;
+  wicketFall: boolean;
+}
+
+export function computeInningsWormPoints(
+  innings: InningsState | null | undefined,
+): WormDataPoint[] {
+  if (!innings) return [];
+  const points: WormDataPoint[] = [
+    { over: 0, runs: 0, wickets: 0, wicketFall: false },
+  ];
+  const orderedOvers = [...innings.overSummaries].sort(
+    (a, b) => a.overNumber - b.overNumber,
+  );
+  let cumRuns = 0;
+  let cumWickets = 0;
+  let lastOver = 0;
+
+  for (const ov of orderedOvers) {
+    cumRuns += ov.runs;
+    cumWickets += ov.wickets;
+    lastOver = ov.overNumber;
+    points.push({
+      over: ov.overNumber,
+      runs: cumRuns,
+      wickets: cumWickets,
+      wicketFall: ov.wickets > 0,
+    });
+  }
+
+  const partialBalls = innings.ballsBowled % 6;
+  if (partialBalls > 0 || innings.currentOverBalls.length > 0) {
+    const exactOver =
+      lastOver + (partialBalls > 0 ? partialBalls / 6 : 0.15);
+    points.push({
+      over: Number(exactOver.toFixed(2)),
+      runs: innings.runs,
+      wickets: innings.wickets,
+      wicketFall: innings.currentOverWickets > 0,
+    });
+  }
+
+  return points;
+}
+
 

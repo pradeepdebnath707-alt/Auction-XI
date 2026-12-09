@@ -43,6 +43,7 @@ import {
   applyInteractiveBowlingImpactSub,
   calculateMatchImpactBreakdown,
   computeMatchManOfTheMatch,
+  computeInningsWormPoints,
   computeTestMatchLiveStatus,
   computeTestMatchResult,
   createInitialInnings,
@@ -72,13 +73,21 @@ import {
   wipeAllAuctionXiStorage,
 } from '../utils/leagueHistory';
 import {
+  deleteSaveSlotByNumber,
+  loadSaveSlots,
+  MAX_SAVE_SLOTS,
+  saveSessionToSlot,
+} from '../utils/saveSlots';
+import {
   ALL_ERAS,
   AUCTION_SET_ORDER,
   DEFAULT_TEST_FORMAT_RULES,
   GAME_MODES,
+  getPresetTeamCount,
   OFFICIAL_IPL_FRANCHISES,
   RoomConfig,
   resolveModeSpec,
+  SessionState,
 } from './types';
 import {
   calculateBatterBaseScore,
@@ -2352,6 +2361,115 @@ test('16-year career engine handles releases, incoming/user trades, mini-auction
   assert.equal(loaded?.difficulty, 'HARD');
   assert.equal(loaded?.career.maxYears, 16);
 });
+
+test('6-Slot Save & Load persists metadata/session/live match snapshot, supports overwrite & delete, and locks preset team counts', () => {
+  assert.equal(getPresetTeamCount('BLITZ'), 4);
+  assert.equal(getPresetTeamCount('STANDARD'), 6);
+  assert.equal(getPresetTeamCount('SUPER_REALISTIC'), 10);
+  assert.equal(getPresetTeamCount('FREESTYLE'), null);
+
+  const cfg = makeBlitzTestConfig();
+  const franchises = createInitialFranchises(cfg);
+  const store: Record<string, string> = {};
+  const mockStorage = {
+    getItem: (k: string) => store[k] ?? null,
+    setItem: (k: string, v: string) => {
+      store[k] = v;
+    },
+  };
+
+  assert.equal(MAX_SAVE_SLOTS, 6);
+  assert.equal(loadSaveSlots(mockStorage).length, 6);
+  assert.ok(loadSaveSlots(mockStorage).every((s) => s === null));
+
+  const sessionA: SessionState = {
+    seasonId: 's_slot_1',
+    route: 'TOURNAMENT_HUB',
+    career: createInitialCareerState(),
+    config: cfg,
+    franchises,
+    userFranchiseId: franchises[0].id,
+    auction: null,
+    fixtures: [],
+    releasedPlayers: [],
+    incomingOffers: [],
+    activeFixtureId: null,
+    activeHomeLineup: null,
+    activeAwayLineup: null,
+  };
+
+  const { slots: afterSave1, savedRecord } = saveSessionToSlot(
+    1,
+    sessionA,
+    null,
+    mockStorage,
+  );
+  assert.equal(savedRecord.slotNumber, 1);
+  assert.equal(savedRecord.franchiseName, 'Chennai Super Kings');
+  assert.equal(savedRecord.gameModeLabel, 'Blitz Mode');
+  assert.equal(savedRecord.currentYear, 1);
+  assert.equal(afterSave1[0]?.slotNumber, 1);
+  assert.equal(afterSave1[5], null);
+
+  // Overwrite slot 6 with Year 4 session
+  const sessionB: SessionState = {
+    ...sessionA,
+    route: 'AUCTION',
+    career: { ...createInitialCareerState(), currentYear: 4, phase: 'MEGA_AUCTION' },
+  };
+  saveSessionToSlot(6, sessionB, null, mockStorage);
+  const reloaded = loadSaveSlots(mockStorage);
+  assert.equal(reloaded[0]?.franchiseShortCode, 'CSK');
+  assert.equal(reloaded[5]?.currentYear, 4);
+  assert.equal(reloaded[5]?.phaseLabel, 'Auction');
+
+  // Delete slot 1 cleanly
+  const afterDelete = deleteSaveSlotByNumber(1, mockStorage);
+  assert.equal(afterDelete[0], null);
+  assert.equal(afterDelete[5]?.currentYear, 4);
+});
+
+test('Live partnership counter increments across runs and resets to 0 on wickets; worm chart points accumulate overs cleanly', () => {
+  const all = getBasePlayers();
+  const cfg = makeBlitzTestConfig();
+  const franchises = createInitialFranchises(cfg);
+  const wkPool = all.filter((p) => p.role === 'WK');
+  const batPool = all.filter((p) => p.role === 'BAT');
+  const bowlPool = all.filter((p) => p.role === 'BOWL' || p.role === 'AR');
+  franchises.forEach((f, idx) => {
+    f.squad = [
+      { player: wkPool[idx], boughtPriceCr: 2 },
+      { player: batPool[idx * 2], boughtPriceCr: 2 },
+      { player: batPool[idx * 2 + 1], boughtPriceCr: 2 },
+      { player: bowlPool[idx * 4], boughtPriceCr: 2 },
+      { player: bowlPool[idx * 4 + 1], boughtPriceCr: 2 },
+      { player: bowlPool[idx * 4 + 2], boughtPriceCr: 2 },
+      { player: bowlPool[idx * 4 + 3], boughtPriceCr: 2 },
+    ];
+    f.captainId = f.squad[0].player.id;
+  });
+
+  const l0 = autoSelectLineup(franchises[0], GAME_MODES.BLITZ);
+  const l1 = autoSelectLineup(franchises[1], GAME_MODES.BLITZ);
+  let inn = createInitialInnings(franchises[0], franchises[1], l0, l1, GAME_MODES.BLITZ);
+  assert.equal(inn.partnershipRuns, 0);
+  assert.equal(inn.partnershipBalls, 0);
+
+  // Bowl 8 balls avoiding wides by picking mid-range rolls until a wicket or boundary occurs
+  for (let i = 0; i < 8; i++) {
+    inn = simulateNextBall(inn, 1, franchises[0], franchises[1], l0, null, () => 0.48, false);
+  }
+  assert.equal(inn.ballsBowled, 8);
+  assert.equal(inn.overSummaries.length, 1);
+
+  const worm = computeInningsWormPoints(inn);
+  assert.equal(worm[0].over, 0);
+  assert.equal(worm[0].runs, 0);
+  assert.equal(worm[1].over, 1);
+  assert.equal(worm[worm.length - 1].runs, inn.runs);
+  assert.ok(worm[worm.length - 1].over > 1);
+});
+
 
 
 

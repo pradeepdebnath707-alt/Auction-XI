@@ -2,9 +2,12 @@ import React, { useEffect, useState } from 'react';
 import {
   Award,
   BarChart3,
+  Database,
   Gauge,
   Gavel,
+  MoreVertical,
   Music,
+  Save,
   Settings,
   Swords,
   Trash2,
@@ -22,6 +25,7 @@ import {
   subscribeLeagueHistory,
   triggerWipeAllSaveData,
 } from '../utils/leagueHistory';
+import { useSaveSystem } from '../utils/SaveSlotsContext';
 import { AudioSettings, SimSpeedPref, soundEngine } from '../utils/soundEngine';
 import { HistoryDrawer } from './HistoryDrawer';
 
@@ -48,18 +52,15 @@ export const TopHudBar: React.FC<TopHudBarProps> = ({
 }) => {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
-  const [confirmWipe, setConfirmWipe] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   const [seasons, setSeasons] = useState<SavedLeagueSeason[]>(() =>
     loadLeagueHistory(),
   );
-  const [audioSettings, setAudioSettings] = useState<AudioSettings>(() =>
-    soundEngine.getSettings(),
-  );
   const [isMuted, setIsMuted] = useState<boolean>(soundEngine.muted);
+  const { canSaveCurrentGame, openSaveLoadModal } = useSaveSystem();
 
   useEffect(() => {
-    return soundEngine.subscribe((next) => {
-      setAudioSettings(next);
+    return soundEngine.subscribe(() => {
       setIsMuted(soundEngine.muted);
     });
   }, []);
@@ -81,7 +82,217 @@ export const TopHudBar: React.FC<TopHudBarProps> = ({
     soundEngine.playButtonTouch();
     setSeasons(loadLeagueHistory());
     setHistoryOpen(true);
+    setMenuOpen(false);
   };
+
+  return (
+    <>
+      <header
+        aria-label="Broadcast Resource Bar"
+        className="shrink-0 z-30 border-b border-white/[0.07] bg-[#0A0F1E]/90 backdrop-blur-md px-2.5 py-2 sm:px-6"
+      >
+        <div className="mx-auto flex max-w-[1340px] flex-wrap items-center justify-between gap-1.5 sm:gap-2">
+          {/* Left: Minimal Mode / Franchise Pill */}
+          <div className="flex items-center gap-1.5 min-w-0 max-w-full">
+            <div className="neu-pill inline-flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1.5 text-xs min-w-0">
+              {franchiseShortCode && (
+                <span
+                  className="inline-flex h-5 items-center justify-center rounded-full px-1.5 font-display text-[10px] sm:text-[11px] font-extrabold text-white shrink-0"
+                  style={{
+                    backgroundColor: franchiseAccentHex ?? '#1D4ED8',
+                  }}
+                >
+                  {franchiseShortCode}
+                </span>
+              )}
+              <span className="font-display text-xs sm:text-sm font-extrabold tracking-wide gold-metallic-text whitespace-nowrap shrink-0">
+                AUCTION XI
+              </span>
+              <span className="text-slate-600 shrink-0" aria-hidden="true">
+                ·
+              </span>
+              <span className="truncate max-w-[110px] sm:max-w-xs text-[11px] sm:text-xs font-semibold text-slate-200">
+                {roomBadge}
+              </span>
+            </div>
+          </div>
+
+          {/* Right: Purse + Squad + Optional Actions + History Trophy + Mute + Settings + Menu */}
+          <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+            {purseRemainingCr !== undefined && (
+              <div
+                aria-label="Purse Balance"
+                className="neu-pill inline-flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1.5 text-[11px] sm:text-xs"
+              >
+                <span className="text-[11px] font-medium text-slate-400 hidden sm:inline">
+                  Purse
+                </span>
+                <span className="font-mono-num font-bold text-[#F5B82E] tabular-nums">
+                  {formatCr(purseRemainingCr)}
+                </span>
+              </div>
+            )}
+
+            {squadCount !== undefined && maxSquadSize !== undefined && (
+              <div
+                aria-label="Squad Count"
+                className="neu-pill inline-flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1.5 text-[11px] sm:text-xs"
+              >
+                <span className="text-[11px] font-medium text-slate-400 hidden sm:inline">
+                  Squad
+                </span>
+                <span className="font-mono-num font-bold text-[#00E5FF] tabular-nums">
+                  {squadCount}/{maxSquadSize}
+                </span>
+              </div>
+            )}
+
+            {rightActions}
+
+            <button
+              type="button"
+              onClick={handleOpenHistory}
+              aria-label="Open League History"
+              title="League History"
+              className="relative neu-pill neu-press inline-flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center text-[#F5B82E] hover:border-[#F5B82E]/60"
+            >
+              <Trophy className="h-4 w-4" />
+              {seasons.length > 0 && (
+                <span className="absolute -top-1 -right-1 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#F5B82E] px-1 font-mono-num text-[9px] font-extrabold text-[#090D1A]">
+                  {seasons.length}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={toggleQuickMute}
+              aria-label={isMuted ? 'Unmute audio [M]' : 'Mute audio [M]'}
+              title={isMuted ? 'Unmute [M]' : 'Mute [M]'}
+              className="neu-pill neu-press inline-flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center text-slate-200 hover:border-[#00E5FF]/50"
+            >
+              {isMuted ? (
+                <VolumeX className="h-4 w-4 text-rose-400" />
+              ) : (
+                <Volume2 className="h-4 w-4 text-[#00E5FF]" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playButtonTouch();
+                setMenuOpen(false);
+                setSettingsOpen(true);
+              }}
+              aria-label="Open Arcade Settings"
+              title="Settings"
+              className="neu-pill neu-press inline-flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center text-slate-200 hover:border-[#F5B82E]/60 hover:text-[#F5B82E]"
+            >
+              <Settings className="h-4 w-4" />
+            </button>
+
+            <div className="relative">
+              <button
+                type="button"
+                aria-label="Open Game Menu"
+                aria-expanded={menuOpen}
+                title="Save & Game Menu"
+                onClick={() => {
+                  soundEngine.playButtonTouch();
+                  setMenuOpen((v) => !v);
+                }}
+                className="neu-pill neu-press inline-flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center text-slate-200 hover:border-[#00E5FF]/60 hover:text-[#00E5FF]"
+              >
+                <MoreVertical className="h-4 w-4" />
+              </button>
+
+              {menuOpen && (
+                <div
+                  role="menu"
+                  aria-label="Game Menu Options"
+                  className="neu-card-highlight absolute right-0 mt-2 w-52 p-1.5 space-y-1 z-50 shadow-2xl"
+                >
+                  {canSaveCurrentGame && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        soundEngine.playButtonTouch();
+                        setMenuOpen(false);
+                        openSaveLoadModal('SAVE');
+                      }}
+                      className="w-full flex items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-extrabold text-[#F5B82E] hover:bg-white/[0.06]"
+                    >
+                      <Save className="h-3.5 w-3.5 shrink-0" />
+                      <span>Save Game</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      soundEngine.playButtonTouch();
+                      setMenuOpen(false);
+                      openSaveLoadModal(canSaveCurrentGame ? 'SAVE' : 'LOAD');
+                    }}
+                    className="w-full flex items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-bold text-[#00E5FF] hover:bg-white/[0.06]"
+                  >
+                    <Database className="h-3.5 w-3.5 shrink-0" />
+                    <span>Data / Save &amp; Load</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      soundEngine.playButtonTouch();
+                      setMenuOpen(false);
+                      setSettingsOpen(true);
+                    }}
+                    className="w-full flex items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-semibold text-slate-200 hover:bg-white/[0.06]"
+                  >
+                    <Settings className="h-3.5 w-3.5 shrink-0" />
+                    <span>Audio &amp; Sim Settings</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      </header>
+
+      {historyOpen && (
+        <HistoryDrawer
+          seasons={seasons}
+          onClose={() => setHistoryOpen(false)}
+        />
+      )}
+
+      {settingsOpen && (
+        <ArcadeSettingsModal onClose={() => setSettingsOpen(false)} />
+      )}
+    </>
+  );
+};
+
+interface ArcadeSettingsModalProps {
+  onClose: () => void;
+}
+
+export const ArcadeSettingsModal: React.FC<ArcadeSettingsModalProps> = ({
+  onClose,
+}) => {
+  const [confirmWipe, setConfirmWipe] = useState(false);
+  const [audioSettings, setAudioSettings] = useState<AudioSettings>(() =>
+    soundEngine.getSettings(),
+  );
+  const { canSaveCurrentGame, openSaveLoadModal } = useSaveSystem();
+
+  useEffect(() => {
+    return soundEngine.subscribe((next) => {
+      setAudioSettings(next);
+    });
+  }, []);
 
   const handleSpeedChange = (simSpeed: SimSpeedPref) => {
     soundEngine.playButtonTouch();
@@ -98,134 +309,17 @@ export const TopHudBar: React.FC<TopHudBarProps> = ({
     soundEngine.resetSettings();
     triggerWipeAllSaveData();
     setConfirmWipe(false);
-    setSettingsOpen(false);
+    onClose();
   };
 
   return (
-    <>
-      <header
-        aria-label="Broadcast Resource Bar"
-        className="shrink-0 z-30 border-b border-white/[0.07] bg-[#0A0F1E]/90 backdrop-blur-md px-3 py-2 sm:px-6"
-      >
-        <div className="mx-auto flex max-w-[1340px] flex-wrap items-center justify-between gap-2">
-          {/* Left: Minimal Mode / Franchise Pill */}
-          <div className="flex items-center gap-2 min-w-0">
-            <div className="neu-pill inline-flex items-center gap-2 px-3 py-1.5 text-xs">
-              {franchiseShortCode && (
-                <span
-                  className="inline-flex h-5 items-center justify-center rounded-full px-1.5 font-display text-[11px] font-extrabold text-white"
-                  style={{
-                    backgroundColor: franchiseAccentHex ?? '#1D4ED8',
-                  }}
-                >
-                  {franchiseShortCode}
-                </span>
-              )}
-              <span className="font-display text-sm font-extrabold tracking-wide gold-metallic-text whitespace-nowrap">
-                AUCTION XI
-              </span>
-              <span className="text-slate-600" aria-hidden="true">
-                ·
-              </span>
-              <span className="truncate max-w-[155px] sm:max-w-xs font-semibold text-slate-200">
-                {roomBadge}
-              </span>
-            </div>
-          </div>
-
-          {/* Right: Purse + Squad + Optional Actions + History Trophy + Mute + Settings Gear */}
-          <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
-            {purseRemainingCr !== undefined && (
-              <div
-                aria-label="Purse Balance"
-                className="neu-pill inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs"
-              >
-                <span className="text-[11px] font-medium text-slate-400 hidden xs:inline">
-                  Purse
-                </span>
-                <span className="font-mono-num font-bold text-[#F5B82E] tabular-nums">
-                  {formatCr(purseRemainingCr)}
-                </span>
-              </div>
-            )}
-
-            {squadCount !== undefined && maxSquadSize !== undefined && (
-              <div
-                aria-label="Squad Count"
-                className="neu-pill inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs"
-              >
-                <span className="text-[11px] font-medium text-slate-400 hidden xs:inline">
-                  Squad
-                </span>
-                <span className="font-mono-num font-bold text-[#00E5FF] tabular-nums">
-                  {squadCount}/{maxSquadSize}
-                </span>
-              </div>
-            )}
-
-            {rightActions}
-
-            <button
-              type="button"
-              onClick={handleOpenHistory}
-              aria-label="Open League History"
-              title="League History"
-              className="relative neu-pill neu-press inline-flex h-9 w-9 items-center justify-center text-[#F5B82E] hover:border-[#F5B82E]/60"
-            >
-              <Trophy className="h-4 w-4" />
-              {seasons.length > 0 && (
-                <span className="absolute -top-1 -right-1 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#F5B82E] px-1 font-mono-num text-[9px] font-extrabold text-[#090D1A]">
-                  {seasons.length}
-                </span>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={toggleQuickMute}
-              aria-label={isMuted ? 'Unmute audio [M]' : 'Mute audio [M]'}
-              title={isMuted ? 'Unmute [M]' : 'Mute [M]'}
-              className="neu-pill neu-press inline-flex h-9 w-9 items-center justify-center text-slate-200 hover:border-[#00E5FF]/50"
-            >
-              {isMuted ? (
-                <VolumeX className="h-4 w-4 text-rose-400" />
-              ) : (
-                <Volume2 className="h-4 w-4 text-[#00E5FF]" />
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                soundEngine.playButtonTouch();
-                setConfirmWipe(false);
-                setSettingsOpen(true);
-              }}
-              aria-label="Open Arcade Settings"
-              title="Settings"
-              className="neu-pill neu-press inline-flex h-9 w-9 items-center justify-center text-slate-200 hover:border-[#F5B82E]/60 hover:text-[#F5B82E]"
-            >
-              <Settings className="h-4 w-4" />
-            </button>
-          </div>
-        </div>
-      </header>
-
-      {historyOpen && (
-        <HistoryDrawer
-          seasons={seasons}
-          onClose={() => setHistoryOpen(false)}
-        />
-      )}
-
-      {settingsOpen && (
         <div
           role="dialog"
           aria-modal="true"
           aria-label="Arcade Settings"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-3 sm:p-4"
         >
-          <div className="neu-card w-full max-w-md p-5 sm:p-6 space-y-4">
+          <div className="neu-card w-full max-w-md max-h-[90dvh] overflow-y-auto neu-scroll p-4 sm:p-6 space-y-4">
             <div className="flex items-center justify-between border-b border-white/[0.08] pb-3">
               <h2 className="font-display text-2xl font-bold text-white">
                 Arcade Settings
@@ -235,7 +329,7 @@ export const TopHudBar: React.FC<TopHudBarProps> = ({
                 onClick={() => {
                   soundEngine.playButtonTouch();
                   setConfirmWipe(false);
-                  setSettingsOpen(false);
+                  onClose();
                 }}
                 aria-label="Close Settings"
                 className="neu-inset neu-press inline-flex h-9 w-9 items-center justify-center text-slate-300 hover:text-white"
@@ -248,10 +342,10 @@ export const TopHudBar: React.FC<TopHudBarProps> = ({
               {/* MUSIC Toggle & Slider */}
               <div className="neu-inset p-3.5 space-y-2.5">
                 <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <Music className="h-4 w-4 text-[#00E5FF]" />
-                    <span className="text-xs font-bold uppercase tracking-wider text-white">
-                      Music Volume
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Music className="h-4 w-4 text-[#00E5FF] shrink-0" />
+                    <span className="text-xs font-bold uppercase tracking-wider text-white truncate">
+                      T20 Anthem Music
                     </span>
                   </div>
                   <button
@@ -401,6 +495,27 @@ export const TopHudBar: React.FC<TopHudBarProps> = ({
                 </div>
               </div>
 
+              {/* Data / 6-Slot Save & Load */}
+              <div className="neu-inset p-3.5 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Database className="h-4 w-4 text-[#00E5FF] shrink-0" />
+                  <span className="text-xs font-bold text-white truncate">
+                    Data / Save &amp; Load (6 Slots)
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playButtonTouch();
+                    onClose();
+                    openSaveLoadModal(canSaveCurrentGame ? 'SAVE' : 'LOAD');
+                  }}
+                  className="neu-press rounded-lg border border-[#00E5FF]/50 bg-[#00E5FF]/15 px-3 py-1.5 text-[11px] font-extrabold text-[#00E5FF] hover:bg-[#00E5FF] hover:text-[#090D1A] whitespace-nowrap shrink-0"
+                >
+                  Open Slots
+                </button>
+              </div>
+
               {/* Wipe All Save Data (2-Step Safe Confirm) */}
               <div className="neu-inset border-rose-500/25 p-3.5 flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2 min-w-0">
@@ -452,7 +567,7 @@ export const TopHudBar: React.FC<TopHudBarProps> = ({
                 onClick={() => {
                   soundEngine.playButtonTouch();
                   setConfirmWipe(false);
-                  setSettingsOpen(false);
+                  onClose();
                 }}
                 className="gold-metallic-btn neu-press rounded-xl px-6 py-2 text-xs font-bold"
               >
@@ -461,8 +576,6 @@ export const TopHudBar: React.FC<TopHudBarProps> = ({
             </div>
           </div>
         </div>
-      )}
-    </>
   );
 };
 

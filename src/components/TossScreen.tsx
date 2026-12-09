@@ -188,12 +188,12 @@ export const TossScreen: React.FC<TossScreenProps> = ({
                   ? `${userTeam.name} captain, call the coin before Over 1:`
                   : `${homeFranchise.name} calls the toss against ${awayFranchise.name}:`}
               </p>
-              <div className="flex flex-wrap items-center justify-center gap-4 pt-2">
+              <div className="flex flex-wrap items-center justify-center gap-3 sm:gap-4 pt-2">
                 <button
                   type="button"
                   disabled={flipping}
                   onClick={() => triggerCoinFlip('HEADS')}
-                  className="gold-metallic-btn neu-press min-h-[48px] min-w-[145px] rounded-xl px-6 py-3 text-sm font-extrabold disabled:opacity-50"
+                  className="gold-metallic-btn neu-press flex-1 sm:flex-initial min-h-[48px] sm:min-w-[145px] rounded-xl px-5 py-3 text-sm font-extrabold disabled:opacity-50 whitespace-nowrap"
                 >
                   {flipping ? 'Flipping...' : 'Call Heads'}
                 </button>
@@ -201,7 +201,7 @@ export const TossScreen: React.FC<TossScreenProps> = ({
                   type="button"
                   disabled={flipping}
                   onClick={() => triggerCoinFlip('TAILS')}
-                  className="neu-card neu-press min-h-[48px] min-w-[145px] rounded-xl border border-[#00E5FF]/50 px-6 py-3 text-sm font-bold text-[#00E5FF] hover:border-[#00E5FF] disabled:opacity-50"
+                  className="neu-card neu-press flex-1 sm:flex-initial min-h-[48px] sm:min-w-[145px] rounded-xl border border-[#00E5FF]/50 px-5 py-3 text-sm font-bold text-[#00E5FF] hover:border-[#00E5FF] disabled:opacity-50 whitespace-nowrap"
                 >
                   {flipping ? 'Flipping...' : 'Call Tails'}
                 </button>
@@ -211,12 +211,12 @@ export const TossScreen: React.FC<TossScreenProps> = ({
 
           {/* Step 2: Toss Winner Decision */}
           {tossWinner && (
-            <div className="neu-inset p-6 text-center space-y-5">
+            <div className="neu-inset p-5 sm:p-6 text-center space-y-5">
               <div>
                 <div className="text-xs uppercase tracking-wider text-[#00E5FF] mb-1">
                   Toss Result: {coinOutcome}
                 </div>
-                <h2 className="font-display text-3xl font-bold gold-metallic-text">
+                <h2 className="font-display text-2xl sm:text-3xl font-bold gold-metallic-text">
                   {tossWinner.name} Won the Toss!
                 </h2>
               </div>
@@ -227,18 +227,18 @@ export const TossScreen: React.FC<TossScreenProps> = ({
                     Choose whether {tossWinner.name} will bat or bowl first against{' '}
                     {oppTeam.name}:
                   </p>
-                  <div className="flex flex-wrap items-center justify-center gap-4">
+                  <div className="flex flex-wrap items-center justify-center gap-3 sm:gap-4">
                     <button
                       type="button"
                       onClick={() => finalizeChoice('BAT')}
-                      className="gold-metallic-btn neu-press min-h-[48px] min-w-[150px] rounded-xl px-6 py-3 text-sm font-extrabold"
+                      className="gold-metallic-btn neu-press flex-1 sm:flex-initial min-h-[48px] sm:min-w-[150px] rounded-xl px-5 py-3 text-sm font-extrabold whitespace-nowrap"
                     >
                       Bat First
                     </button>
                     <button
                       type="button"
                       onClick={() => finalizeChoice('BOWL')}
-                      className="neu-press min-h-[48px] min-w-[150px] rounded-xl bg-[#00E5FF] px-6 py-3 text-sm font-extrabold text-[#090D1A] shadow-[0_6px_18px_rgba(0,229,255,0.28)] hover:brightness-105"
+                      className="neu-press flex-1 sm:flex-initial min-h-[48px] sm:min-w-[150px] rounded-xl bg-[#00E5FF] px-5 py-3 text-sm font-extrabold text-[#090D1A] shadow-[0_6px_18px_rgba(0,229,255,0.28)] hover:brightness-105 whitespace-nowrap"
                     >
                       Bowl First
                     </button>
