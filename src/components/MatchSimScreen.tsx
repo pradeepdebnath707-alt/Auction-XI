@@ -6,14 +6,15 @@ import {
   ArrowUp,
   Award,
   ChevronDown,
+  ChevronLeft,
   ChevronUp,
   Database,
   FastForward,
   Flame,
+  GripVertical,
   ListOrdered,
   MapPin,
   MoreVertical,
-  Pause,
   Play,
   Save,
   Settings,
@@ -27,31 +28,63 @@ import {
   Zap,
 } from 'lucide-react';
 import matchStadiumHero from '../assets/images/match_stadium_hero_1796813845449.jpg';
+import {
+  computeDeliveryExecutionProbability,
+  computeShotIntentHitProbabilities,
+  getAllowedDeliveriesForBowler,
+  getBowlerTacticalProfile,
+  getOfficialAbilityTag,
+} from '../engine/ballResolutionEngine';
+import {
+  BatterHitZoneHeatmap,
+  BowlerSide,
+  computeBowlingSpeedometerReading,
+  FieldPresetId,
+  mapBattingControlsToEngine,
+  mapBowlingControlsToEngine,
+  recordShotIntoHeatmap,
+  resolveRunningOutcomeAtThrowImpact,
+  RunningBetweenWicketsState,
+  selectAdaptiveBotFieldAndPlan,
+  ShotPowerMode,
+  simulateBallTrajectoryAndFielding,
+  TimingZone,
+} from '../engine/interactiveMatchEngine';
 import { getPitchBadges, getPitchById } from '../engine/pitchDatabase';
 import { pickRandomRoastQuote } from '../engine/roastQuotes';
 import {
+  InteractiveBallOptions,
   WormDataPoint,
   applyInteractiveBattingImpactSub,
   applyInteractiveBowlingImpactSub,
+  canBatterUseSuperHit,
   computeInningsWormPoints,
   computeMatchManOfTheMatch,
   computeMatchResult,
   computeTestMatchLiveStatus,
   computeTestMatchResult,
   createInitialInnings,
+  createSuperOverSetup,
   formatOvers,
   getBowlerEligibility,
   isInningsComplete,
   isTestInnings3EndsMatch,
+  isTiedWhiteBallMatch,
   pickAutoEligibleBowlerIndex,
+  previewInteractiveDeliveryResolution,
   reorderUnbattedBatter,
+  reorderUnbattedBatterToSlot,
+  resolveSuperOverInstant,
   selectNextBowler,
   simulateFullInnings,
   simulateNextBall,
+  simulateSuperOverBall,
+  startSuperOverPlay,
   syncLineupAfterImpactSub,
   validateImpactSubSwap,
 } from '../engine/matchSimulator';
 import {
+  DeliveryType,
   DifficultyLevel,
   Franchise,
   GameModeSpec,
@@ -61,6 +94,8 @@ import {
   MatchFixture,
   MatchLineup,
   Player,
+  ShotIntent,
+  SuperOverState,
 } from '../engine/types';
 import {
   loadLeagueHistory,
@@ -69,9 +104,17 @@ import {
 } from '../utils/leagueHistory';
 import { useSaveSystem } from '../utils/SaveSlotsContext';
 import { soundEngine } from '../utils/soundEngine';
+import { getBattingSlotTag, useDragReorder } from './BattingOrderDragControls';
 import { BrandLogo } from './BrandLogo';
 import { ArcadeSettingsModal } from './GameHudChrome';
 import { HistoryDrawer } from './HistoryDrawer';
+import { MatchControlHud } from './MatchControlHud';
+import { MatchFieldSetupModal } from './MatchFieldRadar';
+import {
+  ActiveDeliveryAnimation,
+  InteractiveCanvasPhase,
+  MatchPitchCanvas,
+} from './MatchPitchCanvas';
 
 interface MatchSimScreenProps {
   mode: GameModeSpec;
@@ -89,11 +132,15 @@ interface MatchSimScreenProps {
   onMatchComplete: (completedFixture: MatchFixture) => void;
 }
 
-type SimSpeed = '1X' | '5X' | 'PAUSED';
+type SimSpeed = '0.50X' | '0.75X' | 'PAUSED';
+
+function getPreferredSimSpeed(): SimSpeed {
+  return soundEngine.getSettings().simSpeed === '0.75X' ? '0.75X' : '0.50X';
+}
 
 interface BroadcastCallout {
   id: number;
-  kind: 'SIX' | 'FOUR' | 'WICKET';
+  kind: 'RUN' | 'SIX' | 'FOUR' | 'WICKET';
   headline: string;
   subline: string;
 }
@@ -116,55 +163,6 @@ function ballBadgeStyle(symbol: string): string {
   }
   return 'border-white/30 bg-white/15 text-white';
 }
-
-const BatterSilhouetteIcon: React.FC<{ className?: string }> = ({
-  className = 'h-6 w-6',
-}) => (
-  <svg
-    viewBox="0 0 32 32"
-    fill="none"
-    aria-hidden="true"
-    className={className}
-  >
-    <circle cx="15" cy="6.5" r="2.6" fill="currentColor" opacity="0.95" />
-    <path
-      d="M11 11.5C11 10.1 12.2 9.2 13.7 9.2H16.6C18.1 9.2 19.2 10.2 19.2 11.6V17.4L21.4 25.5H18.4L16.3 19.5L13.4 25.5H10.4L12.6 18.2V11.5Z"
-      fill="currentColor"
-      opacity="0.9"
-    />
-    <path
-      d="M18.8 11.4L25.8 5.2L27.2 6.8L20.1 13.4"
-      stroke="currentColor"
-      strokeWidth="2.2"
-      strokeLinecap="round"
-    />
-  </svg>
-);
-
-const BowlerSilhouetteIcon: React.FC<{ className?: string }> = ({
-  className = 'h-6 w-6',
-}) => (
-  <svg
-    viewBox="0 0 32 32"
-    fill="none"
-    aria-hidden="true"
-    className={className}
-  >
-    <circle cx="16.5" cy="6.5" r="2.6" fill="currentColor" opacity="0.95" />
-    <path
-      d="M13 11.5C13 10.2 14.2 9.3 15.8 9.3H17.8C19.3 9.3 20.4 10.4 20.1 12L18.5 18.4L22.8 25.4H19.6L16 20.2L12.2 25.4H9.1L13.5 17.8L13 11.5Z"
-      fill="currentColor"
-      opacity="0.9"
-    />
-    <path
-      d="M19.5 10.8L24.5 4.8"
-      stroke="currentColor"
-      strokeWidth="2.2"
-      strokeLinecap="round"
-    />
-    <circle cx="25.6" cy="4.2" r="1.8" fill="#F43F5E" />
-  </svg>
-);
 
 interface ProgressionWormChartProps {
   innings1: InningsState;
@@ -407,7 +405,7 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
   homeLineup,
   awayLineup,
   userFranchiseId,
-  difficulty = 'NORMAL',
+  difficulty = 'PRO',
   muted,
   onToggleMute,
   initialMatchSnapshot = null,
@@ -467,12 +465,11 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
   const [innings4, setInnings4] = useState<InningsState | null>(
     () => matchingSnap?.innings4 ?? null,
   );
+  const isUserMatch =
+    homeFranchise.id === userFranchiseId ||
+    awayFranchise.id === userFranchiseId;
   const [speed, setSpeed] = useState<SimSpeed>(() =>
-    matchingSnap
-      ? 'PAUSED'
-      : soundEngine.getSettings().simSpeed === 'FAST'
-        ? '5X'
-        : '1X',
+    matchingSnap || isUserMatch ? 'PAUSED' : getPreferredSimSpeed(),
   );
   const [pickedOverKey, setPickedOverKey] = useState<string | null>(
     () => matchingSnap?.pickedOverKey ?? null,
@@ -498,6 +495,55 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
   const [subOutId, setSubOutId] = useState<string>('');
   const [subError, setSubError] = useState<string | null>(null);
 
+  // Interactive Tactical Engine & Super Over State
+  const [superOverState, setSuperOverState] = useState<SuperOverState | null>(
+    () => fixture.superOver ?? null,
+  );
+  const [lastShotIntent, setLastShotIntent] = useState<ShotIntent | null>(null);
+  const [lastSuperHit, setLastSuperHit] = useState<boolean>(false);
+  const [selectedDelivery, setSelectedDelivery] = useState<DeliveryType | null>(
+    null,
+  );
+  const [pendingBowlerId, setPendingBowlerId] = useState<string | null>(null);
+  const [lastTimingTag, setLastTimingTag] = useState<{
+    zone: TimingZone;
+    label: string;
+  } | null>(null);
+  const timingPosRef = useRef<number>(0.5);
+  const timingNeedleRef = useRef<HTMLDivElement | null>(null);
+
+  // RCPL / RC GO Interactive Gameplay State
+  const [interactivePhase, setInteractivePhase] =
+    useState<InteractiveCanvasPhase>('AIMING');
+  const [fieldPresetId, setFieldPresetId] =
+    useState<FieldPresetId>('BALANCED');
+  const [batterHeatmaps, setBatterHeatmaps] =
+    useState<BatterHitZoneHeatmap>({});
+  const [showFieldModal, setShowFieldModal] = useState<boolean>(false);
+  const [bowlerSide, setBowlerSide] = useState<BowlerSide>('OVER');
+  const [creaseOffset, setCreaseOffset] = useState<number>(0);
+  const [shotAngleDeg, setShotAngleDeg] = useState<number>(45);
+  const [selectedPowerMode, setSelectedPowerMode] =
+    useState<ShotPowerMode>('STROKE');
+  const [bowlTargetX, setBowlTargetX] = useState<number>(0.22);
+  const [bowlTargetY01, setBowlTargetY01] = useState<number>(0.58);
+  const [swingAngleDeg, setSwingAngleDeg] = useState<number>(45);
+  const [activeDelivery, setActiveDelivery] =
+    useState<ActiveDeliveryAnimation | null>(null);
+  const [runningHudActive, setRunningHudActive] = useState<boolean>(false);
+  const [runningRunsDisplay, setRunningRunsDisplay] = useState<number>(0);
+  const [runningStatusLabel, setRunningStatusLabel] =
+    useState<string>('RUNNING');
+  const [throwWarningActive, setThrowWarningActive] = useState<boolean>(false);
+
+  const speedNeedlePosRef = useRef<number>(0.55);
+  const speedNeedleRef = useRef<HTMLDivElement | null>(null);
+  const speedReadoutRef = useRef<HTMLSpanElement | null>(null);
+  const runningStateRef = useRef<RunningBetweenWicketsState | null>(null);
+  const runnerDotARef = useRef<HTMLDivElement | null>(null);
+  const runnerDotBRef = useRef<HTMLDivElement | null>(null);
+  const interactiveTimersRef = useRef<number[]>([]);
+
   // Liquid Glass Header Menus & Modals + Swipe-up Bottom Drawer
   const [menuOpen, setMenuOpen] = useState<boolean>(false);
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
@@ -510,6 +556,17 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
 
   const { canSaveCurrentGame, openSaveLoadModal, registerLiveMatchProvider } =
     useSaveSystem();
+
+  useEffect(() => {
+    try {
+      const orientation = window.screen?.orientation as ScreenOrientation & {
+        lock?: (type: string) => Promise<void>;
+      };
+      orientation?.lock?.('landscape').catch(() => {});
+    } catch {
+      // Ignore unsupported orientation lock
+    }
+  }, []);
 
   useEffect(() => {
     return subscribeLeagueHistory((updated) => {
@@ -787,7 +844,10 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
         setShowSubModal(true);
       }
     } else {
-      setSpeed(soundEngine.getSettings().simSpeed === 'FAST' ? '5X' : '1X');
+      const nextSideIsUser =
+        nextBatTeam.id === userFranchiseId ||
+        nextBowlTeam.id === userFranchiseId;
+      setSpeed(nextSideIsUser ? 'PAUSED' : getPreferredSimSpeed());
     }
   };
 
@@ -911,10 +971,10 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
 
     soundEngine.playButtonTouch();
     setShowSubModal(false);
-    setSpeed(soundEngine.getSettings().simSpeed === 'FAST' ? '5X' : '1X');
+    setSpeed(userSide !== null ? 'PAUSED' : getPreferredSimSpeed());
   };
 
-  const playBallSfx = (next: InningsState) => {
+  const playBallSfx = (next: InningsState, showRunPopup = false) => {
     const latest = next.events[0];
     if (!latest) return;
     if (latest.isWicket) {
@@ -932,7 +992,7 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
       setEventCallout({
         id: Date.now(),
         kind: 'SIX',
-        headline: 'MAXIMUM SIX!',
+        headline: 'SIX!',
         subline: `${latest.batterName} launches ${latest.bowlerName} over the ropes`,
       });
     } else if (latest.isBoundaryFour) {
@@ -940,14 +1000,55 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
       setEventCallout({
         id: Date.now(),
         kind: 'FOUR',
-        headline: 'CRACKING FOUR!',
-        subline: `${latest.batterName} finds the boundary`,
+        headline: 'FOUR!',
+        subline: `${latest.batterName} pierces the boundary`,
+      });
+    } else if (showRunPopup && latest.runs > 0) {
+      setEventCallout({
+        id: Date.now(),
+        kind: 'RUN',
+        headline: `${latest.runs}`,
+        subline: latest.isExtra
+          ? `WIDE! +${latest.runs} extra`
+          : `${latest.batterName} completes ${latest.runs} run${latest.runs > 1 ? 's' : ''}`,
       });
     }
   };
 
-  const advanceOneBall = () => {
-    if (matchResult || showSubModal || showOrderModal || awaitingBowlerPick) return;
+  const clearInteractivePlay = useCallback(() => {
+    interactiveTimersRef.current.forEach((id) => window.clearTimeout(id));
+    interactiveTimersRef.current = [];
+    runningStateRef.current = null;
+    setRunningHudActive(false);
+    setThrowWarningActive(false);
+    setActiveDelivery(null);
+    setInteractivePhase('AIMING');
+  }, []);
+
+  useEffect(() => clearInteractivePlay, [clearInteractivePlay]);
+
+  const advanceOneBall = (
+    interactive?: InteractiveBallOptions,
+    showRunPopup = false,
+  ) => {
+    if (
+      matchResult ||
+      superOverState ||
+      showSubModal ||
+      showOrderModal ||
+      awaitingBowlerPick
+    ) {
+      return;
+    }
+    const effectiveInteractive: InteractiveBallOptions | undefined =
+      interactive ??
+      (userSide === 'BOWLING' && selectedDelivery
+        ? { deliveryType: selectedDelivery }
+        : undefined);
+
+    setLastShotIntent(effectiveInteractive?.shotIntent ?? null);
+    setLastSuperHit(Boolean(effectiveInteractive?.superHitActive));
+
     if (inningsNum === 1) {
       if (isInningsComplete(innings1, null)) {
         setSpeed('PAUSED');
@@ -965,8 +1066,9 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
         venuePitch,
         difficulty,
         userFranchiseId,
+        effectiveInteractive,
       );
-      playBallSfx(next);
+      playBallSfx(next, showRunPopup);
       setInnings1(next);
       if (isInningsComplete(next, null)) {
         setSpeed('PAUSED');
@@ -975,6 +1077,17 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
       if (isInningsComplete(innings2, target)) {
         if (isTestMatch) {
           setSpeed('PAUSED');
+        } else if (isTiedWhiteBallMatch(innings1, innings2, false)) {
+          setSpeed('PAUSED');
+          setSuperOverState(
+            createSuperOverSetup(
+              firstBattingTeam,
+              secondBattingTeam,
+              firstBattingLineup,
+              secondBattingLineup,
+              1,
+            ),
+          );
         } else {
           const res = computeMatchResult(
             firstBattingTeam,
@@ -998,12 +1111,24 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
         venuePitch,
         difficulty,
         userFranchiseId,
+        effectiveInteractive,
       );
-      playBallSfx(next);
+      playBallSfx(next, showRunPopup);
       setInnings2(next);
       if (isInningsComplete(next, target)) {
         if (isTestMatch) {
           setSpeed('PAUSED');
+        } else if (isTiedWhiteBallMatch(innings1, next, false)) {
+          setSpeed('PAUSED');
+          setSuperOverState(
+            createSuperOverSetup(
+              firstBattingTeam,
+              secondBattingTeam,
+              firstBattingLineup,
+              secondBattingLineup,
+              1,
+            ),
+          );
         } else {
           const res = computeMatchResult(
             firstBattingTeam,
@@ -1044,8 +1169,9 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
         venuePitch,
         difficulty,
         userFranchiseId,
+        effectiveInteractive,
       );
-      playBallSfx(next);
+      playBallSfx(next, showRunPopup);
       setInnings3(next);
       if (isInningsComplete(next, null)) {
         if (isTestInnings3EndsMatch(innings1, innings2, next)) {
@@ -1089,8 +1215,9 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
         venuePitch,
         difficulty,
         userFranchiseId,
+        effectiveInteractive,
       );
-      playBallSfx(next);
+      playBallSfx(next, showRunPopup);
       setInnings4(next);
       if (isInningsComplete(next, target)) {
         const res = computeTestMatchResult(
@@ -1108,7 +1235,33 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
   };
 
   const handleInstantResult = () => {
+    clearInteractivePlay();
     soundEngine.playButtonTouch();
+    setSpeed('PAUSED');
+
+    // Innings-aware INSTANT: In 1st innings (or earlier Test innings), finish ONLY the current innings and stop at Innings Break!
+    if (inningsNum === 1) {
+      const finalInn1 = isInningsComplete(innings1, null)
+        ? innings1
+        : simulateFullInnings(
+            innings1,
+            1,
+            firstBattingTeam,
+            secondBattingTeam,
+            firstBattingLineup,
+            null,
+            Math.random,
+            venuePitch,
+            difficulty,
+            userFranchiseId,
+          );
+      setInnings1(finalInn1);
+      setInnings2(null);
+      setInningsNum(1);
+      setScorecardTab(1);
+      return;
+    }
+
     const finalInn1 = isInningsComplete(innings1, null)
       ? innings1
       : simulateFullInnings(
@@ -1157,6 +1310,59 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
           difficulty,
           userFranchiseId,
         );
+
+    if (isTestMatch && inningsNum === 2) {
+      setInnings1(finalInn1);
+      setInnings2(finalInn2);
+      setInnings3(null);
+      setInningsNum(2);
+      setScorecardTab(2);
+      return;
+    }
+
+    if (isTestMatch && inningsNum === 3) {
+      const startInn3 =
+        innings3 ??
+        createInitialInnings(
+          firstBattingTeam,
+          secondBattingTeam,
+          syncedFirst,
+          syncedSecond,
+          mode,
+        );
+      const finalInn3 = isInningsComplete(startInn3, null)
+        ? startInn3
+        : simulateFullInnings(
+            startInn3,
+            3,
+            firstBattingTeam,
+            secondBattingTeam,
+            syncedFirst,
+            null,
+            Math.random,
+            venuePitch,
+            difficulty,
+            userFranchiseId,
+          );
+      setInnings1(finalInn1);
+      setInnings2(finalInn2);
+      setInnings3(finalInn3);
+      setInningsNum(3);
+      setScorecardTab(3);
+      if (isTestInnings3EndsMatch(finalInn1, finalInn2, finalInn3)) {
+        const res = computeTestMatchResult(
+          firstBattingTeam,
+          secondBattingTeam,
+          finalInn1,
+          finalInn2,
+          finalInn3,
+          null,
+          fixture.stage !== 'LEAGUE',
+        );
+        triggerMatchResult(res, finalInn1, finalInn2, finalInn3, null);
+      }
+      return;
+    }
 
     if (isTestMatch) {
       const startInn3 =
@@ -1236,6 +1442,21 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
     setInnings2(finalInn2);
     setInningsNum(2);
     setScorecardTab(2);
+
+    if (isTiedWhiteBallMatch(finalInn1, finalInn2, false)) {
+      setSpeed('PAUSED');
+      setSuperOverState(
+        createSuperOverSetup(
+          firstBattingTeam,
+          secondBattingTeam,
+          syncedFirst,
+          syncedSecond,
+          1,
+        ),
+      );
+      return;
+    }
+
     const res = computeMatchResult(
       firstBattingTeam,
       secondBattingTeam,
@@ -1249,6 +1470,7 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
     if (
       speed === 'PAUSED' ||
       matchResult ||
+      superOverState ||
       showSubModal ||
       showOrderModal ||
       awaitingBowlerPick ||
@@ -1256,8 +1478,8 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
     ) {
       return;
     }
-    const intervalMs = speed === '5X' ? 140 : 750;
-    const id = window.setInterval(advanceOneBall, intervalMs);
+    const intervalMs = speed === '0.75X' ? 1000 : 1500;
+    const id = window.setInterval(() => advanceOneBall(), intervalMs);
     return () => window.clearInterval(id);
   });
 
@@ -1372,18 +1594,21 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
       innings2,
       innings3,
       innings4,
+      superOver: superOverState ?? undefined,
     });
   };
 
   const userTeamUsedImpact = impactUsedFranchiseIds.includes(userFranchiseId);
   const canTriggerUserSub =
     !matchResult &&
+    !superOverState &&
     userSide !== null &&
     userSubs.length > 0 &&
     !userTeamUsedImpact;
 
   const unbattedEligibleBatters = useMemo(() => {
-    if (userSide !== 'BATTING' || matchResult || isInningsBreak) return [];
+    if (userSide !== 'BATTING' || matchResult || isInningsBreak || superOverState)
+      return [];
     return activeInnings.battingCard.filter(
       (b, idx) =>
         idx !== activeInnings.strikerIndex &&
@@ -1392,9 +1617,603 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
         !b.subbedOut &&
         b.balls === 0,
     );
-  }, [userSide, matchResult, isInningsBreak, activeInnings]);
+  }, [userSide, matchResult, isInningsBreak, superOverState, activeInnings]);
 
   const canChangeBattingOrder = unbattedEligibleBatters.length >= 2;
+
+  const eligibleOrderIds = useMemo(
+    () => unbattedEligibleBatters.map((b) => b.playerId),
+    [unbattedEligibleBatters],
+  );
+
+  const liveOrderDrag = useDragReorder({
+    itemIds: eligibleOrderIds,
+    onReorder: (fromIdx, toIdx) => {
+      const movedId = eligibleOrderIds[fromIdx];
+      if (!movedId || fromIdx === toIdx) return;
+      soundEngine.playButtonTouch();
+      setActiveInningsState(
+        reorderUnbattedBatterToSlot(activeInnings, movedId, toIdx),
+      );
+    },
+    defaultRowHeight: 56,
+    maxSwipeLeftPx: 128,
+  });
+
+  const currentStrikerPlayer = useMemo(() => {
+    if (!striker) return null;
+    return (
+      battingTeam.squad.find((s) => s.player.id === striker.playerId)?.player ??
+      null
+    );
+  }, [battingTeam.squad, striker]);
+
+  const currentBowlerPlayer = useMemo(() => {
+    if (!currentBowler) return null;
+    return (
+      bowlingTeam.squad.find((s) => s.player.id === currentBowler.playerId)
+        ?.player ?? null
+    );
+  }, [bowlingTeam.squad, currentBowler]);
+
+  const allowedDeliveries = useMemo(() => {
+    return getAllowedDeliveriesForBowler(
+      currentBowlerPlayer ?? {
+        name: currentBowler?.name ?? '',
+        abilities: [],
+      },
+    );
+  }, [currentBowlerPlayer, currentBowler?.name]);
+
+  const botPlan = useMemo(() => {
+    return selectAdaptiveBotFieldAndPlan({
+      bowler: currentBowlerPlayer ?? {
+        name: currentBowler?.name ?? 'Bowler',
+        bowlingStyle: allowedDeliveries[0]?.style ?? 'PACE',
+        abilities: [],
+      },
+      oversBowled: Math.floor(activeInnings.ballsBowled / 6),
+      maxOvers: activeInnings.maxOvers,
+      pitch: venuePitch,
+      difficulty,
+      batterHeatmap: batterHeatmaps,
+      batterId: striker?.playerId ?? '',
+      ballIndex: activeInnings.ballsBowled,
+      bowlerSide: 'OVER',
+    });
+  }, [
+    currentBowlerPlayer,
+    currentBowler?.name,
+    allowedDeliveries,
+    activeInnings.ballsBowled,
+    activeInnings.maxOvers,
+    venuePitch,
+    difficulty,
+    batterHeatmaps,
+    striker?.playerId,
+  ]);
+
+  const effectiveFieldPresetId: FieldPresetId =
+    userSide === 'BOWLING' ? fieldPresetId : botPlan.presetId;
+  const effectiveDynamicPlacements =
+    userSide === 'BOWLING' ? null : botPlan.placements;
+  const effectiveBotPlanTag =
+    userSide === 'BOWLING' ? null : botPlan.reasonTag;
+
+  useEffect(() => {
+    if (
+      allowedDeliveries.length > 0 &&
+      (!selectedDelivery ||
+        !allowedDeliveries.some((d) => d.id === selectedDelivery))
+    ) {
+      setSelectedDelivery(allowedDeliveries[0].id);
+    }
+  }, [allowedDeliveries, selectedDelivery]);
+
+  const strikerSetMeter = striker
+    ? (activeInnings.batterSetMeters?.[striker.playerId] ?? 20)
+    : 20;
+  const superHitReady = striker
+    ? canBatterUseSuperHit(activeInnings, striker.playerId)
+    : false;
+  const superHitAlreadyUsed = striker
+    ? (activeInnings.superHitUsedIds ?? []).includes(striker.playerId)
+    : false;
+
+
+  const shotProbabilityMap = useMemo(() => {
+    const readouts = computeShotIntentHitProbabilities(
+      currentStrikerPlayer ?? {
+        name: striker?.name ?? 'Batter',
+        role: striker?.role ?? 'BAT',
+      },
+      currentBowlerPlayer ?? {
+        name: currentBowler?.name ?? 'Bowler',
+        role: currentBowler?.role ?? 'BOWL',
+      },
+      {
+        overNumber: Math.floor(activeInnings.ballsBowled / 6) + 1,
+        maxOvers: activeInnings.maxOvers,
+        inningsNumber: inningsNum === 1 || inningsNum === 3 ? 1 : 2,
+        pitch: venuePitch,
+        batterSetMeter: strikerSetMeter,
+        deliveryType: selectedDelivery ?? undefined,
+        difficulty,
+      },
+    );
+    const map: Record<string, number> = {};
+    for (const r of readouts) {
+      map[r.intent] = r.hitProbabilityPct;
+    }
+    return map;
+  }, [
+    currentStrikerPlayer,
+    currentBowlerPlayer,
+    striker?.name,
+    striker?.role,
+    currentBowler?.name,
+    currentBowler?.role,
+    activeInnings.ballsBowled,
+    activeInnings.maxOvers,
+    inningsNum,
+    venuePitch,
+    strikerSetMeter,
+    selectedDelivery,
+    difficulty,
+  ]);
+
+  const deliveryProbabilityMap = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const del of allowedDeliveries) {
+      map[del.id] = computeDeliveryExecutionProbability(
+        currentBowlerPlayer ?? {
+          name: currentBowler?.name ?? 'Bowler',
+          role: currentBowler?.role ?? 'BOWL',
+        },
+        currentStrikerPlayer ?? {
+          name: striker?.name ?? 'Batter',
+          role: striker?.role ?? 'BAT',
+        },
+        del.id,
+        {
+          overNumber: Math.floor(activeInnings.ballsBowled / 6) + 1,
+          maxOvers: activeInnings.maxOvers,
+          pitch: venuePitch,
+          batterSetMeter: strikerSetMeter,
+        },
+      );
+    }
+    return map;
+  }, [
+    allowedDeliveries,
+    currentBowlerPlayer,
+    currentStrikerPlayer,
+    currentBowler?.name,
+    currentBowler?.role,
+    striker?.name,
+    striker?.role,
+    activeInnings.ballsBowled,
+    activeInnings.maxOvers,
+    venuePitch,
+    strikerSetMeter,
+  ]);
+
+  const isBattingControlsActive =
+    !matchResult &&
+    !superOverState &&
+    !isInningsBreak &&
+    !showSubModal &&
+    !showOrderModal &&
+    !showFieldModal &&
+    !awaitingBowlerPick &&
+    userSide === 'BATTING' &&
+    interactivePhase === 'AIMING';
+
+  const isBowlingControlsActive =
+    !matchResult &&
+    !superOverState &&
+    !isInningsBreak &&
+    !showSubModal &&
+    !showOrderModal &&
+    !showFieldModal &&
+    !awaitingBowlerPick &&
+    userSide === 'BOWLING' &&
+    interactivePhase === 'AIMING';
+
+  const currentBowlingStyle = allowedDeliveries[0]?.style ?? 'PACE';
+
+  // Oscillating batting timing needle driven via RAF + ref (no 60Hz React setState)
+  useEffect(() => {
+    if (!isBattingControlsActive) return;
+    let rafId = 0;
+    const t0 = performance.now();
+    let lastPaint = 0;
+    const tick = (now: number) => {
+      const elapsed = (now - t0) / 1000;
+      const pos = 0.5 + 0.46 * Math.sin(elapsed * 3.15);
+      timingPosRef.current = pos;
+      if (timingNeedleRef.current && now - lastPaint >= 24) {
+        lastPaint = now;
+        timingNeedleRef.current.style.left = `${(pos * 100).toFixed(1)}%`;
+      }
+      rafId = window.requestAnimationFrame(tick);
+    };
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [isBattingControlsActive]);
+
+  // Oscillating bowling speedometer needle driven via RAF + ref
+  useEffect(() => {
+    if (!isBowlingControlsActive) return;
+    let rafId = 0;
+    const t0 = performance.now();
+    let lastPaint = 0;
+    let lastSpeedKmh = -1;
+    const tick = (now: number) => {
+      const elapsed = (now - t0) / 1000;
+      const pos = 0.5 + 0.46 * Math.sin(elapsed * 2.85);
+      speedNeedlePosRef.current = pos;
+      if (now - lastPaint >= 45) {
+        lastPaint = now;
+        if (speedNeedleRef.current) {
+          speedNeedleRef.current.style.top = `${((1 - pos) * 100).toFixed(1)}%`;
+        }
+        if (speedReadoutRef.current) {
+          const reading = computeBowlingSpeedometerReading({
+            needlePos01: pos,
+            style: currentBowlingStyle,
+            bowler: currentBowlerPlayer,
+          });
+          if (reading.speedKmh !== lastSpeedKmh) {
+            lastSpeedKmh = reading.speedKmh;
+            speedReadoutRef.current.textContent = `${reading.speedKmh} KM/H`;
+          }
+        }
+      }
+      rafId = window.requestAnimationFrame(tick);
+    };
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [isBowlingControlsActive, currentBowlingStyle, currentBowlerPlayer]);
+
+  // Running Between Wickets 60FPS Shuttle Loop (updates canvas runnerStateRef + mini-bar dots)
+  useEffect(() => {
+    if (!runningHudActive) return;
+    let rafId = 0;
+    let prev = performance.now();
+    const tick = (now: number) => {
+      const dt = Math.min((now - prev) / 1000, 0.05);
+      prev = now;
+      const rs = runningStateRef.current;
+      if (rs) {
+        const sprintSpeed = 1.48; // ~0.68s per 22-yard run
+        if (rs.direction === 1) {
+          rs.shuttleProgress += sprintSpeed * dt;
+          if (rs.shuttleProgress >= 1) {
+            rs.runsCompleted = Math.min(3, rs.runsCompleted + 1);
+            soundEngine.playRunCompleted(rs.runsCompleted);
+            setRunningRunsDisplay(rs.runsCompleted);
+            if (rs.runsCompleted < rs.requestedRuns && rs.runsCompleted < 3) {
+              rs.shuttleProgress = 0;
+            } else {
+              rs.shuttleProgress = 0;
+              rs.direction = 0;
+              setRunningStatusLabel(
+                rs.runsCompleted >= 3 ? 'MAX 3 RUNS SAFE' : 'SAFE IN CREASE',
+              );
+            }
+          }
+        } else if (rs.direction === -1) {
+          rs.shuttleProgress -= sprintSpeed * 1.1 * dt;
+          if (rs.shuttleProgress <= 0) {
+            rs.shuttleProgress = 0;
+            rs.direction = 0;
+            setRunningStatusLabel('BACK SAFE');
+          }
+        }
+
+        const odd = rs.runsCompleted % 2 === 1;
+        const posA = odd ? 1 - rs.shuttleProgress : rs.shuttleProgress;
+        const posB = 1 - posA;
+        if (runnerDotARef.current) {
+          runnerDotARef.current.style.left = `${(10 + posA * 80).toFixed(1)}%`;
+        }
+        if (runnerDotBRef.current) {
+          runnerDotBRef.current.style.left = `${(10 + posB * 80).toFixed(1)}%`;
+        }
+      }
+      rafId = window.requestAnimationFrame(tick);
+    };
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [runningHudActive]);
+
+  const launchInteractiveBallSequence = (params: {
+    interactiveOpts: InteractiveBallOptions;
+    powerMode: ShotPowerMode;
+    deliveryShotAngle: number;
+    targetX: number;
+    targetY01: number;
+    swingDirDeg: number;
+    bSide: BowlerSide;
+    timingQualityForSfx: number;
+  }) => {
+    const {
+      interactiveOpts,
+      powerMode,
+      deliveryShotAngle,
+      targetX,
+      targetY01,
+      swingDirDeg,
+      bSide,
+      timingQualityForSfx,
+    } = params;
+
+    clearInteractivePlay();
+    setSpeed('PAUSED');
+
+    const preview = previewInteractiveDeliveryResolution(
+      activeInnings,
+      inningsNum,
+      battingTeam,
+      bowlingTeam,
+      target,
+      Math.random,
+      venuePitch,
+      difficulty,
+      userFranchiseId,
+      interactiveOpts,
+    );
+
+    if (preview.isWide) {
+      advanceOneBall(interactiveOpts, true);
+      return;
+    }
+
+    const plan = simulateBallTrajectoryAndFielding({
+      outcome: preview.outcome,
+      shotAngleDeg: deliveryShotAngle,
+      powerMode,
+      timingQuality: timingQualityForSfx,
+      presetId: effectiveFieldPresetId,
+      pitch: venuePitch,
+      overridePlacements: effectiveDynamicPlacements,
+    });
+
+    if (striker?.playerId && preview.outcome !== 'W') {
+      const scoredRuns = Number(preview.outcome) || 0;
+      setBatterHeatmaps((prev) =>
+        recordShotIntoHeatmap(
+          prev,
+          striker.playerId,
+          deliveryShotAngle,
+          scoredRuns,
+          preview.outcome === '4',
+          preview.outcome === '6',
+        ),
+      );
+    }
+
+    const delDurationMs = 580;
+    const animKey = Date.now();
+    setActiveDelivery({
+      key: animKey,
+      isInteractive: true,
+      phaseStartedAt: performance.now(),
+      deliveryDurationMs: delDurationMs,
+      bowlerSide: bSide,
+      targetX,
+      targetY01,
+      swingDirDeg,
+      deliveryType: interactiveOpts.deliveryType ?? null,
+      powerMode,
+      shotAngleDeg: deliveryShotAngle,
+      isSuperHit: Boolean(interactiveOpts.superHitActive),
+      isWicket: preview.outcome === 'W',
+      isFour: preview.outcome === '4',
+      isSix: preview.outcome === '6',
+      runs: preview.outcome === 'W' ? 0 : Number(preview.outcome),
+      plan,
+    });
+    setInteractivePhase('DELIVERING');
+
+    const tBounce = window.setTimeout(() => {
+      soundEngine.playPitchBounce();
+    }, 360);
+
+    const tContact = window.setTimeout(() => {
+      if (preview.outcome === 'W' && plan.kind === 'WICKET_STUMPS') {
+        soundEngine.playWicket();
+      } else if (powerMode === 'DEFENSIVE') {
+        soundEngine.playBatContact('BLOCK');
+      } else if (timingQualityForSfx >= 0.8) {
+        soundEngine.playBatContact('PERFECT');
+      } else if (timingQualityForSfx >= 0.5) {
+        soundEngine.playBatContact('GOOD');
+      } else {
+        soundEngine.playBatContact('EDGE');
+      }
+
+      setInteractivePhase('BALL_IN_PLAY');
+
+      const enableRunningHud =
+        plan.allowsRunningHud && userSide === 'BATTING' && !isInningsComplete(activeInnings, target);
+
+      if (enableRunningHud) {
+        const autoFirstRun = plan.naturalRuns > 0;
+        runningStateRef.current = {
+          runsCompleted: 0,
+          shuttleProgress: 0,
+          direction: autoFirstRun ? 1 : 0,
+          requestedRuns: autoFirstRun ? 1 : 0,
+          isCancelled: false,
+        };
+        setRunningRunsDisplay(0);
+        setRunningStatusLabel(autoFirstRun ? 'SPRINTING 1ST RUN' : 'TAP RUN TO STEAL');
+        setThrowWarningActive(false);
+        setRunningHudActive(true);
+
+        const tThrowWarn = window.setTimeout(() => {
+          setThrowWarningActive(true);
+        }, plan.chaseDurationMs);
+
+        const tResolve = window.setTimeout(() => {
+          const rs = runningStateRef.current;
+          const result = rs
+            ? resolveRunningOutcomeAtThrowImpact(rs)
+            : {
+                outcome: preview.outcome,
+                isRunOut: false,
+                runsAwarded: plan.naturalRuns,
+              };
+          soundEngine.playThrowAndStumpHit(result.isRunOut);
+          advanceOneBall(
+            {
+              ...interactiveOpts,
+              skipWideCheck: true,
+              overrideOutcome: result.outcome,
+              dismissalTextOverride: result.isRunOut
+                ? 'run out (Fielding)'
+                : undefined,
+            },
+            true,
+          );
+          clearInteractivePlay();
+        }, plan.chaseDurationMs + plan.throwTimeMs);
+
+        interactiveTimersRef.current.push(tThrowWarn, tResolve);
+      } else {
+        const finishDelay =
+          plan.kind === 'WICKET_STUMPS'
+            ? 700
+            : Math.min(1350, plan.chaseDurationMs + plan.throwTimeMs * 0.45);
+        const tFinish = window.setTimeout(() => {
+          advanceOneBall(
+            {
+              ...interactiveOpts,
+              skipWideCheck: true,
+              overrideOutcome: preview.outcome,
+            },
+            true,
+          );
+          clearInteractivePlay();
+        }, finishDelay);
+        interactiveTimersRef.current.push(tFinish);
+      }
+    }, delDurationMs);
+
+    interactiveTimersRef.current.push(tBounce, tContact);
+  };
+
+  const handleTriggerBattingShot = (powerMode: ShotPowerMode) => {
+    soundEngine.playButtonTouch();
+    if (interactivePhase !== 'AIMING' || awaitingBowlerPick) return;
+    setSelectedPowerMode(powerMode);
+
+    const mapped = mapBattingControlsToEngine({
+      powerMode,
+      timingPos01: timingPosRef.current,
+      shotAngleDeg,
+      creaseOffset,
+      batter: currentStrikerPlayer,
+      fieldPresetId: effectiveFieldPresetId,
+      superHitAvailable: superHitReady && !superHitAlreadyUsed,
+      difficulty,
+    });
+
+    setLastTimingTag({
+      zone: mapped.timingZone,
+      label:
+        mapped.timingZone === 'PERFECT'
+          ? 'PERFECT!'
+          : mapped.timingZone === 'EARLY'
+            ? 'EARLY'
+            : 'LATE',
+    });
+
+    launchInteractiveBallSequence({
+      interactiveOpts: {
+        shotIntent: mapped.shotIntent,
+        timingQuality: mapped.timingQuality,
+        superHitActive: powerMode === 'SUPER_HIT' && superHitReady,
+        deliveryType: botPlan.deliveryType,
+      },
+      powerMode,
+      deliveryShotAngle: shotAngleDeg,
+      targetX: botPlan.targetX,
+      targetY01: botPlan.targetY01,
+      swingDirDeg: botPlan.swingAngleDeg,
+      bSide: 'OVER',
+      timingQualityForSfx: mapped.timingQuality,
+    });
+  };
+
+  const handleReleaseBowlingOk = () => {
+    soundEngine.playButtonTouch();
+    if (interactivePhase !== 'AIMING' || awaitingBowlerPick) return;
+
+    const mapped = mapBowlingControlsToEngine({
+      bowler: currentBowlerPlayer ?? {
+        name: currentBowler?.name ?? 'Bowler',
+        bowlingStyle: currentBowlingStyle,
+      },
+      targetX: bowlTargetX,
+      targetY01: bowlTargetY01,
+      swingAngleDeg,
+      needlePos01: speedNeedlePosRef.current,
+      selectedDelivery,
+    });
+
+    setSelectedDelivery(mapped.deliveryType);
+    const botShotAngle = (Math.floor(Math.random() * 8) * 45) % 360;
+
+    launchInteractiveBallSequence({
+      interactiveOpts: {
+        deliveryType: mapped.deliveryType,
+        timingQuality: Math.max(0.2, 1.15 - mapped.accuracyQuality * 0.55),
+      },
+      powerMode: 'STROKE',
+      deliveryShotAngle: botShotAngle,
+      targetX: bowlTargetX,
+      targetY01: bowlTargetY01,
+      swingDirDeg: swingAngleDeg,
+      bSide: bowlerSide,
+      timingQualityForSfx: 0.65,
+    });
+  };
+
+  const handleTapRunButton = () => {
+    const rs = runningStateRef.current;
+    if (!rs) return;
+    if (rs.direction === -1) {
+      rs.direction = 1;
+      rs.isCancelled = false;
+      setRunningStatusLabel(`PUSHING RUN ${rs.runsCompleted + 1}`);
+      return;
+    }
+    if (rs.requestedRuns < 3) {
+      rs.requestedRuns = Math.min(3, Math.max(rs.runsCompleted + 1, rs.requestedRuns + 1));
+      if (rs.direction === 0 && rs.runsCompleted < rs.requestedRuns) {
+        rs.direction = 1;
+        rs.shuttleProgress = 0;
+      }
+      setRunningStatusLabel(`CALLING FOR ${rs.requestedRuns}`);
+    }
+  };
+
+  const handleTapCancelRun = () => {
+    const rs = runningStateRef.current;
+    if (!rs) return;
+    if (rs.direction === 1) {
+      rs.direction = -1;
+      rs.isCancelled = true;
+      rs.requestedRuns = rs.runsCompleted;
+      setRunningStatusLabel('TURNING BACK!');
+    } else if (rs.direction === 0) {
+      rs.requestedRuns = rs.runsCompleted;
+      setRunningStatusLabel('STAYING SAFE');
+    }
+  };
 
   const displayInnings =
     scorecardTab === 4 && innings4
@@ -1437,21 +2256,17 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
 
   const bowlerEligibility = getBowlerEligibility(activeInnings);
 
-  const partnershipRuns = activeInnings.partnershipRuns ?? 0;
-  const partnershipBalls = activeInnings.partnershipBalls ?? 0;
+  useEffect(() => {
+    if (!awaitingBowlerPick) return;
+    const stillValid = bowlerEligibility.some(
+      (item) => item.eligible && item.bowler.playerId === pendingBowlerId,
+    );
+    if (!stillValid) {
+      const firstEligible = bowlerEligibility.find((item) => item.eligible);
+      setPendingBowlerId(firstEligible?.bowler.playerId ?? null);
+    }
+  }, [awaitingBowlerPick, bowlerEligibility, pendingBowlerId]);
 
-  const strikerSr =
-    striker && striker.balls > 0
-      ? ((striker.runs / striker.balls) * 100).toFixed(0)
-      : '0';
-  const nonStrikerSr =
-    nonStriker && nonStriker.balls > 0
-      ? ((nonStriker.runs / nonStriker.balls) * 100).toFixed(0)
-      : '0';
-  const bowlerEcon =
-    currentBowler && currentBowler.oversBalls > 0
-      ? ((currentBowler.runsConceded / currentBowler.oversBalls) * 6).toFixed(2)
-      : '0.00';
 
   const handleDrawerPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     dragStartYRef.current = e.clientY;
@@ -1470,35 +2285,85 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
     }
   };
 
+  const soTeam1Obj = superOverState
+    ? superOverState.firstBattingTeamId === homeFranchise.id
+      ? homeFranchise
+      : awayFranchise
+    : null;
+  const soTeam2Obj = superOverState
+    ? superOverState.secondBattingTeamId === homeFranchise.id
+      ? homeFranchise
+      : awayFranchise
+    : null;
+  const allMatchFranchises = [homeFranchise, awayFranchise];
+
   return (
     <main
-      className={`relative h-[100dvh] w-full overflow-hidden flex flex-col justify-between bg-[#060B16] text-slate-100 select-none ${
+      className={`relative h-[100dvh] w-full overflow-hidden flex flex-col justify-between bg-[#070812] text-slate-100 select-none ${
         shakeActive ? 'animate-stadium-shake' : ''
       }`}
     >
-      {/* LAYER 0: FULL-SCREEN FLOODLIT STADIUM HERO (~90% Viewport Atmosphere) */}
+      {/* LAYER 0: OBSIDIAN-PURPLE FLOODLIT STADIUM HERO */}
       <img
         src={matchStadiumHero}
         alt="Floodlit night cricket stadium"
         referrerPolicy="no-referrer"
-        className="pointer-events-none absolute inset-0 h-full w-full object-cover object-center"
+        className="pointer-events-none absolute inset-0 h-full w-full object-cover object-center opacity-75"
       />
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-0"
         style={{
           background:
-            'linear-gradient(180deg, rgba(6,10,22,0.58) 0%, rgba(6,10,22,0.12) 38%, rgba(6,10,22,0.16) 64%, rgba(6,10,22,0.78) 100%)',
+            'linear-gradient(180deg, rgba(7,8,18,0.72) 0%, rgba(22,12,48,0.28) 38%, rgba(16,10,36,0.32) 64%, rgba(7,8,18,0.88) 100%)',
         }}
       />
 
-      {/* LAYER 1: TOP FLOATING LIQUID GLASS HEADER & SCORECARD */}
-      <div className="relative z-30 shrink-0 px-2.5 pt-2 sm:px-6 sm:pt-3 space-y-2">
+      {/* LAYER 0.5: UNOBSTRUCTED 2.5D LIVE PITCH & STADIUM CANVAS (No backdrop-blur over Canvas) */}
+      <div className="pointer-events-none fixed inset-x-0 top-[46px] bottom-[56px] z-10 flex items-center justify-center">
+        <div className="w-full h-full">
+          <MatchPitchCanvas
+            pitch={venuePitch}
+            latestEvent={activeInnings.events[0] ?? null}
+            ballSequenceKey={
+              activeInnings.ballsBowled + activeInnings.events.length
+            }
+            lastShotIntent={lastShotIntent}
+            lastSuperHit={lastSuperHit}
+            battingTeamColor={battingTeam.accentHex}
+            bowlingTeamColor={bowlingTeam.accentHex}
+            userSide={userSide}
+            interactivePhase={interactivePhase}
+            fieldPresetId={effectiveFieldPresetId}
+            dynamicPlacements={effectiveDynamicPlacements}
+            botTargetPreview={
+              userSide !== 'BOWLING'
+                ? {
+                    targetX: botPlan.targetX,
+                    targetY01: botPlan.targetY01,
+                    label: botPlan.deliveryLabel,
+                  }
+                : null
+            }
+            bowlerSide={bowlerSide}
+            creaseOffset={creaseOffset}
+            bowlTargetX={bowlTargetX}
+            bowlTargetY01={bowlTargetY01}
+            shotAngleDeg={shotAngleDeg}
+            activeDelivery={activeDelivery}
+            runningStateRef={runningStateRef}
+          />
+        </div>
+      </div>
+
+      {/* LAYER 1: SINGLE 42PX BROADCAST SCOREBUG STRIP */}
+      <div className="relative z-30 shrink-0 px-2.5 pt-1.5 sm:px-5">
         <header
           aria-label="Live Match Broadcast Header"
-          className="relative z-40 mx-auto flex max-w-3xl items-center justify-between gap-2 rounded-2xl border border-white/25 bg-slate-950/45 px-2.5 py-1.5 sm:px-4 sm:py-2 backdrop-blur-xl shadow-[0_8px_32px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.22)]"
+          className="relative z-40 mx-auto flex h-[42px] max-w-[1280px] flex-nowrap items-center justify-between gap-2 rounded-xl border border-purple-300/20 bg-[#070B18]/92 px-2.5 sm:px-4 shadow-[0_8px_28px_rgba(3,4,12,0.7),inset_0_1px_0_rgba(255,255,255,0.12)]"
         >
-          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+          {/* Left: Back + Crest + Teams + Venue */}
+          <div className="flex flex-nowrap items-center gap-1.5 sm:gap-2 min-w-0 shrink-0">
             <button
               type="button"
               onClick={() => {
@@ -1507,32 +2372,75 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
                 onBackToHub?.();
               }}
               aria-label="Back to Tournament Hub"
-              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-white/20 bg-white/10 text-white hover:bg-white/20 active:scale-95 transition"
+              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-purple-300/20 bg-purple-950/45 text-white hover:bg-purple-900/55 active:scale-95 transition"
             >
-              <ArrowLeft className="h-4 w-4" />
+              <ArrowLeft className="h-3.5 w-3.5" />
             </button>
 
             <BrandLogo
-              className="h-6 w-6 rounded-lg object-cover shrink-0 border border-[#F5B82E]/45"
+              className="h-5 w-5 rounded-md object-cover shrink-0 border border-[#F5B82E]/50"
               alt="My Auction Squad"
             />
 
-            <span className="font-display text-[13px] sm:text-xl font-extrabold tracking-normal sm:tracking-wider text-white whitespace-nowrap">
-              MY AUCTION SQUAD
-            </span>
-
-            <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-rose-400/60 bg-rose-600/35 px-1.5 sm:px-2 py-0.5 text-[9px] sm:text-[10px] font-extrabold tracking-wider sm:tracking-widest text-rose-100 shadow-[0_0_12px_rgba(244,63,94,0.5)]">
-              <span className="h-1.5 w-1.5 rounded-full bg-rose-400 animate-ping" />
+            <span className="hidden sm:inline-flex shrink-0 items-center gap-1 rounded-full border border-rose-400/55 bg-rose-600/35 px-1.5 py-0.5 text-[9px] font-extrabold tracking-wider text-rose-100">
+              <span className="h-1.5 w-1.5 rounded-full bg-rose-400" />
               <span>LIVE</span>
             </span>
 
-            <span className="hidden md:inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/10 px-2 py-0.5 text-[10px] font-semibold text-slate-200 truncate max-w-[190px]">
-              <MapPin className="h-3 w-3 text-[#F5B82E] shrink-0" />
+            <div className="flex items-center gap-1 text-[10px] font-bold shrink-0">
+              <span
+                className="rounded px-1.5 py-0.5 font-display text-[10px] font-extrabold text-white"
+                style={{ backgroundColor: battingTeam.accentHex }}
+              >
+                {battingTeam.shortCode}
+              </span>
+              <span className="text-slate-400">vs</span>
+              <span
+                className="rounded px-1.5 py-0.5 font-display text-[10px] font-extrabold text-white"
+                style={{ backgroundColor: bowlingTeam.accentHex }}
+              >
+                {bowlingTeam.shortCode}
+              </span>
+            </div>
+
+            <span className="hidden xl:inline-flex items-center gap-1 rounded-full border border-purple-300/20 bg-purple-950/45 px-2 py-0.5 text-[10px] font-semibold text-purple-100 truncate max-w-[180px]">
+              <MapPin className="h-2.5 w-2.5 text-[#F5B82E] shrink-0" />
               <span className="truncate">{venuePitch.name}</span>
             </span>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
+          {/* Center: Scorebug Runs / Overs / CRR / Chase Status */}
+          <div
+            aria-label="Live Match Scorecard Banner"
+            title={chasePillFull}
+            className="flex flex-nowrap items-center justify-center gap-1.5 sm:gap-3 min-w-0"
+          >
+            <h1 className="hidden md:block font-display text-sm sm:text-base font-extrabold text-white truncate max-w-[165px]">
+              {battingTeam.name}
+            </h1>
+            <div className="flex items-baseline gap-1 shrink-0">
+              <span className="font-mono-num text-base sm:text-xl font-extrabold text-white leading-none">
+                {activeInnings.runs}/{activeInnings.wickets}
+              </span>
+              <span className="font-mono-num text-[10px] sm:text-[11px] font-semibold text-slate-300">
+                ({formatOvers(activeInnings.ballsBowled)}/{activeInnings.maxOvers})
+              </span>
+            </div>
+            <span className="hidden sm:inline font-mono-num text-[10px] font-bold text-[#00E5FF] whitespace-nowrap">
+              CRR {crr}
+            </span>
+            {target !== null && (
+              <span className="font-mono-num text-[10px] font-extrabold text-[#F5B82E] whitespace-nowrap">
+                TGT {target} · RRR {rrr}
+              </span>
+            )}
+            <span className="hidden lg:inline truncate max-w-[230px] rounded-full border border-white/15 bg-white/[0.06] px-2 py-0.5 font-mono-num text-[10px] font-bold text-purple-100">
+              {chasePillCompact}
+            </span>
+          </div>
+
+          {/* Right: Audio, Trophy History, Match Menu */}
+          <div className="flex flex-nowrap items-center gap-1.5 shrink-0">
             <button
               type="button"
               onClick={() => {
@@ -1540,12 +2448,12 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
                 onToggleMute();
               }}
               aria-label={muted ? 'Unmute audio' : 'Mute audio'}
-              className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-white/20 bg-white/10 text-white hover:bg-white/20 transition"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-purple-300/20 bg-purple-950/45 text-white hover:bg-purple-900/55 transition"
             >
               {muted ? (
-                <VolumeX className="h-4 w-4 text-rose-300" />
+                <VolumeX className="h-3.5 w-3.5 text-rose-300" />
               ) : (
-                <Volume2 className="h-4 w-4 text-[#00E5FF]" />
+                <Volume2 className="h-3.5 w-3.5 text-[#00E5FF]" />
               )}
             </button>
 
@@ -1558,11 +2466,11 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
                 setHistoryOpen(true);
               }}
               aria-label="Open League History"
-              className="relative inline-flex h-8 w-8 items-center justify-center rounded-xl border border-white/20 bg-white/10 text-[#F5B82E] hover:bg-white/20 transition"
+              className="relative inline-flex h-7 w-7 items-center justify-center rounded-lg border border-purple-300/20 bg-purple-950/45 text-[#F5B82E] hover:bg-purple-900/55 transition"
             >
-              <Trophy className="h-4 w-4" />
+              <Trophy className="h-3.5 w-3.5" />
               {seasons.length > 0 && (
-                <span className="absolute -top-1 -right-1 inline-flex h-3.5 min-w-[14px] items-center justify-center rounded-full bg-[#F5B82E] px-0.5 font-mono-num text-[9px] font-extrabold text-[#090D1A]">
+                <span className="absolute -top-1 -right-1 inline-flex h-3.5 min-w-[14px] items-center justify-center rounded-full bg-[#F5B82E] px-0.5 font-mono-num text-[8px] font-extrabold text-[#090D1A]">
                   {seasons.length}
                 </span>
               )}
@@ -1577,16 +2485,16 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
                   soundEngine.playButtonTouch();
                   setMenuOpen((v) => !v);
                 }}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-white/20 bg-white/10 text-white hover:bg-white/20 transition"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-purple-300/20 bg-purple-950/45 text-white hover:bg-purple-900/55 transition"
               >
-                <MoreVertical className="h-4 w-4" />
+                <MoreVertical className="h-3.5 w-3.5" />
               </button>
 
               {menuOpen && (
                 <div
                   role="menu"
                   aria-label="Live Match Menu"
-                  className="absolute right-0 mt-2 w-52 rounded-2xl border border-white/25 bg-slate-950/90 p-1.5 space-y-1 backdrop-blur-2xl shadow-2xl z-50"
+                  className="absolute right-0 mt-2 w-52 rounded-2xl border border-purple-300/25 bg-[#0B0D1C]/96 p-1.5 space-y-1 shadow-2xl z-50"
                 >
                   {canSaveCurrentGame && (
                     <button
@@ -1650,97 +2558,26 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
             </div>
           </div>
         </header>
-
-        {/* FLOATING LIQUID GLASS SCORECARD + ATTACHED CHASE ALERT PILL */}
-        <section
-          aria-label="Live Match Scorecard Banner"
-          className="relative z-10 mx-auto max-w-3xl rounded-2xl border border-white/25 bg-slate-950/50 backdrop-blur-xl shadow-[0_12px_36px_rgba(0,0,0,0.5),inset_0_1px_0_rgba(255,255,255,0.22)] overflow-hidden"
-        >
-          <div className="px-3.5 py-2.5 sm:px-5 sm:py-3 flex items-center justify-between gap-2">
-            <div className="min-w-0 space-y-1">
-              <div className="flex items-center gap-1.5 text-[11px] font-bold">
-                <span
-                  className="rounded px-1.5 py-0.5 font-display text-[10px] font-extrabold text-white"
-                  style={{ backgroundColor: battingTeam.accentHex }}
-                >
-                  {battingTeam.shortCode}
-                </span>
-                <span className="text-slate-400">vs</span>
-                <span
-                  className="rounded px-1.5 py-0.5 font-display text-[10px] font-extrabold text-white"
-                  style={{ backgroundColor: bowlingTeam.accentHex }}
-                >
-                  {bowlingTeam.shortCode}
-                </span>
-                <span className="hidden sm:inline text-slate-300 truncate">
-                  · {fixture.label} · Inn {inningsNum}/{isTestMatch ? 4 : 2}
-                </span>
-              </div>
-
-              <div className="flex items-baseline gap-2 min-w-0">
-                <h1 className="font-display text-lg sm:text-2xl font-extrabold text-white truncate">
-                  {battingTeam.name}
-                </h1>
-                {(activeInnings.impactSubUsed || activeInnings.bowlingImpactSubUsed) && (
-                  <span className="hidden sm:inline-flex items-center gap-1 rounded-full border border-[#F5B82E]/50 bg-[#F5B82E]/20 px-2 py-0.5 text-[10px] font-bold text-[#FDE047] shrink-0">
-                    <Zap className="h-2.5 w-2.5" />
-                    <span>Impact Active</span>
-                  </span>
-                )}
-              </div>
-            </div>
-
-            <div className="text-right shrink-0">
-              <div className="flex items-baseline justify-end gap-1.5">
-                <span className="font-mono-num text-2xl sm:text-4xl font-extrabold text-white leading-none">
-                  {activeInnings.runs}/{activeInnings.wickets}
-                </span>
-                <span className="font-mono-num text-xs sm:text-sm font-semibold text-slate-300">
-                  ({formatOvers(activeInnings.ballsBowled)}/{activeInnings.maxOvers})
-                </span>
-              </div>
-              <div className="mt-1 flex items-center justify-end gap-2 font-mono-num text-[10px] sm:text-xs text-slate-300">
-                {target !== null && (
-                  <span className="font-bold text-[#F5B82E]">TGT {target}</span>
-                )}
-                <span>CRR {crr}</span>
-                {target !== null && <span className="text-rose-300">RRR {rrr}</span>}
-              </div>
-            </div>
-          </div>
-
-          {/* Attached Crimson/Amber Chase Alert Pill */}
-          <div
-            className={`border-t px-3 py-1.5 text-center backdrop-blur-md ${
-              target !== null && !matchResult
-                ? 'border-rose-400/50 bg-gradient-to-r from-rose-700/50 via-rose-600/40 to-rose-700/50 text-rose-50'
-                : matchResult
-                  ? 'border-[#F5B82E]/50 bg-gradient-to-r from-amber-600/40 via-amber-500/30 to-amber-600/40 text-amber-50'
-                  : 'border-cyan-400/35 bg-gradient-to-r from-cyan-700/35 via-slate-900/50 to-cyan-700/35 text-cyan-50'
-            }`}
-          >
-            <span className="sm:hidden font-mono-num text-[11px] font-extrabold tracking-wide block truncate">
-              {chasePillCompact}
-            </span>
-            <span className="hidden sm:block font-mono-num text-xs font-extrabold tracking-wider truncate">
-              {chasePillFull}
-            </span>
-          </div>
-        </section>
       </div>
 
-      {/* LAYER 2: CENTER PITCH ARENA — 3 FLOATING CIRCULAR PLAYER NODES + PARTNERSHIP */}
-      <div className="relative z-20 flex-1 min-h-0 flex flex-col items-center justify-center px-2.5 sm:px-6 overflow-hidden">
+      {/* LAYER 2: UPPER-CORNER FLOATING PLAYER HUDS + CENTERED RESULT / SUPER OVER DIALOGS */}
+      <div
+        className={`relative z-20 flex-1 min-h-0 flex px-2 sm:px-4 overflow-hidden pointer-events-none ${
+          matchResult || isInningsBreak || superOverState
+            ? 'items-center justify-center'
+            : 'items-stretch pt-1 lg:pt-2'
+        }`}
+      >
         {matchResult ? (
-          <div className="w-full max-w-2xl max-h-full overflow-y-auto neu-scroll space-y-2.5 py-2">
+          <div className="pointer-events-auto w-full max-w-2xl max-h-full overflow-y-auto neu-scroll space-y-2.5 py-2">
             {roastBanner && !roastBanner.dismissed && (
               <section
                 role="status"
                 aria-label="Post-Match Roast Banner"
-                className={`rounded-2xl border backdrop-blur-xl px-4 py-3 shadow-2xl ${
+                className={`rounded-2xl border px-4 py-3 shadow-2xl ${
                   roastBanner.outcome === 'WIN'
-                    ? 'border-[#F5B82E]/60 bg-slate-950/75'
-                    : 'border-rose-500/60 bg-rose-950/75'
+                    ? 'border-[#F5B82E]/60 bg-[#0B0D1C]/94'
+                    : 'border-rose-500/60 bg-rose-950/92'
                 }`}
               >
                 <div className="flex items-start justify-between gap-3">
@@ -1786,10 +2623,10 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
               </section>
             )}
 
-            <section className="rounded-2xl border border-[#F5B82E]/50 bg-slate-950/70 backdrop-blur-xl p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3 shadow-2xl">
+            <section className="rounded-2xl border border-[#F5B82E]/50 bg-[#0B0D1C]/94 p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3 shadow-2xl">
               <div className="min-w-0">
                 <div className="text-[10px] font-bold uppercase tracking-widest text-[#F5B82E]">
-                  Final Result
+                  Final Result{superOverState ? ' · Decided via Super Over' : ''}
                 </div>
                 <div className="font-display text-2xl sm:text-3xl font-extrabold text-white">
                   {matchResult.resultSummary}
@@ -1808,7 +2645,7 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
             {matchResult.manOfTheMatch && (
               <section
                 aria-label="Man of the Match"
-                className="rounded-2xl border border-white/25 bg-slate-950/65 backdrop-blur-xl p-4 flex flex-wrap items-center justify-between gap-3 shadow-2xl"
+                className="rounded-2xl border border-purple-300/25 bg-[#0B0D1C]/94 p-4 flex flex-wrap items-center justify-between gap-3 shadow-2xl"
               >
                 <div className="space-y-1 min-w-0">
                   <div className="inline-flex items-center gap-2 text-[11px] font-extrabold uppercase tracking-widest text-[#F5B82E]">
@@ -1834,7 +2671,7 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
                   </p>
                 </div>
 
-                <div className="rounded-xl border border-white/15 bg-black/35 px-4 py-2 text-right">
+                <div className="rounded-xl border border-purple-300/20 bg-black/45 px-4 py-2 text-right">
                   <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
                     Impact Score
                   </div>
@@ -1845,10 +2682,329 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
               </section>
             )}
           </div>
+        ) : superOverState && soTeam1Obj && soTeam2Obj ? (
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-label="Super Over Tie-Breaker"
+            className="pointer-events-auto w-full max-w-2xl max-h-full overflow-y-auto neu-scroll rounded-3xl border border-[#F5B82E]/55 bg-[#0B0D1C]/96 p-4 sm:p-5 space-y-3.5 shadow-[0_20px_50px_rgba(3,4,12,0.85)]"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-purple-300/15 pb-2.5">
+              <div>
+                <div className="inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-widest text-[#F5B82E]">
+                  <Zap className="h-3.5 w-3.5" />
+                  <span>
+                    Super Over{superOverState.tieCount > 1 ? ` #${superOverState.tieCount}` : ''} Tie-Breaker
+                  </span>
+                </div>
+                <h2 className="font-display text-2xl font-extrabold text-white">
+                  {superOverState.summaryText}
+                </h2>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playButtonTouch();
+                  if (!innings2) return;
+                  const resolvedSo = resolveSuperOverInstant(
+                    firstBattingTeam,
+                    secondBattingTeam,
+                    firstBattingLineup,
+                    secondBattingLineup,
+                    venuePitch,
+                    difficulty,
+                  );
+                  setSuperOverState(resolvedSo);
+                  const res = computeMatchResult(
+                    firstBattingTeam,
+                    secondBattingTeam,
+                    innings1,
+                    innings2,
+                    resolvedSo,
+                  );
+                  triggerMatchResult(res, innings1, innings2);
+                }}
+                className="neu-inset neu-press inline-flex items-center gap-1.5 border border-[#00E5FF]/50 px-3 py-1.5 text-xs font-bold text-[#00E5FF]"
+              >
+                <FastForward className="h-3.5 w-3.5" />
+                <span>Instant Resolve Super Over</span>
+              </button>
+            </div>
+
+            {superOverState.phase === 'SETUP' && (
+              <div className="space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                  {[
+                    {
+                      team: soTeam1Obj,
+                      isTeam1: true,
+                      batIds: superOverState.team1BatIds,
+                      bowlerId: superOverState.team1BowlerId,
+                    },
+                    {
+                      team: soTeam2Obj,
+                      isTeam1: false,
+                      batIds: superOverState.team2BatIds,
+                      bowlerId: superOverState.team2BowlerId,
+                    },
+                  ].map(({ team, isTeam1, batIds, bowlerId }) => {
+                    const isUserSoTeam = team.id === userFranchiseId;
+                    const teamLineup =
+                      team.id === firstBattingTeam.id
+                        ? firstBattingLineup
+                        : secondBattingLineup;
+                    const eligiblePool = team.squad.map((s) => s.player);
+                    const nonWkBowlPool = eligiblePool.filter(
+                      (p) => p.role !== 'WK' && p.id !== teamLineup.designatedWkId,
+                    );
+                    return (
+                      <div key={team.id} className="neu-inset p-3 space-y-2">
+                        <div className="flex items-center justify-between">
+                          <span
+                            className="rounded px-2 py-0.5 font-display text-xs font-extrabold text-white"
+                            style={{ backgroundColor: team.accentHex }}
+                          >
+                            {team.shortCode} · {isTeam1 ? '1st Bat' : '2nd Bat'}
+                          </span>
+                          <span className="text-[10px] font-bold text-slate-400">
+                            {isUserSoTeam ? 'Your Lineup' : 'AI Selected'}
+                          </span>
+                        </div>
+
+                        {isUserSoTeam ? (
+                          <>
+                            <div>
+                              <div className="text-[10px] font-bold uppercase text-[#00E5FF] mb-1">
+                                3 Batters ({batIds.length}/3)
+                              </div>
+                              <div className="flex flex-wrap gap-1 max-h-24 overflow-y-auto neu-scroll">
+                                {eligiblePool.slice(0, 11).map((p) => {
+                                  const checked = batIds.includes(p.id);
+                                  return (
+                                    <button
+                                      key={p.id}
+                                      type="button"
+                                      onClick={() => {
+                                        soundEngine.playButtonTouch();
+                                        setSuperOverState((prev) => {
+                                          if (!prev) return prev;
+                                          const cur = isTeam1
+                                            ? prev.team1BatIds
+                                            : prev.team2BatIds;
+                                          const nextIds = checked
+                                            ? cur.length > 1
+                                              ? cur.filter((id) => id !== p.id)
+                                              : cur
+                                            : cur.length < 3
+                                              ? [...cur, p.id]
+                                              : [...cur.slice(1), p.id];
+                                          return isTeam1
+                                            ? { ...prev, team1BatIds: nextIds }
+                                            : { ...prev, team2BatIds: nextIds };
+                                        });
+                                      }}
+                                      className={`rounded-lg border px-2 py-1 text-[10px] font-bold ${
+                                        checked
+                                          ? 'border-[#F5B82E] bg-[#F5B82E]/25 text-[#FDE047]'
+                                          : 'border-white/15 bg-black/30 text-slate-300'
+                                      }`}
+                                    >
+                                      {p.name}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+
+                            <div>
+                              <label className="block text-[10px] font-bold uppercase text-[#F5B82E] mb-1">
+                                1 Bowler
+                              </label>
+                              <select
+                                aria-label={`${team.shortCode} Super Over Bowler`}
+                                value={bowlerId}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  setSuperOverState((prev) =>
+                                    prev
+                                      ? isTeam1
+                                        ? { ...prev, team1BowlerId: val }
+                                        : { ...prev, team2BowlerId: val }
+                                      : prev,
+                                  );
+                                }}
+                                className="w-full rounded-lg border border-purple-300/25 bg-[#070812] px-2.5 py-1.5 text-xs font-bold text-white"
+                              >
+                                {(nonWkBowlPool.length > 0 ? nonWkBowlPool : eligiblePool).map(
+                                  (p) => (
+                                    <option key={p.id} value={p.id}>
+                                      {p.name} ({p.role})
+                                    </option>
+                                  ),
+                                )}
+                              </select>
+                            </div>
+                          </>
+                        ) : (
+                          <div className="space-y-1 text-[11px] text-slate-300">
+                            <div>
+                              <strong className="text-white">Batters:</strong>{' '}
+                              {batIds
+                                .map(
+                                  (id) =>
+                                    team.squad.find((s) => s.player.id === id)
+                                      ?.player.name ?? id,
+                                )
+                                .join(', ')}
+                            </div>
+                            <div>
+                              <strong className="text-[#F5B82E]">Bowler:</strong>{' '}
+                              {team.squad.find((s) => s.player.id === bowlerId)
+                                ?.player.name ?? 'Lead Bowler'}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.playButtonTouch();
+                      setSuperOverState((prev) =>
+                        prev
+                          ? startSuperOverPlay(prev, allMatchFranchises)
+                          : prev,
+                      );
+                    }}
+                    className="gold-metallic-btn neu-press inline-flex min-h-[40px] items-center gap-2 rounded-xl px-5 py-2 text-xs font-extrabold"
+                  >
+                    <Play className="h-3.5 w-3.5 fill-current" />
+                    <span>Start Super Over</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {(superOverState.phase === 'INNINGS_1' ||
+              superOverState.phase === 'INNINGS_2') && (
+              <div className="space-y-3">
+                <div className="grid grid-cols-2 gap-3 text-xs">
+                  <div className="neu-inset p-3 flex items-center justify-between">
+                    <span className="font-bold text-white">
+                      {soTeam1Obj.shortCode} (1st)
+                    </span>
+                    <span className="font-mono-num text-lg font-extrabold text-[#00E5FF]">
+                      {superOverState.innings1
+                        ? `${superOverState.innings1.runs}/${superOverState.innings1.wickets} (${formatOvers(superOverState.innings1.ballsBowled)})`
+                        : '0/0 (0.0)'}
+                    </span>
+                  </div>
+                  <div className="neu-inset p-3 flex items-center justify-between">
+                    <span className="font-bold text-white">
+                      {soTeam2Obj.shortCode} (2nd)
+                    </span>
+                    <span className="font-mono-num text-lg font-extrabold text-[#F5B82E]">
+                      {superOverState.innings2
+                        ? `${superOverState.innings2.runs}/${superOverState.innings2.wickets} (${formatOvers(superOverState.innings2.ballsBowled)})`
+                        : 'Waiting'}
+                    </span>
+                  </div>
+                </div>
+
+                {(() => {
+                  const activeSoInn =
+                    superOverState.phase === 'INNINGS_1'
+                      ? superOverState.innings1
+                      : superOverState.innings2;
+                  if (!activeSoInn) return null;
+                  return (
+                    <div className="space-y-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {activeSoInn.currentOverBalls.map((b, i) => (
+                          <span
+                            key={`so-b-${i}`}
+                            className={`inline-flex h-7 w-7 items-center justify-center rounded-full border font-mono-num text-[11px] font-extrabold ${ballBadgeStyle(b)}`}
+                          >
+                            {b}
+                          </span>
+                        ))}
+                      </div>
+                      {activeSoInn.events[0] && (
+                        <p className="text-xs text-slate-200">
+                          {activeSoInn.events[0].commentary}
+                        </p>
+                      )}
+                    </div>
+                  );
+                })()}
+
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.playButtonTouch();
+                      setSuperOverState((prev) => {
+                        if (!prev) return prev;
+                        const nextSo = simulateSuperOverBall(
+                          prev,
+                          allMatchFranchises,
+                          venuePitch,
+                          difficulty,
+                          userFranchiseId,
+                        );
+                        const inn =
+                          nextSo.phase === 'INNINGS_1'
+                            ? nextSo.innings1
+                            : nextSo.innings2 ?? nextSo.innings1;
+                        if (inn) playBallSfx(inn);
+                        return nextSo;
+                      });
+                    }}
+                    className="gold-metallic-btn neu-press inline-flex min-h-[40px] items-center gap-2 rounded-xl px-5 py-2 text-xs font-extrabold"
+                  >
+                    <StepForward className="h-3.5 w-3.5" />
+                    <span>Play Super Over Ball</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {superOverState.phase === 'COMPLETE' && (
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <p className="text-sm font-bold text-[#FDE047]">
+                  {superOverState.summaryText}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playButtonTouch();
+                    if (!innings2) return;
+                    const res = computeMatchResult(
+                      firstBattingTeam,
+                      secondBattingTeam,
+                      innings1,
+                      innings2,
+                      superOverState,
+                    );
+                    triggerMatchResult(res, innings1, innings2);
+                  }}
+                  className="gold-metallic-btn neu-press inline-flex min-h-[40px] items-center gap-2 rounded-xl px-5 py-2 text-xs font-extrabold"
+                >
+                  <Trophy className="h-4 w-4" />
+                  <span>Confirm Super Over Result</span>
+                </button>
+              </div>
+            )}
+          </section>
         ) : isInningsBreak ? (
           <section
             aria-label="Innings Break"
-            className="w-full max-w-xl rounded-3xl border border-[#00E5FF]/50 bg-slate-950/65 backdrop-blur-xl p-5 space-y-4 text-center shadow-[0_16px_44px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(255,255,255,0.22)]"
+            className="pointer-events-auto w-full max-w-xl rounded-3xl border border-purple-300/35 bg-[#0B0D1C]/95 p-5 space-y-4 text-center shadow-[0_16px_44px_rgba(3,4,12,0.75)]"
           >
             <div>
               <div className="text-[11px] font-extrabold uppercase tracking-widest text-[#00E5FF]">
@@ -1893,97 +3049,108 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
             </div>
           </section>
         ) : (
-          <div className="w-full max-w-2xl flex flex-col items-center justify-center gap-2.5 sm:gap-4">
-            {/* Top Pair: Left-Center Striker + Right-Center Non-Striker (Center pitch open between them) */}
-            <div className="w-full flex items-center justify-between sm:justify-around gap-2 px-1 sm:px-6">
-              {/* STRIKER CIRCULAR LIQUID GLASS NODE */}
-              <div
-                aria-label="Striker Node"
-                className="h-[118px] w-[118px] sm:h-[144px] sm:w-[144px] rounded-full border border-[#00E5FF]/55 bg-slate-950/45 backdrop-blur-xl shadow-[0_12px_32px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.28),0_0_20px_rgba(0,229,255,0.2)] flex flex-col items-center justify-center p-2 text-center"
-              >
-                <BatterSilhouetteIcon className="h-5 w-5 sm:h-6 sm:w-6 text-[#00E5FF] shrink-0" />
-                <div className="mt-0.5 max-w-[96px] sm:max-w-[118px] truncate text-[11px] sm:text-xs font-extrabold text-white">
-                  {striker ? `${striker.name}*` : 'Striker*'}
-                </div>
-                <div className="font-mono-num text-sm sm:text-base font-extrabold text-[#F5B82E] leading-tight">
-                  {striker ? `${striker.runs}` : '0'}
-                  <span className="text-[10px] sm:text-xs font-semibold text-slate-300 ml-0.5">
-                    ({striker?.balls ?? 0})
-                  </span>
-                </div>
-                <div className="font-mono-num text-[9px] sm:text-[10px] text-slate-200/90 whitespace-nowrap">
-                  STR {strikerSr} · {striker?.fours ?? 0}x4/{striker?.sixes ?? 0}x6
-                </div>
-              </div>
-
-              {/* NON-STRIKER CIRCULAR LIQUID GLASS NODE */}
-              <div
-                aria-label="Non-Striker Node"
-                className="h-[112px] w-[112px] sm:h-[136px] sm:w-[136px] rounded-full border border-white/25 bg-slate-950/40 backdrop-blur-xl shadow-[0_10px_28px_rgba(0,0,0,0.5),inset_0_1px_0_rgba(255,255,255,0.24)] flex flex-col items-center justify-center p-2 text-center"
-              >
-                <BatterSilhouetteIcon className="h-5 w-5 sm:h-6 sm:w-6 text-slate-200 shrink-0" />
-                <div className="mt-0.5 max-w-[90px] sm:max-w-[112px] truncate text-[11px] sm:text-xs font-bold text-white">
-                  {nonStriker ? nonStriker.name : 'Non-Striker'}
-                </div>
-                <div className="font-mono-num text-sm sm:text-base font-extrabold text-white leading-tight">
-                  {nonStriker ? `${nonStriker.runs}` : '0'}
-                  <span className="text-[10px] sm:text-xs font-semibold text-slate-300 ml-0.5">
-                    ({nonStriker?.balls ?? 0})
-                  </span>
-                </div>
-                <div className="font-mono-num text-[9px] sm:text-[10px] text-slate-300 whitespace-nowrap">
-                  SR {nonStrikerSr} · {nonStriker?.fours ?? 0}x4/{nonStriker?.sixes ?? 0}x6
-                </div>
-              </div>
-            </div>
-
-            {/* Lower-Center BOWLER CIRCULAR LIQUID GLASS NODE */}
-            <div
-              aria-label="Current Bowler Node"
-              className="h-[108px] w-[108px] sm:h-[130px] sm:w-[130px] rounded-full border border-[#F5B82E]/45 bg-slate-950/45 backdrop-blur-xl shadow-[0_10px_28px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.24)] flex flex-col items-center justify-center p-2 text-center"
-            >
-              <BowlerSilhouetteIcon className="h-5 w-5 sm:h-6 sm:w-6 text-[#F5B82E] shrink-0" />
-              <div className="mt-0.5 max-w-[88px] sm:max-w-[108px] truncate text-[11px] sm:text-xs font-extrabold text-white">
-                {currentBowler ? currentBowler.name : 'Bowler'}
-              </div>
-              <div className="font-mono-num text-xs sm:text-sm font-extrabold text-[#00E5FF] leading-tight whitespace-nowrap">
-                {currentBowler
-                  ? `${formatOvers(currentBowler.oversBalls)}-${currentBowler.maidens}-${currentBowler.runsConceded}-${currentBowler.wickets}`
-                  : '0.0-0-0-0'}
-              </div>
-              <div className="font-mono-num text-[9px] sm:text-[10px] text-slate-300 whitespace-nowrap">
-                ECON {bowlerEcon}
-              </div>
-            </div>
-
-            {/* PARTNERSHIP LIQUID GLASS PILL */}
-            <div
-              aria-label="Current Partnership"
-              className="rounded-full border border-white/25 bg-slate-950/50 backdrop-blur-xl px-4 py-1 shadow-[0_6px_20px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.2)]"
-            >
-              <span className="font-mono-num text-[11px] sm:text-xs font-extrabold tracking-wider text-white">
-                PARTNERSHIP: {partnershipRuns} ({partnershipBalls})
-              </span>
-            </div>
-          </div>
+          <MatchControlHud
+            userSide={userSide}
+            interactivePhase={interactivePhase}
+            awaitingBowlerPick={awaitingBowlerPick}
+            isDisabled={Boolean(matchResult || isInningsBreak || superOverState)}
+            difficulty={difficulty}
+            fieldPresetId={effectiveFieldPresetId}
+            dynamicFieldPlacements={effectiveDynamicPlacements}
+            botAdaptivePlanTag={effectiveBotPlanTag}
+            bowlerSide={bowlerSide}
+            onChangeBowlerSide={setBowlerSide}
+            onOpenFieldModal={() => {
+              setSpeed('PAUSED');
+              setShowFieldModal(true);
+            }}
+            creaseOffset={creaseOffset}
+            onChangeCreaseOffset={setCreaseOffset}
+            shotAngleDeg={shotAngleDeg}
+            onChangeShotAngle={setShotAngleDeg}
+            selectedPowerMode={selectedPowerMode}
+            onTriggerShot={handleTriggerBattingShot}
+            superHitReady={superHitReady}
+            superHitUsed={superHitAlreadyUsed}
+            shotProbabilities={shotProbabilityMap}
+            timingNeedleRef={timingNeedleRef}
+            lastTimingFeedback={lastTimingTag}
+            runningHudActive={runningHudActive}
+            runningRunsDisplay={runningRunsDisplay}
+            runningStatusLabel={runningStatusLabel}
+            runnerDotARef={runnerDotARef}
+            runnerDotBRef={runnerDotBRef}
+            throwWarningActive={throwWarningActive}
+            onTapRun={handleTapRunButton}
+            onTapCancelRun={handleTapCancelRun}
+            bowlingStyle={currentBowlingStyle}
+            bowlTargetX={bowlTargetX}
+            bowlTargetY01={bowlTargetY01}
+            onChangeBowlTarget={(x, y01) => {
+              setBowlTargetX(x);
+              setBowlTargetY01(y01);
+            }}
+            swingAngleDeg={swingAngleDeg}
+            onChangeSwingAngle={setSwingAngleDeg}
+            speedNeedleRef={speedNeedleRef}
+            speedReadoutRef={speedReadoutRef}
+            selectedDeliveryLabel={
+              allowedDeliveries.find((d) => d.id === selectedDelivery)?.shortLabel ??
+              allowedDeliveries[0]?.shortLabel ??
+              'Stock'
+            }
+            selectedDeliveryExecPct={
+              selectedDelivery ? (deliveryProbabilityMap[selectedDelivery] ?? 65) : 65
+            }
+            onReleaseBowl={handleReleaseBowlingOk}
+            allowedDeliveries={allowedDeliveries}
+            selectedDeliveryId={selectedDelivery}
+            onSelectDeliveryId={setSelectedDelivery}
+            overBallSlots={displayStripSlots}
+            overRuns={stripOverRuns}
+            speed={speed}
+            onSetSpeed={(s) => {
+              if (s !== 'PAUSED') clearInteractivePlay();
+              setSpeed(s);
+            }}
+            onNextBall={() => {
+              clearInteractivePlay();
+              advanceOneBall();
+            }}
+            onInstantResult={handleInstantResult}
+            canChangeBattingOrder={canChangeBattingOrder}
+            onOpenOrderModal={() => setShowOrderModal(true)}
+            canTriggerImpactSub={canTriggerUserSub}
+            onOpenImpactSubModal={openTacticalSubModal}
+            bowlerLabel={currentBowler ? currentBowler.name : 'Bowler'}
+            bowlerFigures={
+              currentBowler
+                ? `${formatOvers(currentBowler.oversBalls)}-${currentBowler.runsConceded}-${currentBowler.wickets}`
+                : '0.0-0-0'
+            }
+            strikerLabel={striker ? striker.name : 'Batter'}
+            strikerFigures={striker ? `${striker.runs}(${striker.balls})` : '0(0)'}
+          />
         )}
       </div>
 
-      {/* Non-blocking Broadcast Event Callout Popup */}
+      {/* Non-blocking Center Broadcast Popup (1, 2, FOUR!, SIX!, WICKET!) */}
       {eventCallout && (
         <div
           key={eventCallout.id}
           role="status"
           aria-live="polite"
-          className="pointer-events-none fixed inset-x-0 top-[172px] sm:top-[188px] z-40 flex justify-center px-4"
+          className="pointer-events-none fixed inset-x-0 top-[54px] z-40 flex justify-center px-4"
         >
           <div
-            className={`animate-callout-pop rounded-2xl border-2 px-5 py-1.5 text-center backdrop-blur-xl shadow-2xl ${
+            className={`animate-callout-pop rounded-2xl border-2 px-5 py-1.5 text-center shadow-2xl ${
               eventCallout.kind === 'SIX'
-                ? 'border-[#F5B82E] bg-amber-950/75'
+                ? 'border-[#F5B82E] bg-[#1c1306]/95'
                 : eventCallout.kind === 'WICKET'
-                  ? 'border-rose-400 bg-rose-950/80'
-                  : 'border-[#00E5FF] bg-cyan-950/75'
+                  ? 'border-rose-400 bg-rose-950/95'
+                  : eventCallout.kind === 'FOUR'
+                    ? 'border-[#00E5FF] bg-[#0B1E4A]/95'
+                    : 'border-blue-400/70 bg-[#0A1433]/95'
             }`}
           >
             <div
@@ -1992,7 +3159,9 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
                   ? 'gold-metallic-text'
                   : eventCallout.kind === 'WICKET'
                     ? 'text-rose-300'
-                    : 'text-[#00E5FF]'
+                    : eventCallout.kind === 'FOUR'
+                      ? 'text-[#00E5FF]'
+                      : 'text-[#FDE047]'
               }`}
             >
               {eventCallout.headline}
@@ -2004,152 +3173,60 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
         </div>
       )}
 
-      {/* LAYER 3: LIQUID GLASS OVER STRIP + ACTION DOCK (Sits cleanly above collapsed bottom bar) */}
-      <div className="relative z-20 shrink-0 px-2.5 pb-[68px] sm:px-6 sm:pb-[74px]">
-        <div className="mx-auto max-w-3xl rounded-2xl border border-white/25 bg-slate-950/50 backdrop-blur-xl px-3 py-2 shadow-[0_8px_28px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.2)] space-y-2">
-          {/* Compact 6-Ball Current Over Strip */}
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 flex-wrap">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-300 mr-0.5">
-                Over
-              </span>
-              {displayStripSlots.map((slot, idx) => (
-                <span
-                  key={`${currentOverKey}-slot-${idx}`}
-                  className={`inline-flex h-7 w-7 items-center justify-center rounded-full border font-mono-num text-[11px] font-extrabold ${
-                    slot.filled
-                      ? `animate-ball-pop ${ballBadgeStyle(slot.label)}`
-                      : 'border-dashed border-white/20 bg-black/30 text-slate-500'
-                  }`}
-                >
-                  {slot.filled ? slot.label : '·'}
-                </span>
-              ))}
-            </div>
-            <span className="font-mono-num text-[11px] font-bold text-[#F5B82E] whitespace-nowrap">
-              {stripOverRuns} runs
+      {/* LAYER 3: 34PX BOTTOM BROADCAST SCORE STRIP (Anchored cleanly above 22px Drawer Handle) */}
+      <div className="relative z-30 shrink-0 px-2 sm:px-5 pb-[24px]">
+        <div
+          aria-label="Bottom Broadcast Score Strip"
+          className="mx-auto flex h-[34px] max-w-[1280px] flex-nowrap items-center justify-between gap-2 rounded-t-xl border-t border-x border-blue-400/30 bg-[#070B18]/94 px-3 font-mono-num text-[10px] sm:text-[11px] font-bold text-white shadow-[0_-6px_22px_rgba(2,4,14,0.85)] overflow-hidden"
+        >
+          <div className="flex items-center gap-2 whitespace-nowrap shrink-0">
+            <span className="font-extrabold text-[#FDE047]">
+              {inningsNum === 1
+                ? `${battingTeam.shortCode} ${activeInnings.runs}-${activeInnings.wickets}`
+                : `${firstBattingTeam.shortCode} ${innings1.runs}-${innings1.wickets}`}
+            </span>
+            <span className="text-slate-400">vs</span>
+            <span className="font-extrabold text-[#00E5FF]">
+              {inningsNum === 1
+                ? `${bowlingTeam.shortCode} 0-0`
+                : `${secondBattingTeam.shortCode} ${(innings2 ?? activeInnings).runs}-${(innings2 ?? activeInnings).wickets}`}
+            </span>
+            <span className="text-slate-500">|</span>
+            <span className="text-slate-200">
+              {formatOvers(activeInnings.ballsBowled)} ({activeInnings.maxOvers})
             </span>
           </div>
 
-          {/* Simulation & Lineup Controls */}
-          <div className="flex flex-wrap items-center justify-between gap-1.5">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <button
-                type="button"
-                disabled={Boolean(matchResult) || isInningsBreak}
-                onClick={() => {
-                  soundEngine.playButtonTouch();
-                  setSpeed('PAUSED');
-                  advanceOneBall();
-                }}
-                className="inline-flex min-h-[34px] items-center gap-1 rounded-xl border border-white/25 bg-white/15 px-2.5 py-1 text-[11px] font-extrabold text-white hover:bg-white/25 disabled:opacity-40 transition"
-              >
-                <StepForward className="h-3.5 w-3.5 text-[#00E5FF]" />
-                <span>Next Ball</span>
-              </button>
+          <div className="flex items-center gap-2 sm:gap-3 truncate">
+            <span className="truncate text-[#FDE047]">
+              {striker ? `${striker.name}* ${striker.runs} (${striker.balls})` : 'BAT1* 0 (0)'}
+            </span>
+            <span className="hidden sm:inline text-slate-500">|</span>
+            <span className="hidden sm:inline truncate text-slate-200">
+              {nonStriker ? `${nonStriker.name} ${nonStriker.runs} (${nonStriker.balls})` : 'BAT2 0 (0)'}
+            </span>
+          </div>
 
-              <div className="inline-flex items-center gap-0.5 rounded-xl border border-white/20 bg-black/35 p-0.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    soundEngine.playButtonTouch();
-                    if (isInningsBreak) startNextInnings(false);
-                    else setSpeed('1X');
-                  }}
-                  className={`rounded-lg px-2 py-1 text-[11px] font-extrabold transition ${
-                    speed === '1X'
-                      ? 'bg-[#00E5FF] text-[#090D1A]'
-                      : 'text-slate-200 hover:text-white'
-                  }`}
-                >
-                  1x
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    soundEngine.playButtonTouch();
-                    if (isInningsBreak) startNextInnings(false);
-                    setSpeed('5X');
-                  }}
-                  className={`rounded-lg px-2 py-1 text-[11px] font-extrabold transition ${
-                    speed === '5X'
-                      ? 'bg-[#F5B82E] text-[#090D1A]'
-                      : 'text-slate-200 hover:text-white'
-                  }`}
-                >
-                  5x
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    soundEngine.playButtonTouch();
-                    setSpeed('PAUSED');
-                  }}
-                  aria-label="Pause simulation"
-                  className={`inline-flex items-center justify-center rounded-lg px-2 py-1 text-[11px] font-extrabold transition ${
-                    speed === 'PAUSED'
-                      ? 'bg-white/25 text-white'
-                      : 'text-slate-300 hover:text-white'
-                  }`}
-                >
-                  <Pause className="h-3 w-3" />
-                </button>
-              </div>
-
-              <button
-                type="button"
-                onClick={handleInstantResult}
-                disabled={Boolean(matchResult)}
-                className="inline-flex min-h-[34px] items-center gap-1 rounded-xl border border-[#F5B82E]/50 bg-[#F5B82E]/20 px-2.5 py-1 text-[11px] font-extrabold text-[#FDE047] hover:bg-[#F5B82E] hover:text-[#090D1A] disabled:opacity-40 transition"
-              >
-                <FastForward className="h-3 w-3" />
-                <span>Instant</span>
-              </button>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-1.5">
-              {canChangeBattingOrder && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    soundEngine.playButtonTouch();
-                    setSpeed('PAUSED');
-                    setShowOrderModal(true);
-                  }}
-                  className="inline-flex min-h-[34px] items-center gap-1 rounded-xl border border-[#00E5FF]/55 bg-[#00E5FF]/15 px-2.5 py-1 text-[11px] font-extrabold text-[#E0FCFF] hover:bg-[#00E5FF] hover:text-[#090D1A] transition"
-                >
-                  <ListOrdered className="h-3.5 w-3.5" />
-                  <span className="hidden xs:inline sm:inline">Order</span>
-                  <span className="xs:hidden sm:hidden">Order</span>
-                </button>
-              )}
-
-              {canTriggerUserSub && (
-                <button
-                  type="button"
-                  onClick={openTacticalSubModal}
-                  className="inline-flex min-h-[34px] items-center gap-1 rounded-xl border border-[#F5B82E]/60 bg-[#F5B82E]/15 px-2.5 py-1 text-[11px] font-extrabold text-[#FDE047] hover:bg-[#F5B82E] hover:text-[#090D1A] transition"
-                >
-                  <ArrowLeftRight className="h-3.5 w-3.5" />
-                  <span>Impact</span>
-                </button>
-              )}
-            </div>
+          <div className="flex items-center gap-1.5 whitespace-nowrap shrink-0">
+            <span className="text-slate-500 hidden md:inline">|</span>
+            <span className="font-extrabold text-[#00E5FF]">
+              {target !== null ? `REQ RR ${rrr}` : `CRR ${crr}`}
+            </span>
           </div>
         </div>
       </div>
 
-      {/* LAYER 4: SWIPE-UP LIQUID GLASS BOTTOM DRAWER (~10% PEEK WHEN COLLAPSED) */}
+      {/* LAYER 4: SWIPE-UP LIQUID GLASS BOTTOM DRAWER (Slim 22px Handle) */}
       <aside
         aria-label="Live Stats, Squads and Worm Progression Drawer"
-        className="fixed inset-x-0 bottom-0 z-40 mx-auto max-w-4xl rounded-t-3xl border-t border-x border-white/25 bg-slate-950/75 backdrop-blur-2xl shadow-[0_-12px_40px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.22)] flex flex-col transition-transform duration-300 ease-out h-[78dvh]"
+        className="fixed inset-x-0 bottom-0 z-40 mx-auto max-w-5xl rounded-t-2xl border-t border-x border-purple-300/25 bg-[#0B0D1C]/96 shadow-[0_-12px_40px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.16)] flex flex-col transition-transform duration-300 ease-out h-[78dvh]"
         style={{
           transform: drawerOpen
             ? 'translateY(0)'
-            : 'translateY(calc(100% - 60px))',
+            : 'translateY(calc(100% - 22px))',
         }}
       >
-        {/* Drag / Tap Handle Bar */}
+        {/* Drag / Tap 22px Handle Bar */}
         <div
           role="button"
           tabIndex={0}
@@ -2164,21 +3241,18 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
               setDrawerOpen((v) => !v);
             }
           }}
-          className="shrink-0 h-[60px] flex flex-col items-center justify-center px-4 cursor-pointer select-none border-b border-white/15"
+          className="shrink-0 h-[22px] flex items-center justify-center gap-1.5 px-4 cursor-pointer select-none border-b border-white/15"
         >
-          <span className="h-1 w-10 rounded-full bg-white/40 mb-1.5" />
-          <div className="flex items-center gap-1.5 text-[10px] sm:text-xs font-extrabold uppercase tracking-widest text-white">
-            {drawerOpen ? (
-              <ChevronDown className="h-3.5 w-3.5 text-[#00E5FF]" />
-            ) : (
-              <ChevronUp className="h-3.5 w-3.5 text-[#00E5FF]" />
-            )}
-            <span className="truncate">
-              {drawerOpen
-                ? 'TAP OR DRAG DOWN TO RETURN TO STADIUM'
-                : 'SWIPE UP FOR LIVE STATS, SQUADS & GRAPH'}
-            </span>
-          </div>
+          {drawerOpen ? (
+            <ChevronDown className="h-3 w-3 text-[#00E5FF]" />
+          ) : (
+            <ChevronUp className="h-3 w-3 text-[#00E5FF]" />
+          )}
+          <span className="text-[9.5px] font-extrabold uppercase tracking-widest text-white truncate">
+            {drawerOpen
+              ? 'TAP OR DRAG DOWN TO RETURN TO STADIUM'
+              : 'SWIPE UP FOR LIVE STATS, SQUADS & GRAPH'}
+          </span>
         </div>
 
         {/* Scrollable 3-Card Liquid Glass Body */}
@@ -2186,7 +3260,7 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
           {/* CARD 1: LIVE SQUAD & BATTING LINEUPS */}
           <section
             aria-label="Live Squad and Batting Lineups"
-            className="rounded-2xl border border-white/20 bg-white/[0.06] backdrop-blur-xl p-3.5 sm:p-4 space-y-3"
+            className="rounded-2xl border border-white/20 bg-[#11162B]/90 p-3.5 sm:p-4 space-y-3"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="font-display text-lg font-extrabold tracking-wide text-white">
@@ -2445,7 +3519,7 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
           {/* CARD 2: LIVE WINNING CHANCES (DUAL-COLOR GLOWING BAR) */}
           <section
             aria-label="Live Winning Chances"
-            className="rounded-2xl border border-white/20 bg-white/[0.06] backdrop-blur-xl p-3.5 sm:p-4 space-y-2.5"
+            className="rounded-2xl border border-white/20 bg-[#11162B]/90 p-3.5 sm:p-4 space-y-2.5"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="font-display text-lg font-extrabold tracking-wide text-white">
@@ -2487,7 +3561,7 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
           {/* CARD 3: TEAM RUN PROGRESSION GRAPH (DUAL-LINE WORM CHART) */}
           <section
             aria-label="Team Run Progression Graph"
-            className="rounded-2xl border border-white/20 bg-white/[0.06] backdrop-blur-xl p-3.5 sm:p-4 space-y-2"
+            className="rounded-2xl border border-white/20 bg-[#11162B]/90 p-3.5 sm:p-4 space-y-2"
           >
             <h2 className="font-display text-lg font-extrabold tracking-wide text-white">
               Team Run Progression Graph
@@ -2515,22 +3589,22 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
         </div>
       </aside>
 
-      {/* Interactive Select Next Bowler Sheet */}
+      {/* Interactive Horizontal Broadcast Bowler Selection Sheet */}
       {awaitingBowlerPick && (
         <div
           role="dialog"
           aria-modal="true"
           aria-label="Select Next Bowler"
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/80 backdrop-blur-sm p-3 sm:p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/86 p-3 sm:p-4"
         >
-          <div className="neu-card-highlight w-full max-w-xl p-5 sm:p-6 space-y-4">
-            <div className="flex flex-wrap items-start justify-between gap-3 border-b border-white/10 pb-4">
+          <div className="neu-card-highlight w-full max-w-4xl max-h-[90dvh] flex flex-col p-4 sm:p-5 space-y-3">
+            <div className="shrink-0 flex flex-wrap items-center justify-between gap-2.5 border-b border-blue-400/20 pb-3">
               <div>
-                <p className="text-xs font-semibold uppercase tracking-wider text-[#00E5FF]">
+                <p className="text-xs font-extrabold uppercase tracking-wider text-[#00E5FF]">
                   Over {Math.floor(activeInnings.ballsBowled / 6) + 1} of{' '}
                   {activeInnings.maxOvers} · Max {activeInnings.maxOversPerBowler} Ov/Bowler
                 </p>
-                <h2 className="font-display text-2xl font-bold text-white">
+                <h2 className="font-display text-xl sm:text-2xl font-extrabold text-white">
                   Select Next Bowler
                 </h2>
               </div>
@@ -2539,68 +3613,158 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
                   <button
                     type="button"
                     onClick={openTacticalSubModal}
-                    className="neu-inset neu-press inline-flex items-center gap-1.5 border border-[#F5B82E]/50 px-3.5 py-2 text-xs font-bold text-[#F5B82E] hover:bg-[#F5B82E] hover:text-[#090D1A]"
+                    className="neu-inset neu-press inline-flex items-center gap-1.5 border border-[#F5B82E]/50 px-3 py-2 text-xs font-bold text-[#F5B82E] hover:bg-[#F5B82E] hover:text-[#090D1A]"
                   >
                     <ArrowLeftRight className="h-3.5 w-3.5" />
-                    <span>Tactical Impact Sub</span>
+                    <span>Impact Sub</span>
                   </button>
                 )}
                 <button
                   type="button"
                   onClick={handleAutoSelectBowler}
-                  className="gold-metallic-btn neu-press inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-extrabold"
+                  className="rcpl-sapphire-btn neu-press inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-extrabold"
                 >
                   <Sparkles className="h-3.5 w-3.5" />
-                  <span>Auto-Select Bowler</span>
+                  <span>Auto-Pick</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!pendingBowlerId}
+                  onClick={() => {
+                    if (pendingBowlerId) handleSelectBowler(pendingBowlerId);
+                  }}
+                  className="gold-metallic-btn neu-press inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-extrabold disabled:opacity-40"
+                >
+                  <span>✓ CONFIRM BOWLER</span>
                 </button>
               </div>
             </div>
 
-            <div className="space-y-2 max-h-80 overflow-y-auto neu-scroll pr-1">
-              {bowlerEligibility.map(({ bowler, eligible, lockReason }) => (
-                <button
-                  key={bowler.playerId}
-                  type="button"
-                  disabled={!eligible}
-                  onClick={() => handleSelectBowler(bowler.playerId)}
-                  className={`w-full flex items-center justify-between gap-3 px-4 py-3 text-left text-xs ${
-                    eligible
-                      ? 'neu-card neu-press text-white hover:border-[#00E5FF]'
-                      : 'neu-inset text-slate-500 opacity-50 cursor-not-allowed'
-                  }`}
-                >
-                  <div>
-                    <div className="text-sm font-bold">
-                      {bowler.name}
-                      {bowler.playerId === bowlingTeam.captainId ? ' [C]' : ''}
-                    </div>
-                    <div className="text-[11px] text-slate-400">
-                      {bowler.role}
-                      {bowler.isOverseas ? ' · Overseas' : ''}
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-3 shrink-0">
-                    <span className="font-mono-num text-xs font-semibold text-slate-300">
-                      {formatOvers(bowler.oversBalls)} - {bowler.runsConceded} -{' '}
-                      {bowler.wickets}
-                    </span>
-                    {lockReason && (
-                      <span
-                        className={`rounded-md border px-2 py-0.5 text-[11px] font-bold ${
-                          lockReason === 'WK - Cannot Bowl'
-                            ? 'border-amber-500/40 bg-amber-950/40 text-amber-300'
-                            : lockReason.startsWith('Max ')
-                              ? 'border-rose-500/40 bg-rose-950/40 text-rose-300'
-                              : 'border-slate-600 bg-slate-800 text-slate-300'
+            <div className="flex-1 min-h-0 overflow-auto neu-scroll">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-blue-400/25 bg-[#0F295C]/65 text-[10px] font-extrabold uppercase tracking-wider text-blue-100">
+                    <th className="px-3 py-2">Name</th>
+                    <th className="px-2 py-2 text-center">Accuracy</th>
+                    <th className="px-2 py-2 text-center">Move / Turn</th>
+                    <th className="px-2 py-2 text-center">Type</th>
+                    <th className="px-3 py-2">Ability Tag</th>
+                    <th className="px-2 py-2 text-center">Overs (O-R-W)</th>
+                    <th className="px-3 py-2 text-right">Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {bowlerEligibility.map(({ bowler, eligible, lockReason }) => {
+                    const playerObj =
+                      bowlingTeam.squad.find((s) => s.player.id === bowler.playerId)
+                        ?.player ?? {
+                        name: bowler.name,
+                        role: bowler.role,
+                        abilities: [],
+                      };
+                    const tac = getBowlerTacticalProfile(playerObj);
+                    const rowDisabled = !eligible || !tac.isValidBowler;
+                    const isSelected = pendingBowlerId === bowler.playerId;
+                    const officialTag = getOfficialAbilityTag(playerObj);
+                    return (
+                      <tr
+                        key={bowler.playerId}
+                        onClick={() => {
+                          if (!rowDisabled) {
+                            soundEngine.playButtonTouch();
+                            setPendingBowlerId(bowler.playerId);
+                          }
+                        }}
+                        onDoubleClick={() => {
+                          if (!rowDisabled) {
+                            handleSelectBowler(bowler.playerId);
+                          }
+                        }}
+                        className={`border-b border-white/[0.06] transition ${
+                          rowDisabled
+                            ? 'opacity-45 cursor-not-allowed bg-[#050712]'
+                            : isSelected
+                              ? 'cursor-pointer bg-[#2C1D12]/80 ring-1 ring-inset ring-[#F5B82E]'
+                              : 'cursor-pointer hover:bg-[#0F295C]/45'
                         }`}
                       >
-                        {lockReason}
-                      </span>
-                    )}
-                  </div>
-                </button>
-              ))}
+                        <td className="px-3 py-2.5 font-bold text-white whitespace-nowrap">
+                          {bowler.name}
+                          {bowler.playerId === bowlingTeam.captainId ? ' [C]' : ''}
+                          {bowler.isOverseas ? (
+                            <span className="ml-1.5 text-[10px] font-semibold text-[#00E5FF]">
+                              OVS
+                            </span>
+                          ) : null}
+                        </td>
+                        <td className="px-2 py-2.5 text-center font-mono-num font-bold text-white">
+                          {tac.accuracy}
+                        </td>
+                        <td className="px-2 py-2.5 text-center font-mono-num font-bold text-[#00E5FF]">
+                          {tac.movementOrTurn}
+                        </td>
+                        <td className="px-2 py-2.5 text-center font-mono-num font-extrabold">
+                          <span
+                            className={`rounded px-1.5 py-0.5 text-[10px] ${
+                              tac.bowlingCode === 'NO'
+                                ? 'bg-slate-800 text-slate-400'
+                                : 'bg-[#1D4ED8]/45 text-blue-100'
+                            }`}
+                          >
+                            {tac.bowlingCode}
+                          </span>
+                        </td>
+                        <td className="px-3 py-2.5 whitespace-nowrap">
+                          {officialTag ? (
+                            <span className="rounded border border-[#F5B82E]/50 bg-[#F5B82E]/15 px-2 py-0.5 text-[10px] font-extrabold text-[#FDE047]">
+                              {officialTag.title}
+                            </span>
+                          ) : (
+                            <span className="text-slate-500">—</span>
+                          )}
+                        </td>
+                        <td className="px-2 py-2.5 text-center font-mono-num text-slate-200 whitespace-nowrap">
+                          {formatOvers(bowler.oversBalls)}-{bowler.runsConceded}-{bowler.wickets}
+                        </td>
+                        <td className="px-3 py-2.5 text-right whitespace-nowrap">
+                          {lockReason ? (
+                            <span
+                              className={`rounded-md border px-2 py-0.5 text-[10px] font-bold ${
+                                lockReason === 'WK - Cannot Bowl'
+                                  ? 'border-amber-500/40 bg-amber-950/40 text-amber-300'
+                                  : lockReason.startsWith('Max ')
+                                    ? 'border-rose-500/40 bg-rose-950/40 text-rose-300'
+                                    : 'border-slate-600 bg-slate-800 text-slate-300'
+                              }`}
+                            >
+                              {lockReason}
+                            </span>
+                          ) : !tac.isValidBowler ? (
+                            <span className="rounded-md border border-slate-600 bg-slate-800 px-2 py-0.5 text-[10px] font-bold text-slate-400">
+                              Non-Bowler
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleSelectBowler(bowler.playerId);
+                              }}
+                              className={`rounded-lg px-2.5 py-1 text-[10px] font-extrabold ${
+                                isSelected
+                                  ? 'bg-[#F5B82E] text-[#070812]'
+                                  : 'border border-[#00E5FF]/50 text-[#00E5FF] hover:bg-[#00E5FF] hover:text-[#070812]'
+                              }`}
+                            >
+                              {isSelected ? 'SELECTED' : 'SELECT'}
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
           </div>
         </div>
@@ -2612,7 +3776,7 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label="Interactive Impact Substitution"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-3 sm:p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/84 p-3 sm:p-4"
         >
           <div className="neu-card-gold w-full max-w-lg max-h-[90dvh] overflow-y-auto neu-scroll p-5 sm:p-6 space-y-4">
             <div>
@@ -2767,11 +3931,7 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
                   soundEngine.playButtonTouch();
                   setShowSubModal(false);
                   if (!awaitingBowlerPick) {
-                    setSpeed(
-                      soundEngine.getSettings().simSpeed === 'FAST'
-                        ? '5X'
-                        : '1X',
-                    );
+                    setSpeed(userSide !== null ? 'PAUSED' : getPreferredSimSpeed());
                   }
                 }}
                 className="neu-inset neu-press px-4 py-2 text-xs font-semibold text-slate-300"
@@ -2796,7 +3956,7 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label="Change Batting Order"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-3 sm:p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/84 p-3 sm:p-4"
         >
           <div className="neu-card-highlight w-full max-w-md p-5 sm:p-6 space-y-4">
             <div className="flex items-start justify-between gap-3 border-b border-white/10 pb-3">
@@ -2829,57 +3989,175 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
                 No unbatted batters remaining to reorder in this innings.
               </p>
             ) : (
-              <div className="space-y-2 max-h-72 overflow-y-auto neu-scroll pr-1">
-                {unbattedEligibleBatters.map((bat, idx) => (
-                  <div
-                    key={bat.playerId}
-                    className="neu-inset flex items-center justify-between gap-2 px-3.5 py-2.5"
-                  >
-                    <div className="min-w-0">
-                      <div className="text-xs font-bold text-white truncate">
-                        <span className="font-mono-num text-[#F5B82E] mr-2">
-                          #{idx + 1}
-                        </span>
-                        {bat.name}
-                        {bat.playerId === battingTeam.captainId ? ' [C]' : ''}
+              <div
+                ref={liveOrderDrag.containerRef}
+                className="space-y-2 max-h-72 overflow-y-auto overflow-x-hidden neu-scroll pr-1 py-1"
+              >
+                {unbattedEligibleBatters.map((bat, idx) => {
+                  const { style: dragStyle, isDragging, isSwipedOpen } =
+                    liveOrderDrag.getRowTransform(idx, bat.playerId);
+                  return (
+                    <div
+                      key={bat.playerId}
+                      data-drag-row="true"
+                      className="relative rounded-xl overflow-hidden border border-white/[0.06] bg-[#060916]/75"
+                    >
+                      {/* Slide-out Quick Slot Drawer */}
+                      <div
+                        aria-hidden={!isSwipedOpen}
+                        data-no-drag="true"
+                        className={`absolute inset-y-0 right-0 flex items-center gap-1 bg-gradient-to-l from-[#1C1232] via-[#131D3D] to-[#0B1226] pl-5 pr-2 z-0 transition-opacity duration-150 ${
+                          isSwipedOpen || liveOrderDrag.dragState.swipeActiveId === bat.playerId
+                            ? 'opacity-100 pointer-events-auto'
+                            : 'opacity-0 pointer-events-none'
+                        }`}
+                      >
+                        {[
+                          { slot: 0, label: '#1' },
+                          {
+                            slot: Math.min(
+                              1,
+                              Math.max(0, unbattedEligibleBatters.length - 1),
+                            ),
+                            label: '#2',
+                          },
+                          {
+                            slot: Math.max(0, unbattedEligibleBatters.length - 1),
+                            label: `#${unbattedEligibleBatters.length}`,
+                          },
+                        ]
+                          .filter(
+                            (preset, i, arr) =>
+                              arr.findIndex((x) => x.slot === preset.slot) === i,
+                          )
+                          .map((preset) => (
+                            <button
+                              key={preset.label}
+                              type="button"
+                              data-no-drag="true"
+                              onClick={() => {
+                                soundEngine.playButtonTouch();
+                                setActiveInningsState(
+                                  reorderUnbattedBatterToSlot(
+                                    activeInnings,
+                                    bat.playerId,
+                                    preset.slot,
+                                  ),
+                                );
+                                liveOrderDrag.closeSwipe();
+                              }}
+                              className={`rounded-md border px-2 py-1 text-[10px] font-extrabold ${
+                                idx === preset.slot
+                                  ? 'border-[#F5B82E] bg-[#F5B82E] text-[#070812]'
+                                  : 'border-sky-400/40 bg-sky-950/85 text-sky-200 hover:border-[#F5B82E]'
+                              }`}
+                            >
+                              {preset.label}
+                            </button>
+                          ))}
                       </div>
-                      <div className="text-[11px] text-slate-400">
-                        {bat.role}
-                        {bat.isOverseas ? ' · Overseas' : ''}
+
+                      {/* Draggable Batter Row Card */}
+                      <div
+                        onPointerDown={(e) =>
+                          liveOrderDrag.startPointer(e, idx, bat.playerId, false)
+                        }
+                        onPointerMove={liveOrderDrag.movePointer}
+                        onPointerUp={liveOrderDrag.endPointer}
+                        onPointerCancel={liveOrderDrag.endPointer}
+                        style={{
+                          ...dragStyle,
+                          touchAction: 'pan-y',
+                        }}
+                        className={`spring-reorder-item relative z-10 flex items-center justify-between gap-2 rounded-xl px-3 py-2.5 select-none cursor-grab active:cursor-grabbing ${
+                          isDragging
+                            ? 'is-dragging bg-[#15295B]'
+                            : 'bg-[#0B1226] hover:bg-[#111C38]'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <button
+                            type="button"
+                            aria-label={`Drag ${bat.name} to reorder`}
+                            onPointerDown={(e) =>
+                              liveOrderDrag.startPointer(e, idx, bat.playerId, true)
+                            }
+                            onPointerMove={liveOrderDrag.movePointer}
+                            onPointerUp={liveOrderDrag.endPointer}
+                            onPointerCancel={liveOrderDrag.endPointer}
+                            className="inline-flex h-7 w-4 items-center justify-center text-slate-400 hover:text-[#F5B82E] cursor-grab active:cursor-grabbing touch-none shrink-0"
+                          >
+                            <GripVertical className="h-3.5 w-3.5" />
+                          </button>
+                          <div className="min-w-0">
+                            <div className="text-xs font-bold text-white truncate">
+                              <span className="font-mono-num text-[#F5B82E] mr-2">
+                                #{idx + 1}
+                              </span>
+                              {bat.name}
+                              {bat.playerId === battingTeam.captainId ? ' [C]' : ''}
+                            </div>
+                            <div className="text-[11px] text-slate-400 truncate">
+                              {bat.role}
+                              {bat.isOverseas ? ' · Overseas' : ''} ·{' '}
+                              {getBattingSlotTag(
+                                idx + 1,
+                                unbattedEligibleBatters.length,
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            aria-label={`Quick slot options for ${bat.name}`}
+                            onClick={() => {
+                              soundEngine.playButtonTouch();
+                              liveOrderDrag.toggleSwipeLeft(bat.playerId);
+                            }}
+                            className={`neu-card neu-press inline-flex h-8 w-6 items-center justify-center text-slate-300 hover:text-[#F5B82E] ${
+                              isSwipedOpen ? 'border-[#F5B82E] text-[#F5B82E]' : ''
+                            }`}
+                          >
+                            <ChevronLeft
+                              className={`h-3.5 w-3.5 transition-transform ${
+                                isSwipedOpen ? 'rotate-180' : ''
+                              }`}
+                            />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            aria-label={`Move ${bat.name} up`}
+                            onClick={() => {
+                              soundEngine.playButtonTouch();
+                              setActiveInningsState(
+                                reorderUnbattedBatter(activeInnings, bat.playerId, 'UP'),
+                              );
+                            }}
+                            className="neu-card neu-press inline-flex h-8 w-8 items-center justify-center text-slate-200 hover:text-[#00E5FF] disabled:opacity-30"
+                          >
+                            <ArrowUp className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === unbattedEligibleBatters.length - 1}
+                            aria-label={`Move ${bat.name} down`}
+                            onClick={() => {
+                              soundEngine.playButtonTouch();
+                              setActiveInningsState(
+                                reorderUnbattedBatter(activeInnings, bat.playerId, 'DOWN'),
+                              );
+                            }}
+                            className="neu-card neu-press inline-flex h-8 w-8 items-center justify-center text-slate-200 hover:text-[#00E5FF] disabled:opacity-30"
+                          >
+                            <ArrowDown className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
                       </div>
                     </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        disabled={idx === 0}
-                        aria-label={`Move ${bat.name} up`}
-                        onClick={() => {
-                          soundEngine.playButtonTouch();
-                          setActiveInningsState(
-                            reorderUnbattedBatter(activeInnings, bat.playerId, 'UP'),
-                          );
-                        }}
-                        className="neu-card neu-press inline-flex h-8 w-8 items-center justify-center text-slate-200 hover:text-[#00E5FF] disabled:opacity-30"
-                      >
-                        <ArrowUp className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        disabled={idx === unbattedEligibleBatters.length - 1}
-                        aria-label={`Move ${bat.name} down`}
-                        onClick={() => {
-                          soundEngine.playButtonTouch();
-                          setActiveInningsState(
-                            reorderUnbattedBatter(activeInnings, bat.playerId, 'DOWN'),
-                          );
-                        }}
-                        className="neu-card neu-press inline-flex h-8 w-8 items-center justify-center text-slate-200 hover:text-[#00E5FF] disabled:opacity-30"
-                      >
-                        <ArrowDown className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
 
@@ -2890,11 +4168,7 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
                   soundEngine.playButtonTouch();
                   setShowOrderModal(false);
                   if (!awaitingBowlerPick && !isInningsBreak) {
-                    setSpeed(
-                      soundEngine.getSettings().simSpeed === 'FAST'
-                        ? '5X'
-                        : '1X',
-                    );
+                    setSpeed(userSide !== null ? 'PAUSED' : getPreferredSimSpeed());
                   }
                 }}
                 className="gold-metallic-btn neu-press rounded-xl px-5 py-2 text-xs font-extrabold"
@@ -2910,6 +4184,15 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
         <HistoryDrawer
           seasons={seasons}
           onClose={() => setHistoryOpen(false)}
+        />
+      )}
+
+      {showFieldModal && (
+        <MatchFieldSetupModal
+          presetId={fieldPresetId}
+          bowlerSide={bowlerSide}
+          onSelectPreset={setFieldPresetId}
+          onClose={() => setShowFieldModal(false)}
         />
       )}
 

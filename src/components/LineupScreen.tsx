@@ -1,17 +1,27 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowDown,
-  ArrowUp,
-  Check,
   Crown,
+  GripVertical,
   Lock,
   MapPin,
   Play,
+  RefreshCw,
   ShieldAlert,
   Star,
   Users,
 } from 'lucide-react';
-import { autoSelectLineup, validateLineupSelection } from '../engine/matchSimulator';
+import stadiumTitleBg from '../assets/images/stadium_title_bg_1796498721671.jpg';
+import {
+  calculateBatterBaseScore,
+  getBowlerTacticalProfile,
+  getOfficialAbilityTag,
+} from '../engine/ballResolutionEngine';
+import {
+  autoSelectLineup,
+  reorderBattingOrderByIndex,
+  resolveTournamentXI,
+  validateLineupSelection,
+} from '../engine/matchSimulator';
 import { getPitchBadges, getPitchById } from '../engine/pitchDatabase';
 import {
   Franchise,
@@ -21,7 +31,13 @@ import {
   RoomConfig,
   resolveModeSpec,
 } from '../engine/types';
+import {
+  UndoToast,
+  getBattingSlotTag,
+  useDragReorder,
+} from './BattingOrderDragControls';
 import { TopHudBar } from './GameHudChrome';
+import { RankOvrPill } from './PlayerRankMeta';
 import { getCountryDisplay, getDisplayRoleTag } from './StadiumIcons';
 import { soundEngine } from '../utils/soundEngine';
 
@@ -31,6 +47,7 @@ interface LineupScreenProps {
   userFranchise: Franchise;
   opponentFranchise: Franchise;
   onLockLineup: (userLineup: MatchLineup) => void;
+  onSkipWithAutoXI?: () => void;
 }
 
 type LineupTab = 'BATTING_ORDER' | 'SUBSTITUTES';
@@ -41,27 +58,50 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
   userFranchise,
   opponentFranchise,
   onLockLineup,
+  onSkipWithAutoXI,
 }) => {
   const mode = resolveModeSpec(config);
-  const initialAuto = useMemo(
-    () => autoSelectLineup(userFranchise, mode),
-    [userFranchise, mode],
-  );
-
-  const [activeTab, setActiveTab] = useState<LineupTab>('BATTING_ORDER');
-  const [selectedIds, setSelectedIds] = useState<string[]>(initialAuto.playingIds);
-  const [designatedWkId, setDesignatedWkId] = useState<string | null>(
-    initialAuto.designatedWkId,
-  );
-  const [namedSubIds, setNamedSubIds] = useState<string[]>(initialAuto.namedSubIds);
-  const [primaryImpactId, setPrimaryImpactId] = useState<string | null>(
-    initialAuto.primaryImpactId,
-  );
-  const [error, setError] = useState<string | null>(null);
   const venuePitch = useMemo(
     () => fixture.pitch ?? getPitchById(),
     [fixture.pitch],
   );
+  const resolvedInitial = useMemo(
+    () => resolveTournamentXI(userFranchise, mode, venuePitch, config.difficulty),
+    [userFranchise, mode, venuePitch, config.difficulty],
+  );
+
+  const [activeTab, setActiveTab] = useState<LineupTab>('BATTING_ORDER');
+  const [lineupSource, setLineupSource] = useState<'SAVED' | 'AUTO_FALLBACK'>(
+    resolvedInitial.source,
+  );
+  const [selectedIds, setSelectedIds] = useState<string[]>(
+    resolvedInitial.lineup.playingIds,
+  );
+  const [designatedWkId, setDesignatedWkId] = useState<string | null>(
+    resolvedInitial.lineup.designatedWkId,
+  );
+  const [namedSubIds, setNamedSubIds] = useState<string[]>(
+    resolvedInitial.lineup.namedSubIds,
+  );
+  const [primaryImpactId, setPrimaryImpactId] = useState<string | null>(
+    resolvedInitial.lineup.primaryImpactId,
+  );
+  const [error, setError] = useState<string | null>(null);
+  const [hoveredBenchId, setHoveredBenchId] = useState<string | null>(null);
+  const [collapsingIds, setCollapsingIds] = useState<Record<string, boolean>>({});
+  const [undoEntry, setUndoEntry] = useState<{
+    player: Player;
+    index: number;
+    wasWk: boolean;
+  } | null>(null);
+  const collapseTimersRef = useRef<Record<string, number>>({});
+
+  useEffect(() => {
+    return () => {
+      Object.values(collapseTimersRef.current).forEach((t) => window.clearTimeout(t));
+    };
+  }, []);
+
   const pitchBadges = useMemo(() => getPitchBadges(venuePitch), [venuePitch]);
 
   const squadPlayers = userFranchise.squad.map((s) => s.player);
@@ -79,9 +119,99 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
         mode,
         designatedWkId,
         userFranchise.captainId,
+        config.difficulty,
       ),
-    [playingPlayers, mode, designatedWkId, userFranchise.captainId],
+    [playingPlayers, mode, designatedWkId, userFranchise.captainId, config.difficulty],
   );
+
+  const commitRemoveFromPlaying = (playerId: string) => {
+    if (collapseTimersRef.current[playerId]) {
+      window.clearTimeout(collapseTimersRef.current[playerId]);
+      delete collapseTimersRef.current[playerId];
+    }
+    const idx = selectedIds.indexOf(playerId);
+    if (idx < 0) {
+      setCollapsingIds((prev) => {
+        if (!prev[playerId]) return prev;
+        const copy = { ...prev };
+        delete copy[playerId];
+        return copy;
+      });
+      return;
+    }
+    const removedPlayer = squadPlayers.find((p) => p.id === playerId);
+    const wasWk = designatedWkId === playerId;
+    const nextIds = selectedIds.filter((id) => id !== playerId);
+
+    setSelectedIds(nextIds);
+    setCollapsingIds((prev) => {
+      const copy = { ...prev };
+      delete copy[playerId];
+      return copy;
+    });
+    if (wasWk) {
+      const replacementWk = squadPlayers.find(
+        (p) => nextIds.includes(p.id) && p.role === 'WK',
+      );
+      setDesignatedWkId(replacementWk?.id ?? null);
+    }
+    if (removedPlayer) {
+      setUndoEntry({ player: removedPlayer, index: idx, wasWk });
+    }
+  };
+
+  const triggerCollapseBench = (playerId: string) => {
+    if (collapsingIds[playerId]) return;
+    closeSwipe();
+    setCollapsingIds((prev) => ({ ...prev, [playerId]: true }));
+    collapseTimersRef.current[playerId] = window.setTimeout(() => {
+      commitRemoveFromPlaying(playerId);
+    }, 280);
+  };
+
+  const handleUndoBench = () => {
+    if (!undoEntry) return;
+    const { player, index, wasWk } = undoEntry;
+    setUndoEntry(null);
+    setError(null);
+    if (selectedIds.includes(player.id)) return;
+    if (selectedIds.length >= mode.playingCount) {
+      setError(`Lineup is already full (${mode.playingCount}). Remove someone to undo.`);
+      return;
+    }
+    if (player.isOverseas && selectedOverseasCount >= mode.maxOverseasPlaying) {
+      setError(`Overseas cap (${mode.maxOverseasPlaying}) reached; cannot restore ${player.name}.`);
+      return;
+    }
+    const nextIds = [...selectedIds];
+    nextIds.splice(Math.min(index, nextIds.length), 0, player.id);
+    setSelectedIds(nextIds);
+    setNamedSubIds((prev) => prev.filter((id) => id !== player.id));
+    if (wasWk || (player.role === 'WK' && !designatedWkId)) {
+      setDesignatedWkId(player.id);
+    }
+  };
+
+  const handleReorderByIndex = (fromIndex: number, toIndex: number) => {
+    if (fromIndex === toIndex) return;
+    soundEngine.playButtonTouch();
+    setSelectedIds((prev) => reorderBattingOrderByIndex(prev, fromIndex, toIndex));
+  };
+
+  const {
+    containerRef: dragContainerRef,
+    dragState,
+    startPointer,
+    movePointer,
+    endPointer,
+    getRowTransform,
+    closeSwipe,
+  } = useDragReorder({
+    itemIds: selectedIds,
+    onReorder: handleReorderByIndex,
+    defaultRowHeight: 50,
+    maxSwipeLeftPx: 162,
+  });
 
   const togglePlayer = (playerId: string, isOverseas: boolean) => {
     setError(null);
@@ -90,14 +220,7 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
         setError('Permanent Season Captain [C] is locked into every Starting Lineup.');
         return;
       }
-      const nextIds = selectedIds.filter((id) => id !== playerId);
-      setSelectedIds(nextIds);
-      if (designatedWkId === playerId) {
-        const replacementWk = squadPlayers.find(
-          (p) => nextIds.includes(p.id) && p.role === 'WK',
-        );
-        setDesignatedWkId(replacementWk?.id ?? null);
-      }
+      triggerCollapseBench(playerId);
       return;
     }
     if (selectedIds.length >= mode.playingCount) {
@@ -112,27 +235,28 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
       );
       return;
     }
+    const added = squadPlayers.find((p) => p.id === playerId);
     const nextIds = [...selectedIds, playerId];
     setSelectedIds(nextIds);
     setNamedSubIds((prev) => prev.filter((id) => id !== playerId));
     if (primaryImpactId === playerId) {
       setPrimaryImpactId(null);
     }
-    const added = squadPlayers.find((p) => p.id === playerId);
     if (added?.role === 'WK' && !designatedWkId) {
       setDesignatedWkId(added.id);
     }
   };
 
-  const moveBattingOrder = (index: number, direction: -1 | 1) => {
-    const targetIdx = index + direction;
-    if (targetIdx < 0 || targetIdx >= selectedIds.length) return;
-    const reordered = [...selectedIds];
-    [reordered[index], reordered[targetIdx]] = [
-      reordered[targetIdx],
-      reordered[index],
-    ];
-    setSelectedIds(reordered);
+  const handleResetToAutoBestXI = () => {
+    soundEngine.playButtonTouch();
+    const auto = autoSelectLineup(userFranchise, mode, venuePitch, config.difficulty);
+    setSelectedIds(auto.playingIds);
+    setDesignatedWkId(auto.designatedWkId);
+    setNamedSubIds(auto.namedSubIds);
+    setPrimaryImpactId(auto.primaryImpactId);
+    setLineupSource('AUTO_FALLBACK');
+    setError(null);
+    closeSwipe();
   };
 
   const toggleNamedSub = (playerId: string) => {
@@ -192,58 +316,86 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
   const captainPlayer = squadPlayers.find((p) => p.id === userFranchise.captainId);
 
   return (
-    <main className="h-[100dvh] overflow-hidden flex flex-col justify-between stadium-canvas text-slate-100">
+    <main className="relative h-[100dvh] overflow-hidden flex flex-col justify-between stadium-canvas text-slate-100">
+      <img
+        src={stadiumTitleBg}
+        alt=""
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-15"
+      />
+
       <TopHudBar
         roomBadge={`${fixture.label} vs ${opponentFranchise.shortCode} · ${mode.oversPerInnings} Ov`}
         franchiseShortCode={userFranchise.shortCode}
         franchiseAccentHex={userFranchise.accentHex}
         rightActions={
-          <div className="neu-pill inline-flex items-center gap-1.5 px-3 py-1.5 text-xs">
-            <MapPin className="h-3.5 w-3.5 text-[#00E5FF]" />
-            <span className="font-semibold text-slate-200 truncate max-w-[180px]">
-              {venuePitch.name}
+          <div className="flex items-center gap-2">
+            <span
+              className={`rounded-full border px-2.5 py-1 font-mono-num text-[10px] font-extrabold whitespace-nowrap ${
+                lineupSource === 'SAVED'
+                  ? 'border-[#F5B82E]/60 bg-[#F5B82E]/15 text-[#FDE047]'
+                  : 'border-[#00E5FF]/50 bg-[#00E5FF]/15 text-[#00E5FF]'
+              }`}
+            >
+              {lineupSource === 'SAVED' ? 'SAVED TOURNAMENT XI' : 'AUTO BEST XI'}
             </span>
+            <span className="rounded-full border border-emerald-400/50 bg-emerald-950/60 px-2.5 py-1 font-mono-num text-[11px] font-extrabold text-emerald-200 whitespace-nowrap">
+              WK≥1 · OVS≤{mode.maxOverseasPlaying}
+            </span>
+            <div className="neu-pill hidden md:inline-flex items-center gap-1.5 px-3 py-1 text-xs">
+              <MapPin className="h-3.5 w-3.5 text-[#00E5FF]" />
+              <span className="font-semibold text-slate-200 truncate max-w-[160px]">
+                {venuePitch.name}
+              </span>
+            </div>
           </div>
         }
       />
 
-      <div className="flex-1 min-h-0 overflow-y-auto neu-scroll px-4 py-5 sm:px-8">
-        <div className="mx-auto max-w-[1140px] space-y-5 pb-2">
-          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/[0.08] pb-4">
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-wider text-[#00E5FF] mb-1">
-                {fixture.label} · vs {opponentFranchise.name} · {mode.oversPerInnings} Overs (Max {mode.maxOversPerBowler} Ov/Bowler)
-              </p>
-              <h1 className="font-display text-3xl sm:text-4xl font-bold text-white">
-                Pre-Match Lineup &amp; Pitch Report
-              </h1>
-            </div>
-          </div>
-
-          {/* World Venue & Pitch Intelligence Card */}
+      <div className="relative z-10 flex-1 min-h-0 overflow-y-auto neu-scroll px-3 py-3 sm:px-6">
+        <div className="mx-auto max-w-[1320px] space-y-3 pb-2">
+          {/* PRE-MATCH BROADCAST STADIUM SUMMARY CARD */}
           <section
-            aria-label="Venue and Pitch Conditions"
-            className="neu-card-highlight p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+            aria-label="Pre-Match Stadium Summary"
+            className="neu-card-highlight p-3.5 sm:p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
           >
-            <div className="space-y-1 min-w-0">
-              <div className="flex flex-wrap items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-[#F5B82E]">
-                <MapPin className="h-3.5 w-3.5 shrink-0" />
-                <span>
-                  {venuePitch.name} · {venuePitch.city}
+            <div className="flex flex-wrap items-center gap-3 min-w-0">
+              <div className="flex items-center gap-2 shrink-0">
+                <span
+                  className="rounded-lg px-2.5 py-1 font-display text-sm font-extrabold text-white shadow"
+                  style={{ backgroundColor: userFranchise.accentHex }}
+                >
+                  {userFranchise.shortCode}
+                </span>
+                <span className="text-xs font-extrabold text-[#F5B82E]">VS</span>
+                <span
+                  className="rounded-lg px-2.5 py-1 font-display text-sm font-extrabold text-white shadow"
+                  style={{ backgroundColor: opponentFranchise.accentHex }}
+                >
+                  {opponentFranchise.shortCode}
                 </span>
               </div>
-              <div className="text-sm font-bold text-white">
-                {venuePitch.tagline}
+
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-[#F5B82E]">
+                  <span>{fixture.label}</span>
+                  <span>·</span>
+                  <span className="inline-flex items-center gap-1 text-[#00E5FF]">
+                    <MapPin className="h-3 w-3 shrink-0" />
+                    {venuePitch.name}, {venuePitch.city}
+                  </span>
+                </div>
+                <h1 className="font-display text-xl sm:text-2xl font-extrabold text-white truncate">
+                  {userFranchise.name} vs {opponentFranchise.name} · {venuePitch.tagline}
+                </h1>
               </div>
-              <p className="text-xs text-slate-300 leading-relaxed">
-                {venuePitch.description}
-              </p>
             </div>
+
             <div className="flex flex-wrap items-center gap-1.5 shrink-0">
               {pitchBadges.map((badge) => (
                 <span
                   key={badge.label}
-                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-extrabold whitespace-nowrap ${
+                  className={`rounded-lg border px-2.5 py-1 text-[10px] font-extrabold whitespace-nowrap ${
                     badge.tone === 'GOLD'
                       ? 'border-[#F5B82E]/50 bg-[#F5B82E]/15 text-[#F5B82E]'
                       : badge.tone === 'EMERALD'
@@ -259,58 +411,94 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
             </div>
           </section>
 
-          {/* Summary Status Strip */}
-          <div className="neu-inset flex flex-wrap items-center gap-4 px-4 py-3 text-xs sm:text-sm text-slate-300">
-            <span>
-              Starting:{' '}
-              <strong className="font-mono-num text-white">
-                {selectedIds.length}/{mode.playingCount}
-              </strong>
-            </span>
-            {captainPlayer && (
-              <span className="inline-flex items-center gap-1 text-[#F5B82E]">
-                <Crown className="h-3.5 w-3.5" />
-                <span>
-                  Captain [C]: <strong>{captainPlayer.name}</strong>
-                </span>
-              </span>
-            )}
-            <span>
-              Overseas in XI:{' '}
-              <strong className="font-mono-num text-[#00E5FF]">
-                {selectedOverseasCount}/{mode.maxOverseasPlaying}
-              </strong>
-            </span>
-            <span>
-              Match WK (No Bowl):{' '}
-              <strong
-                className={designatedWkPlayer ? 'text-emerald-400' : 'text-amber-300'}
-              >
-                {designatedWkPlayer ? designatedWkPlayer.name : 'Unassigned'}
-              </strong>
-            </span>
-            <span>
-              Bowling Pool:{' '}
-              <strong
-                className={`font-mono-num ${
-                  validation.nonWkCount >= validation.requiredBowlers
-                    ? 'text-emerald-400'
-                    : 'text-rose-400'
+          {/* Compact Tactical Readiness Strip + Tab Switcher */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div
+              role="tablist"
+              aria-label="Pre-Match Lineup Tabs"
+              className="flex flex-wrap items-center gap-1.5"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'BATTING_ORDER'}
+                onClick={() => {
+                  soundEngine.playScreenSlide();
+                  setActiveTab('BATTING_ORDER');
+                }}
+                className={`rcpl-angled-tab px-4 py-2 text-xs font-extrabold tracking-wider ${
+                  activeTab === 'BATTING_ORDER'
+                    ? 'bg-[#F5B82E] text-[#070812]'
+                    : 'border border-blue-400/25 bg-[#0F172A]/85 text-slate-200 hover:text-white'
                 }`}
               >
-                {validation.nonWkCount}/{validation.requiredBowlers} non-WK min
-              </strong>
-            </span>
-            <span>
-              Subs / Impact:{' '}
-              <strong className="font-mono-num text-[#F5B82E]">
-                {namedSubIds.length}/{mode.maxNamedSubs}
-              </strong>
-            </span>
+                <span>
+                  1. PLAYING XI &amp; BATTING ORDER ({selectedIds.length}/{mode.playingCount})
+                </span>
+              </button>
+
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'SUBSTITUTES'}
+                onClick={() => {
+                  soundEngine.playScreenSlide();
+                  setActiveTab('SUBSTITUTES');
+                }}
+                className={`rcpl-angled-tab px-4 py-2 text-xs font-extrabold tracking-wider ${
+                  activeTab === 'SUBSTITUTES'
+                    ? 'bg-[#F5B82E] text-[#070812]'
+                    : 'border border-blue-400/25 bg-[#0F172A]/85 text-slate-200 hover:text-white'
+                }`}
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <Users className="h-3.5 w-3.5" />
+                  2. BENCH &amp; IMPACT SUBS ({benchPlayers.length})
+                </span>
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="neu-inset flex flex-wrap items-center gap-3 px-3 py-1.5 text-[11px] text-slate-300">
+                {captainPlayer && (
+                  <span className="inline-flex items-center gap-1 text-[#F5B82E]">
+                    <Crown className="h-3 w-3" />
+                    <strong>{captainPlayer.name} [C]</strong>
+                  </span>
+                )}
+                <span>
+                  OVS:{' '}
+                  <strong className="font-mono-num text-[#00E5FF]">
+                    {selectedOverseasCount}/{mode.maxOverseasPlaying}
+                  </strong>
+                </span>
+                <span>
+                  WK:{' '}
+                  <strong className={designatedWkPlayer ? 'text-emerald-400' : 'text-amber-300'}>
+                    {designatedWkPlayer ? designatedWkPlayer.name : 'Unassigned'}
+                  </strong>
+                </span>
+                <span>
+                  Bowlers:{' '}
+                  <strong className="font-mono-num text-sky-300">
+                    {validation.specialistBowlersCount}
+                  </strong>
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={handleResetToAutoBestXI}
+                className="neu-inset neu-press inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-bold text-[#00E5FF] hover:border-[#00E5FF]/60"
+                title="Auto-select highest OVR valid XI"
+              >
+                <RefreshCw className="h-3 w-3" />
+                <span>Auto Best XI</span>
+              </button>
+            </div>
           </div>
 
           {validation.tacticalWarning && !error && (
-            <div className="flex items-center gap-2 rounded-xl border border-amber-500/40 bg-amber-950/30 px-4 py-2.5 text-xs text-amber-200">
+            <div className="flex items-center gap-2 rounded-xl border border-amber-500/40 bg-amber-950/35 px-3.5 py-2 text-xs text-amber-200">
               <ShieldAlert className="h-4 w-4 text-amber-400 shrink-0" />
               <span>{validation.tacticalWarning}</span>
             </div>
@@ -319,336 +507,446 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
           {error && (
             <div
               role="alert"
-              className="flex items-center gap-2 rounded-xl border border-rose-500/40 bg-rose-950/40 px-4 py-2.5 text-sm text-rose-200"
+              className="flex items-center gap-2 rounded-xl border border-rose-500/40 bg-rose-950/45 px-3.5 py-2 text-xs sm:text-sm text-rose-200"
             >
               <ShieldAlert className="h-4 w-4 text-rose-400 shrink-0" />
               <span>{error}</span>
             </div>
           )}
 
-          {/* Two Dedicated Tabs */}
-          <div
-            role="tablist"
-            aria-label="Pre-Match Lineup Tabs"
-            className="neu-inset flex flex-wrap items-center gap-2 p-1.5"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'BATTING_ORDER'}
-              onClick={() => {
-                soundEngine.playScreenSlide();
-                setActiveTab('BATTING_ORDER');
-              }}
-              className={`neu-press inline-flex items-center gap-2 rounded-lg px-5 py-2.5 text-xs font-bold ${
-                activeTab === 'BATTING_ORDER'
-                  ? 'bg-[#00E5FF] text-[#090D1A]'
-                  : 'text-slate-300 hover:text-white'
-              }`}
-            >
-              <span>1. Batting Order &amp; Playing Lineup ({selectedIds.length}/{mode.playingCount})</span>
-            </button>
+          {/* TAB 1: DRAG-TO-REORDER / DRAG-LEFT PLAYING XI & CAROUSEL BENCH */}
+          {activeTab === 'BATTING_ORDER' && (
+            <div className="space-y-3">
+              <section
+                aria-label="Horizontal Playing XI Tactical Grid"
+                className="neu-card overflow-hidden"
+              >
+                {/* Header Strip */}
+                <div className="grid grid-cols-[44px_minmax(170px,1.5fr)_minmax(115px,1fr)_52px_96px_minmax(96px,0.9fr)_148px] items-center gap-2 border-b border-blue-400/20 bg-[#0F295C]/55 px-3 py-2 text-[10px] font-extrabold uppercase tracking-wider text-blue-100">
+                  <span>#</span>
+                  <span className="flex items-center gap-1.5">
+                    <span>Player</span>
+                    <span className="hidden sm:inline font-normal normal-case text-sky-300/80">
+                      (drag row to reorder)
+                    </span>
+                  </span>
+                  <span>Role / Rank</span>
+                  <span className="text-center">Bat</span>
+                  <span className="text-center">Bowl / Type</span>
+                  <span>Ability Tag</span>
+                  <span className="text-right">Order / Status</span>
+                </div>
 
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'SUBSTITUTES'}
-              onClick={() => {
-                soundEngine.playScreenSlide();
-                setActiveTab('SUBSTITUTES');
-              }}
-              className={`neu-press inline-flex items-center gap-2 rounded-lg px-5 py-2.5 text-xs font-bold ${
-                activeTab === 'SUBSTITUTES'
-                  ? 'gold-metallic-btn'
-                  : 'text-slate-300 hover:text-white'
-              }`}
-            >
-              <Users className="h-3.5 w-3.5" />
-              <span>2. Substitution &amp; Impact Bench ({benchPlayers.length} Bench)</span>
-            </button>
-          </div>
+                {/* GPU-Accelerated Drag-to-Reorder Row Cards */}
+                <div
+                  ref={dragContainerRef}
+                  className="divide-y divide-white/[0.06] overflow-x-auto neu-scroll p-1.5 space-y-1.5"
+                >
+                  {playingPlayers.map((p, idx) => {
+                    const isCaptain = p.id === userFranchise.captainId;
+                    const isWk = p.id === designatedWkId;
+                    const roleTag = getDisplayRoleTag(p.role, p.bowlingStyle);
+                    const country = getCountryDisplay(p.nationality);
+                    const batScore = Math.round(calculateBatterBaseScore(p).BatBase);
+                    const tac = getBowlerTacticalProfile(p);
+                    const officialTag = getOfficialAbilityTag(p);
+                    const isCollapsing = Boolean(collapsingIds[p.id]);
+                    const { style: dragStyle, isDragging } =
+                      getRowTransform(idx, p.id);
+                    const slotLabel = getBattingSlotTag(idx + 1, playingPlayers.length);
 
-        {/* TAB 1: Batting Order & Playing Lineup */}
-        {activeTab === 'BATTING_ORDER' && (
-          <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-            {/* Left: Ordered Batting Positions 1..N */}
-            <section className="lg:col-span-6 neu-card p-5 space-y-3">
-              <div>
-                <h2 className="text-sm font-bold text-white">
-                  Batting Order (#1 to #{mode.playingCount})
-                </h2>
-                <p className="text-xs text-slate-400">
-                  Use Up / Down buttons to set your exact batting positions. Captain [C] is permanently locked.
-                </p>
-              </div>
-
-              <div className="space-y-2">
-                {playingPlayers.map((p, idx) => {
-                  const isCaptain = p.id === userFranchise.captainId;
-                  const isWk = p.id === designatedWkId;
-                  const roleTag = getDisplayRoleTag(p.role, p.bowlingStyle);
-                  const country = getCountryDisplay(p.nationality);
-                  return (
-                    <div
-                      key={p.id}
-                      className={`flex items-center justify-between gap-2 px-3.5 py-2.5 ${
-                        isCaptain ? 'neu-card-gold' : 'neu-inset'
-                      }`}
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <span className="font-mono-num text-xs font-extrabold text-[#00E5FF] w-6 shrink-0">
-                          #{idx + 1}
-                        </span>
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5 text-sm font-bold text-white truncate">
-                            <span>{p.name}</span>
-                            {isCaptain && (
-                              <span className="rounded bg-[#F5B82E] px-1.5 py-0.5 text-[10px] font-extrabold text-[#090D1A]">
-                                [C]
-                              </span>
-                            )}
-                            {isWk && (
-                              <span className="rounded bg-emerald-500/20 border border-emerald-500/40 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">
-                                [WK]
-                              </span>
-                            )}
-                          </div>
-                          <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
-                            <span className={roleTag.textClass}>{roleTag.label}</span>
-                            <span>· {country.flag} {country.code}</span>
-                            {p.isOverseas ? '· OVS' : ''}
-                            {isWk ? '· Cannot Bowl' : ''}
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          aria-label={`Move ${p.name} up`}
-                          disabled={idx === 0}
-                          onClick={() => {
-                            soundEngine.playButtonTouch();
-                            moveBattingOrder(idx, -1);
-                          }}
-                          className="neu-card neu-press inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-200 hover:border-[#00E5FF] disabled:opacity-30"
-                        >
-                          <ArrowUp className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          aria-label={`Move ${p.name} down`}
-                          disabled={idx === playingPlayers.length - 1}
-                          onClick={() => {
-                            soundEngine.playButtonTouch();
-                            moveBattingOrder(idx, 1);
-                          }}
-                          className="neu-card neu-press inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-200 hover:border-[#00E5FF] disabled:opacity-30"
-                        >
-                          <ArrowDown className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
-
-            {/* Right: Squad Roster Selection & WK Assignment */}
-            <section className="lg:col-span-6 space-y-3">
-              <div>
-                <h2 className="text-sm font-bold text-white">
-                  Squad Roster ({squadPlayers.length} Signed) — Pick {mode.playingCount} &amp; 1 Match WK
-                </h2>
-                <p className="text-xs text-slate-400">
-                  Toggle players between Starting Lineup and Bench. Switch to Tab 2 to configure Subs &amp; Impact Player.
-                </p>
-              </div>
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                {squadPlayers.map((p) => {
-                  const inXI = selectedIds.includes(p.id);
-                  const isCaptain = p.id === userFranchise.captainId;
-                  const isDesignatedWk = inXI && designatedWkId === p.id;
-                  const roleTag = getDisplayRoleTag(p.role, p.bowlingStyle);
-                  const country = getCountryDisplay(p.nationality);
-                  return (
-                    <div
-                      key={p.id}
-                      className={`flex items-center justify-between gap-2 px-4 py-3 ${
-                        isCaptain
-                          ? 'neu-card-gold'
-                          : isDesignatedWk
-                            ? 'neu-card border-emerald-500/60 bg-[#14252F]'
-                            : inXI
-                              ? 'neu-card-highlight'
-                              : 'neu-inset hover:border-white/25'
-                      }`}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => {
-                          soundEngine.playButtonTouch();
-                          togglePlayer(p.id, p.isOverseas);
+                    return (
+                      <div
+                        key={p.id}
+                        data-drag-row="true"
+                        onTransitionEnd={(e) => {
+                          if (
+                            isCollapsing &&
+                            e.propertyName === 'max-height'
+                          ) {
+                            commitRemoveFromPlaying(p.id);
+                          }
                         }}
-                        className="flex-1 text-left min-w-0"
+                        className={`collapse-delete-item relative rounded-xl overflow-hidden border border-white/[0.06] bg-[#060916]/65 ${
+                          isCollapsing ? 'is-collapsing' : ''
+                        }`}
                       >
-                        <div className="text-sm font-bold text-white truncate">
-                          {p.name} {isCaptain ? '[C]' : ''}
-                        </div>
-                        <div className="text-[11px] text-slate-400">
-                          <span className={roleTag.textClass}>{roleTag.label}</span> · {country.flag} {country.code}
-                          {p.isOverseas ? ' · OVS' : ''}
-                          {isCaptain ? ' · Locked' : ''}
-                        </div>
-                      </button>
+                        {/* Foreground Draggable Card Surface (Quick-slot pills & duplicate arrows removed) */}
+                        <div
+                          onPointerDown={(e) => startPointer(e, idx, p.id, false)}
+                          onPointerMove={movePointer}
+                          onPointerUp={endPointer}
+                          onPointerCancel={endPointer}
+                          style={{
+                            ...dragStyle,
+                            touchAction: 'pan-y',
+                          }}
+                          className={`spring-reorder-item relative z-10 grid grid-cols-[44px_minmax(170px,1.5fr)_minmax(115px,1fr)_52px_96px_minmax(96px,0.9fr)_148px] items-center gap-2 rounded-xl px-2.5 py-2 select-none cursor-grab active:cursor-grabbing ${
+                            isDragging
+                              ? 'is-dragging bg-[#15295B]'
+                              : isCaptain
+                                ? 'bg-[#2B1D12] hover:bg-[#362417]'
+                                : isWk
+                                  ? 'bg-[#092822] hover:bg-[#0D332B]'
+                                  : 'bg-[#0B1226] hover:bg-[#111C38]'
+                          }`}
+                        >
+                          {/* Slot # + Drag Grip */}
+                          <div className="flex items-center gap-0.5 whitespace-nowrap">
+                            <button
+                              type="button"
+                              aria-label={`Drag ${p.name} to reorder`}
+                              onPointerDown={(e) => startPointer(e, idx, p.id, true)}
+                              onPointerMove={movePointer}
+                              onPointerUp={endPointer}
+                              onPointerCancel={endPointer}
+                              className="inline-flex h-6 w-4 items-center justify-center text-slate-400 hover:text-[#F5B82E] cursor-grab active:cursor-grabbing touch-none"
+                              title="Drag to reorder"
+                            >
+                              <GripVertical className="h-3.5 w-3.5" />
+                            </button>
+                            <span className="font-mono-num text-xs font-extrabold text-[#00E5FF]">
+                              #{idx + 1}
+                            </span>
+                          </div>
 
-                      <div className="flex items-center gap-2 shrink-0">
-                        {inXI && p.role === 'WK' && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              soundEngine.playButtonTouch();
-                              setDesignatedWkId(p.id);
-                            }}
-                            className={`neu-press rounded-lg px-2 py-1 text-[11px] font-bold ${
-                              isDesignatedWk
-                                ? 'bg-emerald-500 text-[#090D1A]'
-                                : 'border border-white/15 text-slate-300 hover:text-white'
-                            }`}
-                          >
-                            {isDesignatedWk ? 'Match WK' : 'Set WK'}
-                          </button>
-                        )}
+                          {/* Player Name + Flags + Badges */}
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="text-xs font-bold text-white truncate">
+                                {p.name}
+                              </span>
+                              <span className="text-[10px] text-slate-400 shrink-0">
+                                {country.flag} {country.code}
+                              </span>
+                              {p.isOverseas && (
+                                <span className="rounded bg-[#00E5FF]/15 border border-[#00E5FF]/40 px-1 text-[9px] font-bold text-[#00E5FF] shrink-0">
+                                  OVS
+                                </span>
+                              )}
+                              {isCaptain && (
+                                <span className="rounded bg-[#F5B82E] px-1.5 py-0.2 text-[9px] font-extrabold text-[#070812] shrink-0">
+                                  [C]
+                                </span>
+                              )}
+                              {isWk && (
+                                <span className="rounded bg-emerald-500/20 border border-emerald-500/40 px-1.5 py-0.2 text-[9px] font-bold text-emerald-300 shrink-0">
+                                  [WK]
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[10px] text-slate-400/90 leading-tight">
+                              {slotLabel}
+                            </div>
+                          </div>
+
+                          {/* Role / Rank */}
+                          <div className="flex items-center gap-1.5 whitespace-nowrap">
+                            <span
+                              className={`rounded border px-1.5 py-0.2 text-[10px] font-extrabold ${roleTag.bgClass} ${roleTag.textClass} ${roleTag.borderClass}`}
+                            >
+                              {roleTag.label}
+                            </span>
+                            <RankOvrPill player={p} compact />
+                          </div>
+
+                          {/* Bat */}
+                          <div className="text-center font-mono-num text-xs font-bold text-white whitespace-nowrap">
+                            {batScore}
+                          </div>
+
+                          {/* Bowl / Type */}
+                          <div className="text-center font-mono-num text-xs whitespace-nowrap">
+                            {tac.isValidBowler ? (
+                              <span className="text-[#00E5FF] font-bold">
+                                {tac.accuracy} · {tac.bowlingCode}
+                              </span>
+                            ) : (
+                              <span className="text-slate-500 font-bold">0 · NO</span>
+                            )}
+                          </div>
+
+                          {/* Ability Tag */}
+                          <div className="whitespace-nowrap truncate">
+                            {officialTag ? (
+                              <span className="rounded border border-[#F5B82E]/50 bg-[#F5B82E]/15 px-2 py-0.5 text-[10px] font-extrabold text-[#FDE047]">
+                                {officialTag.title}
+                              </span>
+                            ) : (
+                              <span className="text-slate-500">—</span>
+                            )}
+                          </div>
+
+                          {/* Controls: Standalone Crimson BENCH Button Only (drag row to reorder) */}
+                          <div className="flex items-center justify-end gap-1.5 whitespace-nowrap" data-no-drag="true">
+                            {p.role === 'WK' && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  soundEngine.playButtonTouch();
+                                  setDesignatedWkId(p.id);
+                                }}
+                                className={`rounded px-1.5 py-1 text-[10px] font-bold shrink-0 ${
+                                  isWk
+                                    ? 'bg-emerald-500 text-[#070812]'
+                                    : 'border border-white/15 text-slate-300 hover:text-white'
+                                }`}
+                              >
+                                {isWk ? 'WK' : 'Set WK'}
+                              </button>
+                            )}
+                            {isCaptain ? (
+                              <span
+                                aria-label={`${p.name} captain locked`}
+                                title="Captain Locked"
+                                className="inline-flex min-w-[72px] shrink-0 items-center justify-center gap-1 rounded-lg border border-[#F5B82E] bg-[#F5B82E] px-[14px] py-[6px] text-[10px] font-extrabold uppercase text-[#070812] whitespace-nowrap"
+                              >
+                                <Lock className="h-3 w-3 shrink-0" />
+                                <span>Locked</span>
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                aria-label={`Bench ${p.name}`}
+                                onClick={() => {
+                                  soundEngine.playButtonTouch();
+                                  togglePlayer(p.id, p.isOverseas);
+                                }}
+                                className="neu-press inline-flex min-w-[72px] shrink-0 items-center justify-center rounded-lg border border-rose-400/70 bg-rose-900/75 px-[14px] py-[6px] text-[10px] font-extrabold uppercase tracking-wider text-rose-50 hover:bg-rose-600 hover:border-rose-300 whitespace-nowrap"
+                                title="Move to Bench"
+                              >
+                                BENCH
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+
+              {/* Horizontal Squad Bench Strip with Subtle 3D Carousel Depth */}
+              {benchPlayers.length > 0 && (
+                <section aria-label="Squad Bench Selection" className="neu-card p-3 space-y-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-display text-sm font-extrabold uppercase tracking-wider text-slate-200">
+                      Available Squad Bench ({benchPlayers.length}) — Tap to Add to Starting Lineup
+                    </span>
+                    {dragState.activeIndex !== null && (
+                      <span className="text-[11px] font-bold text-[#F5B82E]">
+                        Drop on slot #{(dragState.hoverIndex ?? dragState.activeIndex) + 1}
+                      </span>
+                    )}
+                  </div>
+                  <div
+                    className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2"
+                    onMouseLeave={() => setHoveredBenchId(null)}
+                  >
+                    {benchPlayers.map((p) => {
+                      const roleTag = getDisplayRoleTag(p.role, p.bowlingStyle);
+                      const tag = getOfficialAbilityTag(p);
+                      const isActive = hoveredBenchId === p.id;
+                      const isRecessed = hoveredBenchId !== null && !isActive;
+                      return (
                         <button
+                          key={p.id}
                           type="button"
-                          aria-label={`Toggle ${p.name}`}
+                          onMouseEnter={() => setHoveredBenchId(p.id)}
+                          onFocus={() => setHoveredBenchId(p.id)}
+                          onBlur={() => setHoveredBenchId(null)}
                           onClick={() => {
                             soundEngine.playButtonTouch();
                             togglePlayer(p.id, p.isOverseas);
                           }}
-                          className={`neu-press inline-flex h-6 w-6 items-center justify-center rounded-md border ${
-                            isCaptain
-                              ? 'border-[#F5B82E] bg-[#F5B82E] text-[#090D1A]'
-                              : inXI
-                                ? 'border-[#00E5FF] bg-[#00E5FF] text-[#090D1A]'
-                                : 'border-white/20 text-transparent'
+                          className={`carousel-depth-card neu-inset neu-press p-2.5 text-left hover:border-[#00E5FF]/60 space-y-1 ${
+                            isActive
+                              ? 'is-depth-active'
+                              : isRecessed
+                                ? 'is-recessed'
+                                : ''
                           }`}
                         >
-                          {isCaptain ? (
-                            <Lock className="h-3.5 w-3.5" />
-                          ) : (
-                            <Check className="h-4 w-4" />
+                          <div className="flex items-center justify-between gap-1 text-[10px]">
+                            <span className={`font-extrabold ${roleTag.textClass}`}>
+                              {roleTag.label}
+                              {p.isOverseas ? ' · OVS' : ''}
+                            </span>
+                            <span className="font-mono-num text-slate-400">
+                              OVR {p.ovr ?? 70}
+                            </span>
+                          </div>
+                          <div className="text-xs font-bold text-white truncate">{p.name}</div>
+                          {tag && (
+                            <div className="text-[10px] font-bold text-[#FDE047] truncate">
+                              ★ {tag.title}
+                            </div>
                           )}
                         </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
-          </div>
-        )}
-
-        {/* TAB 2: Substitution & Impact Bench */}
-        {activeTab === 'SUBSTITUTES' && (
-          <section className="neu-card-gold p-5 sm:p-6 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/[0.08] pb-4">
-              <div>
-                <h2 className="text-base font-bold text-white">
-                  Substitution &amp; Impact Bench ({benchPlayers.length} Available)
-                </h2>
-                <p className="text-xs text-slate-400">
-                  Select up to {mode.maxNamedSubs} Designated Substitutes and nominate 1 Primary Impact Player. Remember: Season Captain [C] cannot be substituted out.
-                </p>
-              </div>
-              <div className="neu-pill px-3 py-1 text-xs font-mono-num text-[#F5B82E]">
-                Designated: {namedSubIds.length} / {mode.maxNamedSubs}
-              </div>
+                      );
+                    })}
+                  </div>
+                </section>
+              )}
             </div>
+          )}
 
-            {benchPlayers.length === 0 ? (
-              <p className="text-sm text-slate-400">
-                No players on the bench. Deselect a non-captain player in Tab 1 to free bench options.
-              </p>
-            ) : (
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                {benchPlayers.map((p) => {
-                  const isNamed = namedSubIds.includes(p.id);
-                  const isPrimary = primaryImpactId === p.id;
-                  const roleTag = getDisplayRoleTag(p.role, p.bowlingStyle);
-                  const country = getCountryDisplay(p.nationality);
-                  return (
-                    <div
-                      key={p.id}
-                      className={`flex items-center justify-between gap-3 px-4 py-3.5 ${
-                        isPrimary
-                          ? 'neu-card-gold'
-                          : isNamed
-                            ? 'neu-card-highlight'
-                            : 'neu-inset'
-                      }`}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => {
-                          soundEngine.playButtonTouch();
-                          toggleNamedSub(p.id);
-                        }}
-                        className="flex-1 text-left"
-                      >
-                        <div className="text-sm font-bold text-white">{p.name}</div>
-                        <div className="text-xs text-slate-400">
-                          <span className={roleTag.textClass}>{roleTag.label}</span> · {country.flag} {country.code}
-                          {p.isOverseas ? ' · OVS' : ''}
-                          {isNamed ? ' · Designated Sub' : ' · Click to Designate'}
-                        </div>
-                      </button>
-
-                      {isNamed && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            soundEngine.playButtonTouch();
-                            setPrimaryImpactId(p.id);
-                          }}
-                          className={`neu-press inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-bold ${
-                            isPrimary
-                              ? 'gold-metallic-btn'
-                              : 'border border-white/15 text-slate-300 hover:text-white'
-                          }`}
-                        >
-                          <Star className="h-3.5 w-3.5" />
-                          <span>{isPrimary ? 'Impact Player' : 'Nominate Impact'}</span>
-                        </button>
-                      )}
-                    </div>
-                  );
-                })}
+          {/* TAB 2: HORIZONTAL SUBSTITUTION & IMPACT BENCH */}
+          {activeTab === 'SUBSTITUTES' && (
+            <section className="neu-card-gold p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] pb-3">
+                <div>
+                  <h2 className="text-sm sm:text-base font-bold text-white">
+                    Substitution &amp; Impact Bench ({benchPlayers.length} Available)
+                  </h2>
+                  <p className="text-xs text-slate-400">
+                    Select up to {mode.maxNamedSubs} Designated Substitutes and nominate 1 Primary Impact Player.
+                  </p>
+                </div>
+                <div className="neu-pill px-3 py-1 text-xs font-mono-num text-[#F5B82E]">
+                  Designated: {namedSubIds.length} / {mode.maxNamedSubs}
+                </div>
               </div>
-            )}
-          </section>
-        )}
+
+              {benchPlayers.length === 0 ? (
+                <p className="text-sm text-slate-400">
+                  No players on the bench. Deselect a non-captain player in Tab 1 to free bench options.
+                </p>
+              ) : (
+                <div className="overflow-x-auto neu-scroll">
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-white/10 text-[10px] font-extrabold uppercase tracking-wider text-amber-200">
+                        <th className="px-3 py-2">Bench Player</th>
+                        <th className="px-2 py-2">Role</th>
+                        <th className="px-2 py-2 text-center">Bat</th>
+                        <th className="px-2 py-2 text-center">Bowl</th>
+                        <th className="px-3 py-2">Ability Tag</th>
+                        <th className="px-3 py-2 text-right">Sub / Impact</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {benchPlayers.map((p) => {
+                        const isNamed = namedSubIds.includes(p.id);
+                        const isPrimary = primaryImpactId === p.id;
+                        const roleTag = getDisplayRoleTag(p.role, p.bowlingStyle);
+                        const country = getCountryDisplay(p.nationality);
+                        const batScore = Math.round(calculateBatterBaseScore(p).BatBase);
+                        const tac = getBowlerTacticalProfile(p);
+                        const tag = getOfficialAbilityTag(p);
+                        return (
+                          <tr key={p.id} className="border-b border-white/[0.06]">
+                            <td className="px-3 py-2 font-bold text-white whitespace-nowrap">
+                              {p.name}{' '}
+                              <span className="text-[10px] font-normal text-slate-400">
+                                {country.flag} {country.code}
+                                {p.isOverseas ? ' · OVS' : ''}
+                              </span>
+                            </td>
+                            <td className="px-2 py-2 whitespace-nowrap">
+                              <span className={`font-extrabold ${roleTag.textClass}`}>
+                                {roleTag.label}
+                              </span>
+                            </td>
+                            <td className="px-2 py-2 text-center font-mono-num text-white">
+                              {batScore}
+                            </td>
+                            <td className="px-2 py-2 text-center font-mono-num text-[#00E5FF]">
+                              {tac.isValidBowler ? `${tac.accuracy} · ${tac.bowlingCode}` : 'NO'}
+                            </td>
+                            <td className="px-3 py-2 whitespace-nowrap">
+                              {tag ? (
+                                <span className="text-[#FDE047] font-bold">{tag.title}</span>
+                              ) : (
+                                <span className="text-slate-500">—</span>
+                              )}
+                            </td>
+                            <td className="px-3 py-2 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    soundEngine.playButtonTouch();
+                                    toggleNamedSub(p.id);
+                                  }}
+                                  className={`rounded-lg px-2.5 py-1 text-[11px] font-bold ${
+                                    isNamed
+                                      ? 'bg-[#00E5FF] text-[#070812]'
+                                      : 'border border-white/20 text-slate-300 hover:text-white'
+                                  }`}
+                                >
+                                  {isNamed ? 'Designated Sub' : 'Designate'}
+                                </button>
+                                {isNamed && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      soundEngine.playButtonTouch();
+                                      setPrimaryImpactId(p.id);
+                                    }}
+                                    className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold ${
+                                      isPrimary
+                                        ? 'gold-metallic-btn'
+                                        : 'border border-white/15 text-slate-300 hover:text-white'
+                                    }`}
+                                  >
+                                    <Star className="h-3 w-3" />
+                                    <span>{isPrimary ? 'Impact Player' : 'Nominate'}</span>
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+          )}
         </div>
       </div>
 
-      <footer className="shrink-0 z-20 border-t border-white/[0.07] bg-[#0A0F1E]/95 backdrop-blur-md px-4 py-3 sm:px-8">
-        <div className="mx-auto flex max-w-[1140px] flex-wrap items-center justify-between gap-3">
-          <div className="text-xs text-slate-400">
+      <UndoToast
+        message={undoEntry ? `Moved ${undoEntry.player.name} to bench` : null}
+        onUndo={handleUndoBench}
+        onDismiss={() => setUndoEntry(null)}
+      />
+
+      <footer className="relative z-20 shrink-0 border-t border-blue-400/20 bg-[#070812]/95 px-4 py-2.5 sm:px-6">
+        <div className="mx-auto flex max-w-[1320px] flex-wrap items-center justify-between gap-3">
+          <div className="text-xs text-slate-300">
             XI: <strong className="text-white">{selectedIds.length}/{mode.playingCount}</strong> · Match WK:{' '}
             <strong className="text-emerald-400">{designatedWkPlayer?.name ?? 'Unassigned'}</strong> ·{' '}
+            OVS: <strong className="text-[#00E5FF]">{selectedOverseasCount}/{mode.maxOverseasPlaying}</strong> ·{' '}
             Impact Sub: <strong className="text-[#F5B82E]">{benchPlayers.find((p) => p.id === primaryImpactId)?.name ?? 'Auto'}</strong>
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              soundEngine.playButtonTouch();
-              handleConfirm();
-            }}
-            className="gold-metallic-btn neu-press inline-flex min-h-[44px] items-center gap-2 rounded-xl px-7 py-2.5 text-sm font-extrabold"
-          >
-            <Play className="h-4 w-4 fill-current" />
-            <span>START MATCH</span>
-          </button>
+          <div className="flex items-center gap-2">
+            {onSkipWithAutoXI && (
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playButtonTouch();
+                  onSkipWithAutoXI();
+                }}
+                className="neu-inset neu-press inline-flex min-h-[42px] items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-extrabold text-[#00E5FF] hover:border-[#00E5FF]/60"
+              >
+                <span>Quick Play ({lineupSource === 'SAVED' ? 'Saved XI' : 'Auto XI'})</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playButtonTouch();
+                handleConfirm();
+              }}
+              className="gold-metallic-btn neu-press inline-flex min-h-[42px] items-center gap-2 rounded-xl px-7 py-2 text-sm font-extrabold"
+            >
+              <Play className="h-4 w-4 fill-current" />
+              <span>START MATCH</span>
+            </button>
+          </div>
         </div>
       </footer>
     </main>

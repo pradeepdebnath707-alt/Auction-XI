@@ -179,6 +179,42 @@ export function deleteSaveSlotByNumber(
   return next;
 }
 
+export const AUTO_SAVE_SLOT_NUMBER = 1 as const;
+export const AUTO_SAVE_META_KEY = 'save_slot_1';
+
+export function autoSaveToSlot1(
+  session: SessionState,
+  liveMatchSnapshot: LiveMatchSnapshot | null = null,
+  storage: StorageWriter | null = typeof window !== 'undefined'
+    ? window.localStorage
+    : null,
+): { slots: SaveSlotsArray; savedRecord: SaveSlotRecord } {
+  const result = saveSessionToSlot(
+    AUTO_SAVE_SLOT_NUMBER,
+    session,
+    liveMatchSnapshot,
+    storage,
+  );
+  if (storage) {
+    try {
+      storage.setItem(
+        AUTO_SAVE_META_KEY,
+        JSON.stringify({
+          slotNumber: AUTO_SAVE_SLOT_NUMBER,
+          franchiseName: result.savedRecord.franchiseName,
+          franchiseShortCode: result.savedRecord.franchiseShortCode,
+          currentYear: result.savedRecord.currentYear,
+          phaseLabel: result.savedRecord.phaseLabel,
+          savedAtIso: result.savedRecord.savedAtIso,
+        }),
+      );
+    } catch {
+      // Ignore quota exceeded errors
+    }
+  }
+  return result;
+}
+
 const slotListeners = new Set<(slots: SaveSlotsArray) => void>();
 
 export function subscribeSaveSlots(

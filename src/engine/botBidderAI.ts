@@ -4,6 +4,11 @@ import {
   validateBid,
 } from './auctionEngine';
 import {
+  getPlayerRankProfile,
+  normalizeDifficulty,
+} from './ballResolutionEngine';
+import {
+  DifficultyLevel,
   Franchise,
   GameModeSpec,
   Player,
@@ -14,6 +19,18 @@ export interface BotEvaluation {
   maxWillingCr: number;
   roleBoostApplied: boolean;
   starRating?: number;
+  reservedForStarsCr?: number;
+}
+
+export interface BotBidContext {
+  difficulty?: DifficultyLevel;
+  remainingQueue?: Player[];
+}
+
+export function isRankSLegend(player: Player | null | undefined): boolean {
+  if (!player || player.isRookie) return false;
+  const tier = player.rank ?? player.rankTier ?? getPlayerRankProfile(player).rankTier;
+  return tier === 'S' || (player.ovr ?? 0) >= 92;
 }
 
 /**
@@ -21,7 +38,7 @@ export interface BotEvaluation {
  * `auctionSet`, `basePriceCr`, and `abilities`) so marquee icons spark aggressive bot bidding wars.
  */
 export function computePlayerStarRating(player: Player): number {
-  const stats = player.publicStats;
+  const stats = player.publicStats ?? player.base2026Stats ?? {};
   const matches = stats.matches ?? 0;
   const runs = stats.runs ?? 0;
   const sr = stats.strikeRate ?? 120;
@@ -30,6 +47,7 @@ export function computePlayerStarRating(player: Player): number {
 
   let rating = 2.0;
   if (player.auctionSet === 'MARQUEE') rating += 2.2;
+  if (isRankSLegend(player)) rating += 0.8;
   rating += Math.min(2.0, player.basePriceCr * 0.9);
   rating += Math.min(1.5, matches / 120);
   rating += Math.min(1.5, (player.abilities?.length ?? 0) * 0.55);
@@ -50,17 +68,22 @@ export function computePlayerStarRating(player: Player): number {
 
 /**
  * Calculates strategic fair value from `publicStats` + `starRating` (never reading `hiddenEngine`),
- * applying ±15% personality variance, smart positional role-need boosts (WK, PACE, SPIN, ALL, BAT),
- * and strict minimum-slot purse reservation (0.20 Cr per remaining mandatory slot).
+ * applying ±15% personality variance, difficulty-scaled Purse Pacing (35-45% early reserve when
+ * Marquee/S-Rank stars remain in queue), Early Sniper opener/death targeting, and strict
+ * minimum-slot purse reservation (0.20 Cr per remaining mandatory slot).
  */
 export function evaluatePlayerForBot(
   bot: Franchise,
   player: Player,
   mode: GameModeSpec,
   varianceFactor?: number,
+  context?: BotBidContext,
 ): BotEvaluation {
-  const stats = player.publicStats;
+  const stats = player.publicStats ?? player.base2026Stats ?? {};
   const starRating = computePlayerStarRating(player);
+  const rankMeta = getPlayerRankProfile(player);
+  const rankS = isRankSLegend(player);
+  const diff = normalizeDifficulty(context?.difficulty);
   let score = 0;
 
   if (player.role === 'BAT') {
@@ -95,13 +118,15 @@ export function evaluatePlayerForBot(
   // Scale valuation proportionally to mode starting purse (80 Cr baseline)
   const purseScale = mode.startingPurseCr / 80;
   const marqueePremium =
-    starRating >= 8.2
-      ? 1.55
-      : starRating >= 6.8
-        ? 1.28
-        : starRating >= 5.2
-          ? 1.08
-          : 0.95;
+    rankS
+      ? 1.72
+      : starRating >= 8.2 || rankMeta.rankTier === 'S'
+        ? 1.55
+        : starRating >= 6.8 || rankMeta.rankTier === 'A'
+          ? 1.28
+          : starRating >= 5.2
+            ? 1.08
+            : 0.92;
 
   let fairValue = Math.max(
     player.basePriceCr,
@@ -110,8 +135,32 @@ export function evaluatePlayerForBot(
       purseScale,
   );
 
-  // ±15% personality variance
-  const variance = varianceFactor ?? 0.85 + Math.random() * 0.3;
+  // Rank C Rookie discipline: smarter bots refuse to overpay for Rank C prospects
+  if (rankMeta.rankTier === 'C' && diff !== 'CASUAL') {
+    fairValue *= diff === 'HARDCORE' ? 0.68 : diff === 'HARD' ? 0.76 : 0.85;
+  }
+
+  // Early Sniper Logic: target high-impact openers & death bowlers aggressively
+  const isSniperTarget =
+    rankS ||
+    rankMeta.rankTier === 'S' ||
+    rankMeta.rankTier === 'A' ||
+    /Early Sun|Blaze Opener|Yorker King|Death X|Swing Phantom/i.test(
+      rankMeta.rankTitle,
+    );
+  if (isSniperTarget && diff !== 'CASUAL') {
+    const sniperMult = diff === 'HARDCORE' ? 1.24 : diff === 'HARD' ? 1.18 : 1.1;
+    fairValue *= sniperMult;
+  }
+
+  // ±15% personality variance (tighter on HARD/HARDCORE)
+  const defaultVariance =
+    diff === 'HARDCORE'
+      ? 0.94 + Math.random() * 0.14
+      : diff === 'HARD'
+        ? 0.9 + Math.random() * 0.2
+        : 0.85 + Math.random() * 0.3;
+  const variance = varianceFactor ?? defaultVariance;
   fairValue *= variance;
 
   // Smart positional & bowling-mix need awareness
@@ -164,22 +213,48 @@ export function evaluatePlayerForBot(
   const remainingSlotsAfterThis = Math.max(0, mode.minSquadSize - bot.squad.length - 1);
   const reserveNeededCr = remainingSlotsAfterThis * 0.2;
   const spendableCap = Math.max(0, bot.purseRemainingCr - reserveNeededCr);
-  const perPlayerShareCap =
-    starRating >= 8.0
-      ? spendableCap * 0.62
-      : spendableCap * 0.48;
 
+  // Difficulty-Scaled Purse Pacing: reserve 35-45% purse early when S-Rank/Marquee stars remain ahead
+  let reservedForStarsCr = 0;
+  const queue = context?.remainingQueue ?? [];
+  const remainingStarsInQueue = queue.filter(
+    (q) =>
+      q.id !== player.id &&
+      (q.auctionSet === 'MARQUEE' || isRankSLegend(q)),
+  ).length;
+  const isEarlyAuction = bot.squad.length < Math.ceil(mode.minSquadSize * 0.55);
+  const currentIsStar =
+    rankS || rankMeta.rankTier === 'S' || rankMeta.rankTier === 'A' || starRating >= 7.8;
+
+  if (remainingStarsInQueue > 0 && isEarlyAuction && !currentIsStar && diff !== 'CASUAL') {
+    const reserveFraction =
+      diff === 'HARDCORE' ? 0.44 : diff === 'HARD' ? 0.39 : 0.35;
+    reservedForStarsCr = roundCr(spendableCap * reserveFraction);
+  }
+
+  const effectiveSpendableCap = Math.max(0, spendableCap - reservedForStarsCr);
+  const perPlayerShareCap =
+    rankS
+      ? effectiveSpendableCap * 0.68
+      : starRating >= 8.0 || rankMeta.rankTier === 'S'
+        ? effectiveSpendableCap * 0.62
+        : effectiveSpendableCap * 0.48;
+
+  const capFlexMult = rankS ? 1.26 : 1.18;
   const maxAllowed = Math.min(
-    spendableCap,
+    effectiveSpendableCap,
     Math.max(perPlayerShareCap, fairValue * 1.12),
-    fairValue * 1.18,
+    fairValue * capFlexMult,
   );
 
   return {
     fairValueCr: roundCr(fairValue),
-    maxWillingCr: roundCr(Math.min(spendableCap, Math.max(player.basePriceCr, maxAllowed))),
+    maxWillingCr: roundCr(
+      Math.min(effectiveSpendableCap, Math.max(player.basePriceCr, maxAllowed)),
+    ),
     roleBoostApplied,
     starRating,
+    reservedForStarsCr,
   };
 }
 
@@ -187,6 +262,7 @@ export interface BotBidDecision {
   botId: string;
   bidAmountCr: number;
   isPricePusherTrap: boolean;
+  isFrenzyJump?: boolean;
 }
 
 export function pickBotBidder(
@@ -197,17 +273,28 @@ export function pickBotBidder(
   mode: GameModeSpec,
   botCapLookup: Record<string, number>,
   rng: () => number = Math.random,
+  context?: BotBidContext,
 ): BotBidDecision | null {
   const nextBid = getNextBidAmount(currentBidCr, highestBidderId);
   const currentLeader = franchises.find((f) => f.id === highestBidderId);
   const leadingHuman = Boolean(currentLeader && !currentLeader.isBot);
+  const rankS = isRankSLegend(player);
 
   const eligibleBots = franchises.filter((f) => {
-    if (!f.isBot) return false;
-    const validation = validateBid(f, player, nextBid, highestBidderId, mode);
+    if (!f.isBot || f.id === highestBidderId) return false;
+    const validation = validateBid(
+      f,
+      player,
+      nextBid,
+      highestBidderId,
+      mode,
+      context?.difficulty,
+    );
     if (!validation.allowed) return false;
 
-    const cap = botCapLookup[f.id] ?? evaluatePlayerForBot(f, player, mode).maxWillingCr;
+    const cap =
+      botCapLookup[f.id] ??
+      evaluatePlayerForBot(f, player, mode, undefined, context).maxWillingCr;
     if (nextBid <= cap) return true;
 
     return false;
@@ -222,17 +309,41 @@ export function pickBotBidder(
     return capB - capA;
   });
 
-  const chosen = sorted[Math.floor(rng() * Math.min(2, sorted.length))];
+  const contentionPool = rankS ? Math.min(3, sorted.length) : Math.min(2, sorted.length);
+  const chosen = sorted[Math.floor(rng() * contentionPool)];
   const chosenCap = botCapLookup[chosen.id] ?? player.basePriceCr;
+
+  let finalBidCr = nextBid;
+  let isFrenzyJump = false;
+  if (rankS && highestBidderId && chosenCap - nextBid >= 1.5 && rng() < 0.34) {
+    const jumpIncrement = chosenCap - currentBidCr >= 3.0 ? 1.0 : 0.5;
+    const jumpCandidate = roundCr(currentBidCr + jumpIncrement);
+    if (jumpCandidate > nextBid && jumpCandidate <= chosenCap) {
+      const jumpValid = validateBid(
+        chosen,
+        player,
+        jumpCandidate,
+        highestBidderId,
+        mode,
+        context?.difficulty,
+      );
+      if (jumpValid.allowed) {
+        finalBidCr = jumpCandidate;
+        isFrenzyJump = true;
+      }
+    }
+  }
+
   const isTrap =
     leadingHuman &&
-    nextBid >= chosenCap * 0.85 &&
-    nextBid <= chosenCap &&
+    finalBidCr >= chosenCap * 0.85 &&
+    finalBidCr <= chosenCap &&
     rng() < 0.25;
 
   return {
     botId: chosen.id,
-    bidAmountCr: nextBid,
+    bidAmountCr: finalBidCr,
     isPricePusherTrap: isTrap,
+    isFrenzyJump,
   };
 }

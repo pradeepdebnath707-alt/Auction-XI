@@ -3,7 +3,7 @@
  * Zero external assets required; safe for Android WebView / Capacitor & headless browsers.
  */
 
-export type SimSpeedPref = 'NORMAL' | 'FAST';
+export type SimSpeedPref = '0.50X' | '0.75X';
 
 export interface AudioSettings {
   musicEnabled: boolean;
@@ -22,7 +22,7 @@ const DEFAULT_SETTINGS: AudioSettings = {
   sfxEnabled: true,
   sfxVolume: 0.75,
   screenShakeEnabled: true,
-  simSpeed: 'NORMAL',
+  simSpeed: '0.50X',
 };
 
 function loadInitialSettings(): AudioSettings {
@@ -53,9 +53,9 @@ function loadInitialSettings(): AudioSettings {
           ? parsed.screenShakeEnabled
           : DEFAULT_SETTINGS.screenShakeEnabled,
       simSpeed:
-        parsed.simSpeed === 'FAST' || parsed.simSpeed === 'NORMAL'
-          ? parsed.simSpeed
-          : DEFAULT_SETTINGS.simSpeed,
+        parsed.simSpeed === '0.75X' || (parsed.simSpeed as string) === 'FAST'
+          ? '0.75X'
+          : '0.50X',
     };
   } catch {
     return { ...DEFAULT_SETTINGS };
@@ -385,6 +385,40 @@ class ProceduralSoundEngine {
     this.tone(659.25, 0.16, 'triangle', 0.08, 0.11);
     this.tone(783.99, 0.18, 'triangle', 0.085, 0.22);
     this.tone(1046.5, 0.42, 'sine', 0.1, 0.34);
+  }
+
+  playPitchBounce() {
+    this.tone(185, 0.045, 'sine', 0.06, 0, 110);
+    this.noiseBurst(0.025, 'bandpass', 600, 320, 0.03, 0, 1.2);
+  }
+
+  playBatContact(quality: 'PERFECT' | 'GOOD' | 'EDGE' | 'BLOCK') {
+    if (quality === 'PERFECT') {
+      this.tone(220, 0.08, 'triangle', 0.11, 0, 90);
+      this.noiseBurst(0.045, 'highpass', 1200, 2800, 0.13, 0, 0.85);
+    } else if (quality === 'GOOD') {
+      this.tone(280, 0.055, 'triangle', 0.08, 0, 140);
+      this.noiseBurst(0.035, 'bandpass', 950, 2100, 0.08, 0, 1.0);
+    } else if (quality === 'EDGE') {
+      this.tone(640, 0.032, 'triangle', 0.06, 0, 420);
+      this.noiseBurst(0.028, 'highpass', 1800, 3200, 0.05, 0, 1.4);
+    } else {
+      this.tone(150, 0.04, 'sine', 0.065, 0, 95);
+    }
+  }
+
+  playRunCompleted(runs = 1) {
+    const pitch = 520 + Math.min(3, runs) * 90;
+    this.tone(pitch, 0.065, 'triangle', 0.045, 0, pitch * 1.15);
+  }
+
+  playThrowAndStumpHit(isRunOut: boolean) {
+    this.noiseBurst(0.11, 'bandpass', 700, 1500, 0.05, 0, 1.2);
+    if (isRunOut) {
+      this.playWicket();
+    } else {
+      this.tone(240, 0.05, 'sine', 0.05, 0.08, 160);
+    }
   }
 
   /**

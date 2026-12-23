@@ -40,6 +40,7 @@ interface TopHudBarProps {
   franchiseShortCode?: string;
   franchiseAccentHex?: string;
   rightActions?: React.ReactNode;
+  compact?: boolean;
 }
 
 export const TopHudBar: React.FC<TopHudBarProps> = ({
@@ -50,6 +51,7 @@ export const TopHudBar: React.FC<TopHudBarProps> = ({
   franchiseShortCode,
   franchiseAccentHex,
   rightActions,
+  compact = false,
 }) => {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -90,19 +92,29 @@ export const TopHudBar: React.FC<TopHudBarProps> = ({
     <>
       <header
         aria-label="Broadcast Resource Bar"
-        className="shrink-0 z-30 border-b border-white/[0.07] bg-[#0A0F1E]/90 backdrop-blur-md px-2.5 py-2 sm:px-6"
+        className={`shrink-0 z-30 border-b border-blue-400/15 bg-[#090817]/92 backdrop-blur-md flex items-center ${
+          compact ? 'h-[40px] px-2.5 sm:px-3' : 'h-[44px] px-2.5 sm:px-5'
+        }`}
       >
-        <div className="mx-auto flex max-w-[1340px] flex-wrap items-center justify-between gap-1.5 sm:gap-2">
-          {/* Left: Minimal Mode / Franchise Pill */}
-          <div className="flex items-center gap-1.5 min-w-0 max-w-full">
-            <div className="neu-pill inline-flex items-center gap-1.5 sm:gap-2 px-2 sm:px-3 py-1.5 text-xs min-w-0">
+        <div
+          className={`mx-auto flex w-full flex-nowrap items-center justify-between gap-2 min-w-0 ${
+            compact ? 'max-w-none' : 'max-w-[1280px]'
+          }`}
+        >
+          {/* Left: Crest + Brand + Active Save / Career Pill */}
+          <div className="flex flex-nowrap items-center gap-1.5 sm:gap-2 min-w-0">
+            <div
+              className={`neu-pill inline-flex items-center gap-1.5 sm:gap-2 text-xs min-w-0 ${
+                compact ? 'h-[28px] px-2' : 'h-[30px] px-2 sm:px-3'
+              }`}
+            >
               <BrandLogo
-                className="h-5 w-5 rounded-md object-cover shrink-0 border border-[#F5B82E]/40"
+                className="h-4 w-4 sm:h-5 sm:w-5 rounded-md object-cover shrink-0 border border-[#F5B82E]/45"
                 alt="My Auction Squad"
               />
               {franchiseShortCode && (
                 <span
-                  className="inline-flex h-5 items-center justify-center rounded-full px-1.5 font-display text-[10px] sm:text-[11px] font-extrabold text-white shrink-0"
+                  className="inline-flex h-4 sm:h-5 items-center justify-center rounded-full px-1.5 font-display text-[10px] font-extrabold text-white shrink-0"
                   style={{
                     backgroundColor: franchiseAccentHex ?? '#1D4ED8',
                   }}
@@ -110,26 +122,36 @@ export const TopHudBar: React.FC<TopHudBarProps> = ({
                   {franchiseShortCode}
                 </span>
               )}
-              <span className="font-display text-[11px] sm:text-sm font-extrabold tracking-wide gold-metallic-text whitespace-nowrap shrink-0">
+              <span
+                className={`font-display font-extrabold tracking-wide gold-metallic-text whitespace-nowrap shrink-0 ${
+                  compact ? 'text-[11px] sm:text-xs' : 'text-[11px] sm:text-sm'
+                }`}
+              >
                 MY AUCTION SQUAD
               </span>
-              <span className="text-slate-600 shrink-0 hidden xs:inline sm:inline" aria-hidden="true">
-                ·
-              </span>
-              <span className="truncate max-w-[78px] sm:max-w-xs text-[10px] sm:text-xs font-semibold text-slate-200">
-                {roomBadge}
-              </span>
+              {!compact && (
+                <>
+                  <span className="text-slate-600 shrink-0" aria-hidden="true">
+                    ·
+                  </span>
+                  <span className="truncate max-w-[125px] sm:max-w-[260px] md:max-w-xs font-mono-num text-[10px] sm:text-[11px] font-semibold text-sky-200">
+                    {roomBadge}
+                  </span>
+                </>
+              )}
             </div>
           </div>
 
-          {/* Right: Purse + Squad + Optional Actions + History Trophy + Mute + Settings + Menu */}
-          <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+          {/* Right: Purse + Squad + Optional Actions + Achievements Trophy + Mute + Settings + Menu */}
+          <div className="flex flex-nowrap items-center gap-1.5 shrink-0">
             {purseRemainingCr !== undefined && (
               <div
                 aria-label="Purse Balance"
-                className="neu-pill inline-flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1.5 text-[11px] sm:text-xs"
+                className={`neu-pill inline-flex items-center gap-1 px-2 sm:px-2.5 text-[11px] whitespace-nowrap shrink-0 ${
+                  compact ? 'h-[28px]' : 'h-[30px]'
+                }`}
               >
-                <span className="text-[11px] font-medium text-slate-400 hidden sm:inline">
+                <span className="text-[10px] font-medium text-slate-400 hidden md:inline">
                   Purse
                 </span>
                 <span className="font-mono-num font-bold text-[#F5B82E] tabular-nums">
@@ -141,9 +163,11 @@ export const TopHudBar: React.FC<TopHudBarProps> = ({
             {squadCount !== undefined && maxSquadSize !== undefined && (
               <div
                 aria-label="Squad Count"
-                className="neu-pill inline-flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1.5 text-[11px] sm:text-xs"
+                className={`neu-pill inline-flex items-center gap-1 px-2 sm:px-2.5 text-[11px] whitespace-nowrap shrink-0 ${
+                  compact ? 'h-[28px]' : 'h-[30px]'
+                }`}
               >
-                <span className="text-[11px] font-medium text-slate-400 hidden sm:inline">
+                <span className="text-[10px] font-medium text-slate-400 hidden md:inline">
                   Squad
                 </span>
                 <span className="font-mono-num font-bold text-[#00E5FF] tabular-nums">
@@ -157,16 +181,16 @@ export const TopHudBar: React.FC<TopHudBarProps> = ({
             <button
               type="button"
               onClick={handleOpenHistory}
-              aria-label="Open League History"
-              title="League History"
-              className="relative neu-pill neu-press inline-flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center text-[#F5B82E] hover:border-[#F5B82E]/60"
+              aria-label="Open League History and Achievements"
+              title="Achievements & League History"
+              className={`relative neu-pill neu-press inline-flex items-center justify-center text-[#F5B82E] hover:border-[#F5B82E]/60 shrink-0 ${
+                compact ? 'h-7 w-7' : 'h-8 w-8'
+              }`}
             >
-              <Trophy className="h-4 w-4" />
-              {seasons.length > 0 && (
-                <span className="absolute -top-1 -right-1 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#F5B82E] px-1 font-mono-num text-[9px] font-extrabold text-[#090D1A]">
-                  {seasons.length}
-                </span>
-              )}
+              <Trophy className="h-3.5 w-3.5" />
+              <span className="absolute -top-1 -right-1 inline-flex h-3.5 min-w-[14px] items-center justify-center rounded-full bg-[#F5B82E] px-0.5 font-mono-num text-[8px] font-extrabold text-[#070812]">
+                {seasons.length}
+              </span>
             </button>
 
             <button
@@ -174,12 +198,14 @@ export const TopHudBar: React.FC<TopHudBarProps> = ({
               onClick={toggleQuickMute}
               aria-label={isMuted ? 'Unmute audio [M]' : 'Mute audio [M]'}
               title={isMuted ? 'Unmute [M]' : 'Mute [M]'}
-              className="neu-pill neu-press inline-flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center text-slate-200 hover:border-[#00E5FF]/50"
+              className={`neu-pill neu-press inline-flex items-center justify-center text-slate-200 hover:border-[#00E5FF]/50 shrink-0 ${
+                compact ? 'h-7 w-7' : 'h-8 w-8'
+              }`}
             >
               {isMuted ? (
-                <VolumeX className="h-4 w-4 text-rose-400" />
+                <VolumeX className="h-3.5 w-3.5 text-rose-400" />
               ) : (
-                <Volume2 className="h-4 w-4 text-[#00E5FF]" />
+                <Volume2 className="h-3.5 w-3.5 text-[#00E5FF]" />
               )}
             </button>
 
@@ -192,12 +218,14 @@ export const TopHudBar: React.FC<TopHudBarProps> = ({
               }}
               aria-label="Open Arcade Settings"
               title="Settings"
-              className="neu-pill neu-press inline-flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center text-slate-200 hover:border-[#F5B82E]/60 hover:text-[#F5B82E]"
+              className={`neu-pill neu-press inline-flex items-center justify-center text-slate-200 hover:border-[#F5B82E]/60 hover:text-[#F5B82E] shrink-0 ${
+                compact ? 'h-7 w-7' : 'h-8 w-8'
+              }`}
             >
-              <Settings className="h-4 w-4" />
+              <Settings className="h-3.5 w-3.5" />
             </button>
 
-            <div className="relative">
+            <div className="relative shrink-0">
               <button
                 type="button"
                 aria-label="Open Game Menu"
@@ -207,9 +235,11 @@ export const TopHudBar: React.FC<TopHudBarProps> = ({
                   soundEngine.playButtonTouch();
                   setMenuOpen((v) => !v);
                 }}
-                className="neu-pill neu-press inline-flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center text-slate-200 hover:border-[#00E5FF]/60 hover:text-[#00E5FF]"
+                className={`neu-pill neu-press inline-flex items-center justify-center text-slate-200 hover:border-[#00E5FF]/60 hover:text-[#00E5FF] ${
+                  compact ? 'h-7 w-7' : 'h-8 w-8'
+                }`}
               >
-                <MoreVertical className="h-4 w-4" />
+                <MoreVertical className="h-3.5 w-3.5" />
               </button>
 
               {menuOpen && (
@@ -479,7 +509,7 @@ export const ArcadeSettingsModal: React.FC<ArcadeSettingsModalProps> = ({
                     </span>
                   </div>
                   <div className="flex items-center gap-1 rounded-full bg-[#090D1A] p-0.5 border border-white/10">
-                    {(['NORMAL', 'FAST'] as const).map((sp) => (
+                    {(['0.50X', '0.75X'] as const).map((sp) => (
                       <button
                         key={sp}
                         type="button"
@@ -487,13 +517,13 @@ export const ArcadeSettingsModal: React.FC<ArcadeSettingsModalProps> = ({
                         onClick={() => handleSpeedChange(sp)}
                         className={`rounded-full px-2.5 py-0.5 text-[10px] font-extrabold ${
                           audioSettings.simSpeed === sp
-                            ? sp === 'FAST'
+                            ? sp === '0.75X'
                               ? 'bg-[#F5B82E] text-[#090D1A]'
                               : 'bg-[#00E5FF] text-[#090D1A]'
                             : 'text-slate-400 hover:text-white'
                         }`}
                       >
-                        {sp === 'NORMAL' ? 'Normal' : 'Fast'}
+                        {sp === '0.50X' ? '0.50x' : '0.75x'}
                       </button>
                     ))}
                   </div>
@@ -588,6 +618,7 @@ interface BottomNavDockProps {
   activeTab: DockTabId;
   onSelectTab: (tab: DockTabId) => void;
   disabledTabs?: DockTabId[];
+  compact?: boolean;
 }
 
 const DOCK_ITEMS: Array<{
@@ -606,13 +637,22 @@ export const BottomNavDock: React.FC<BottomNavDockProps> = ({
   activeTab,
   onSelectTab,
   disabledTabs = [],
+  compact = false,
 }) => {
   return (
     <nav
       aria-label="Primary Game Navigation Dock"
-      className="shrink-0 z-30 px-3 pb-2.5 pt-1.5 flex justify-center bg-gradient-to-t from-[#0A0F1E] via-[#0A0F1E]/95 to-transparent"
+      className={`shrink-0 z-30 flex justify-center items-center bg-gradient-to-t from-[#070812] via-[#070812]/95 to-transparent ${
+        compact ? 'h-[38px] px-3 py-0.5 border-t border-blue-400/10' : 'px-3 pb-2.5 pt-1.5'
+      }`}
     >
-      <div className="neu-pill flex items-center gap-1 sm:gap-2 px-2 py-1.5 bg-[#0E1528]/95 backdrop-blur-md">
+      <div
+        className={`neu-pill flex items-center bg-[#120D24]/95 backdrop-blur-md ${
+          compact
+            ? 'h-[30px] w-full max-w-[740px] justify-center gap-1 px-1.5 py-0.5'
+            : 'gap-1 sm:gap-2 px-2 py-1.5'
+        }`}
+      >
         {DOCK_ITEMS.map(({ id, label, Icon }) => {
           const isActive = activeTab === id;
           const isDisabled = disabledTabs.includes(id);
@@ -632,20 +672,26 @@ export const BottomNavDock: React.FC<BottomNavDockProps> = ({
                   ? `${label} unlocks after the Auction concludes`
                   : label
               }
-              className={`relative neu-press flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-bold tracking-wider whitespace-nowrap shrink-0 transition-all ${
+              className={`relative neu-press flex items-center justify-center gap-1.5 rounded-full font-bold tracking-wider whitespace-nowrap transition-all ${
+                compact
+                  ? 'flex-1 max-w-[140px] px-2 py-1 text-[10px]'
+                  : 'shrink-0 px-3 py-1.5 text-[11px]'
+              } ${
                 isDisabled
                   ? 'text-slate-600 cursor-not-allowed'
                   : isActive
-                    ? 'bg-[#16213E] text-[#00E5FF] shadow-[inset_2px_2px_6px_#060913]'
+                    ? 'bg-[#221542] text-[#F5B82E] shadow-[inset_2px_2px_6px_#05040D]'
                     : 'text-slate-400 hover:text-slate-100'
               }`}
             >
-              <Icon className="h-3.5 w-3.5 shrink-0" />
+              <Icon className="h-3 w-3 sm:h-3.5 sm:w-3.5 shrink-0" />
               <span className="hidden xs:inline sm:inline">{label}</span>
               {isActive && (
                 <span
                   aria-hidden="true"
-                  className="absolute bottom-0.5 left-1/2 -translate-x-1/2 h-[2.5px] w-7 rounded-full bg-[#00E5FF] shadow-[0_0_8px_#00E5FF]"
+                  className={`absolute bottom-0.5 left-1/2 -translate-x-1/2 rounded-full bg-[#F5B82E] shadow-[0_0_8px_#F5B82E] ${
+                    compact ? 'h-[2px] w-6' : 'h-[2.5px] w-7'
+                  }`}
                 />
               )}
             </button>

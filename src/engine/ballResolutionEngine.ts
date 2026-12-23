@@ -1,11 +1,18 @@
 import {
   BowlingStyle,
+  DeliveryType,
   DifficultyLevel,
+  GameModeId,
   HiddenEngine,
+  PaceDeliveryType,
   PitchProfile,
   Player,
+  PlayerAttributes,
   PlayerRole,
   PublicStats,
+  RankTierCode,
+  ShotIntent,
+  SpinDeliveryType,
 } from './types';
 
 export type DeliveryOutcome = '0' | '1' | '2' | '3' | '4' | '6' | 'W';
@@ -14,7 +21,211 @@ export type MatchPhase = 'PP' | 'MID' | 'DEATH';
 
 export type PitchType = 'BOWLER_FRIENDLY' | 'BALANCED' | 'BATTING_PARADISE';
 
-export type RankTier = 'S' | 'A' | 'B' | 'C' | 'NONE';
+export type RankTier = RankTierCode | 'NONE';
+
+export type NormalizedDifficulty = 'CASUAL' | 'PRO' | 'HARD' | 'HARDCORE';
+
+export function normalizeDifficulty(
+  difficulty?: DifficultyLevel | null,
+): NormalizedDifficulty {
+  if (difficulty === 'CASUAL') return 'CASUAL';
+  if (difficulty === 'HARD') return 'HARD';
+  if (
+    difficulty === 'HARDCORE' ||
+    difficulty === 'LEGEND' ||
+    difficulty === 'INDIAN_LEVEL'
+  ) {
+    return 'HARDCORE';
+  }
+  return 'PRO';
+}
+
+export interface InteractiveDeliveryOption {
+  id: DeliveryType;
+  style: BowlingStyle;
+  label: string;
+  shortLabel: string;
+  hint: string;
+  wicketDelta: number;
+  dotDelta: number;
+  boundarySuppress: number;
+  preferredPitchAttr: 'spinTurn' | 'paceBounce' | 'battingFlatness';
+}
+
+export const PACE_DELIVERY_OPTIONS: readonly InteractiveDeliveryOption[] = [
+  {
+    id: 'OUTSWINGER',
+    style: 'PACE',
+    label: 'Outswinger',
+    shortLabel: 'Outswing',
+    hint: 'Outside off seam edge',
+    wicketDelta: 0.032,
+    dotDelta: 0.055,
+    boundarySuppress: 0.04,
+    preferredPitchAttr: 'paceBounce',
+  },
+  {
+    id: 'INSWINGER',
+    style: 'PACE',
+    label: 'Inswinger',
+    shortLabel: 'Inswing',
+    hint: 'LBW / Bowled threat',
+    wicketDelta: 0.036,
+    dotDelta: 0.045,
+    boundarySuppress: 0.035,
+    preferredPitchAttr: 'paceBounce',
+  },
+  {
+    id: 'YORKER',
+    style: 'PACE',
+    label: 'Toe-Crushing Yorker',
+    shortLabel: 'Yorker',
+    hint: 'Death-over boundary killer',
+    wicketDelta: 0.035,
+    dotDelta: 0.075,
+    boundarySuppress: 0.09,
+    preferredPitchAttr: 'battingFlatness',
+  },
+  {
+    id: 'BOUNCER',
+    style: 'PACE',
+    label: 'Steep Bouncer',
+    shortLabel: 'Bouncer',
+    hint: 'Top-edge trap on bounce',
+    wicketDelta: 0.03,
+    dotDelta: 0.06,
+    boundarySuppress: 0.045,
+    preferredPitchAttr: 'paceBounce',
+  },
+  {
+    id: 'OFF_CUTTER',
+    style: 'PACE',
+    label: 'Slower Off-Cutter',
+    shortLabel: 'Off-Cutter',
+    hint: 'Grips & deceives hitters',
+    wicketDelta: 0.025,
+    dotDelta: 0.068,
+    boundarySuppress: 0.07,
+    preferredPitchAttr: 'spinTurn',
+  },
+  {
+    id: 'KNUCKLE_BALL',
+    style: 'PACE',
+    label: 'Knuckle Ball',
+    shortLabel: 'Knuckle',
+    hint: 'Dipping change of pace',
+    wicketDelta: 0.028,
+    dotDelta: 0.065,
+    boundarySuppress: 0.075,
+    preferredPitchAttr: 'battingFlatness',
+  },
+] as const;
+
+export const SPIN_DELIVERY_OPTIONS: readonly InteractiveDeliveryOption[] = [
+  {
+    id: 'STOCK_SPIN',
+    style: 'SPIN',
+    label: 'Off / Leg-Break',
+    shortLabel: 'Stock Spin',
+    hint: 'Sharp turn off rough',
+    wicketDelta: 0.026,
+    dotDelta: 0.065,
+    boundarySuppress: 0.055,
+    preferredPitchAttr: 'spinTurn',
+  },
+  {
+    id: 'GOOGLY_DOOSRA',
+    style: 'SPIN',
+    label: 'Googly / Doosra',
+    shortLabel: 'Googly',
+    hint: 'Wrong-un deceives batters',
+    wicketDelta: 0.042,
+    dotDelta: 0.05,
+    boundarySuppress: 0.05,
+    preferredPitchAttr: 'spinTurn',
+  },
+  {
+    id: 'CARROM_BALL',
+    style: 'SPIN',
+    label: 'Carrom Ball',
+    shortLabel: 'Carrom',
+    hint: 'Flicked mystery break',
+    wicketDelta: 0.034,
+    dotDelta: 0.062,
+    boundarySuppress: 0.06,
+    preferredPitchAttr: 'spinTurn',
+  },
+  {
+    id: 'ARM_BALL',
+    style: 'SPIN',
+    label: 'Arm Ball',
+    shortLabel: 'Arm Ball',
+    hint: 'Skids straight on for LBW',
+    wicketDelta: 0.032,
+    dotDelta: 0.068,
+    boundarySuppress: 0.055,
+    preferredPitchAttr: 'battingFlatness',
+  },
+  {
+    id: 'FLIGHTED',
+    style: 'SPIN',
+    label: 'Flighted Toss-Up',
+    shortLabel: 'Flighted',
+    hint: 'Tempts lofted catch',
+    wicketDelta: 0.048,
+    dotDelta: 0.02,
+    boundarySuppress: 0.02,
+    preferredPitchAttr: 'spinTurn',
+  },
+  {
+    id: 'FLAT_DART',
+    style: 'SPIN',
+    label: 'Flat Stump Dart',
+    shortLabel: 'Flat Dart',
+    hint: 'Stifles boundaries',
+    wicketDelta: 0.015,
+    dotDelta: 0.09,
+    boundarySuppress: 0.095,
+    preferredPitchAttr: 'battingFlatness',
+  },
+] as const;
+
+export const SHOT_INTENT_OPTIONS: ReadonlyArray<{
+  id: ShotIntent;
+  label: string;
+  shortLabel: string;
+  hint: string;
+}> = [
+  { id: 'DEFEND', label: 'Defend (0)', shortLabel: 'DEFEND', hint: '+Set Meter' },
+  { id: 'SINGLE', label: 'Single (1)', shortLabel: '1 RUN', hint: 'Safe Rotate' },
+  { id: 'DOUBLE', label: 'Double (2)', shortLabel: '2 RUNS', hint: 'Gap Push' },
+  { id: 'FOUR', label: 'Boundary (4)', shortLabel: 'FOUR (4)', hint: 'Drive / Cut' },
+  { id: 'SIX', label: 'Lofted Six (6)', shortLabel: 'SIX (6)', hint: 'High Risk' },
+  { id: 'SUPER_HIT', label: 'Super Hit', shortLabel: 'SUPER HIT', hint: '+45% Power' },
+];
+
+export function getAllowedDeliveriesForBowler(bowler: {
+  name?: string;
+  bowlingStyle?: BowlingStyle;
+  abilities?: string[];
+}): readonly InteractiveDeliveryOption[] {
+  const style =
+    bowler.bowlingStyle ??
+    inferBowlingStyle({
+      name: bowler.name ?? '',
+      role: 'BOWL',
+      abilities: bowler.abilities ?? [],
+    });
+  return style === 'SPIN' ? SPIN_DELIVERY_OPTIONS : PACE_DELIVERY_OPTIONS;
+}
+
+export function isPaceDelivery(d: DeliveryType): d is PaceDeliveryType {
+  return PACE_DELIVERY_OPTIONS.some((o) => o.id === d);
+}
+
+export function isSpinDelivery(d: DeliveryType): d is SpinDeliveryType {
+  return SPIN_DELIVERY_OPTIONS.some((o) => o.id === d);
+}
 
 export type OutcomeProbabilities = Record<DeliveryOutcome, number>;
 
@@ -62,8 +273,14 @@ export interface EnginePlayerInput {
   bowlingStyle?: BowlingStyle;
   basePriceCr?: number;
   abilities?: string[];
+  abilityTag?: string | null;
+  attributes?: PlayerAttributes;
+  rank?: RankTierCode;
+  rankTier?: RankTierCode;
   rankTitle?: string;
+  ovr?: number;
   publicStats?: EnginePlayerStatsInput;
+  base2026Stats?: EnginePlayerStatsInput;
   hiddenEngine?: Partial<HiddenEngine>;
   // Optional flat raw fields
   MAT?: number;
@@ -110,8 +327,22 @@ export interface MatchDeliveryContext {
   pitch?: PitchProfile;
   /** Active AI difficulty tier */
   difficulty?: DifficultyLevel;
-  /** Which side (if any) belongs to AI vs User for HARD / INDIAN_LEVEL clutch & edge balancing */
+  /** Which side (if any) belongs to AI vs User for HARD / LEGEND clutch & edge balancing */
   aiAdvantageSide?: 'BAT' | 'BOWL' | null;
+  /** Interactive User Batting Intent */
+  shotIntent?: ShotIntent;
+  /** Interactive User or AI Delivery Selection */
+  deliveryType?: DeliveryType;
+  /** Striker Set / Confidence Meter (0..100) */
+  batterSetMeter?: number;
+  /** Timing window quality (0..1) */
+  timingQuality?: number;
+  /** True when batter activates once-per-innings SUPER HIT */
+  superHitActive?: boolean;
+  /** Mean-reverting seasonal form factor for batting team (default 1.0) */
+  batFormFactor?: number;
+  /** Mean-reverting seasonal form factor for bowling team (default 1.0) */
+  bowlFormFactor?: number;
 }
 
 export interface ActiveRankTitleResolution {
@@ -201,7 +432,8 @@ interface ResolvedRawStats {
 
 function extractRawStats(player: EnginePlayerInput | Player): ResolvedRawStats {
   const role = normalizeRole((player as EnginePlayerInput).ROLE ?? player.role);
-  const ps: EnginePlayerStatsInput = player.publicStats ?? {};
+  const ps: EnginePlayerStatsInput =
+    player.publicStats ?? (player as EnginePlayerInput).base2026Stats ?? {};
   const flat = player as EnginePlayerInput;
 
   const matches = Math.max(1, ps.matches ?? ps.MAT ?? flat.MAT ?? 1);
@@ -517,7 +749,7 @@ const CANONICAL_TITLE_BY_NAME: Record<string, { title: string; tier: RankTier }>
   'shashank singh': { title: 'Final Boss', tier: 'B' },
 };
 
-const KNOWN_TITLE_TIERS: Array<{ title: string; tier: RankTier }> = [
+export const OFFICIAL_TITLE_TIERS: Array<{ title: string; tier: 'S' | 'A' | 'B' }> = [
   // Rank S
   { title: 'Captain Cool', tier: 'S' },
   { title: 'The MVP', tier: 'S' },
@@ -554,11 +786,11 @@ const KNOWN_TITLE_TIERS: Array<{ title: string; tier: RankTier }> = [
   { title: 'The X-Factor', tier: 'B' },
   { title: 'Endgame Expert', tier: 'B' },
   { title: 'Final Boss', tier: 'B' },
-  // Rank C
-  { title: 'Underrated Artist — Batter', tier: 'C' },
-  { title: 'Underrated Artist — Bowler', tier: 'C' },
-  { title: 'Underrated Artist', tier: 'C' },
 ];
+
+export const OFFICIAL_ABILITY_TITLE_SET = new Set(
+  OFFICIAL_TITLE_TIERS.map((t) => t.title.toLowerCase()),
+);
 
 const TIER_PRIORITY: Record<RankTier, number> = {
   S: 4,
@@ -568,24 +800,32 @@ const TIER_PRIORITY: Record<RankTier, number> = {
   NONE: 0,
 };
 
-function inferRankTitleFromAbilities(
+export function getOfficialAbilityTag(
   player: EnginePlayerInput | Player,
-  side: 'BAT' | 'BOWL',
-): { title: string | null; tier: RankTier } {
-  const candidates: Array<{ title: string; tier: RankTier }> = [];
+): { title: string; tier: 'S' | 'A' | 'B' } | null {
+  if ((player as Player).isRookie) return null;
+  const candidates: Array<{ title: string; tier: 'S' | 'A' | 'B' }> = [];
   const lowerName = player.name.trim().toLowerCase();
+
+  const explicitAbilityTag = (player as EnginePlayerInput).abilityTag;
+  if (explicitAbilityTag) {
+    const exact = OFFICIAL_TITLE_TIERS.find(
+      (t) => t.title.toLowerCase() === explicitAbilityTag.trim().toLowerCase(),
+    );
+    if (exact) candidates.push(exact);
+  }
 
   const explicitRankTitle = (player as EnginePlayerInput).rankTitle;
   if (explicitRankTitle) {
-    const exact = KNOWN_TITLE_TIERS.find(
+    const exact = OFFICIAL_TITLE_TIERS.find(
       (t) => t.title.toLowerCase() === explicitRankTitle.trim().toLowerCase(),
     );
     if (exact) candidates.push(exact);
   }
 
   for (const ab of player.abilities ?? []) {
-    const abLower = ab.toLowerCase();
-    for (const kt of KNOWN_TITLE_TIERS) {
+    const abLower = ab.trim().toLowerCase();
+    for (const kt of OFFICIAL_TITLE_TIERS) {
       if (abLower === kt.title.toLowerCase() || abLower.includes(kt.title.toLowerCase())) {
         candidates.push(kt);
       }
@@ -593,77 +833,185 @@ function inferRankTitleFromAbilities(
   }
 
   const canonical = CANONICAL_TITLE_BY_NAME[lowerName];
-  if (canonical) {
-    candidates.push(canonical);
+  if (canonical && (canonical.tier === 'S' || canonical.tier === 'A' || canonical.tier === 'B')) {
+    candidates.push({ title: canonical.title, tier: canonical.tier });
   }
 
-  // Fallback mapping from players.json ability descriptors
-  const abJoined = (player.abilities ?? []).join(' | ').toLowerCase();
-  const s = extractRawStats(player);
+  if (candidates.length === 0) return null;
+  candidates.sort((a, b) => TIER_PRIORITY[b.tier] - TIER_PRIORITY[a.tier]);
+  return candidates[0];
+}
 
-  if (candidates.length === 0) {
-    if (side === 'BAT') {
-      if (abJoined.includes('spin crusher') || abJoined.includes('spin enforcer')) {
-        candidates.push({ title: 'Spin Assassin', tier: 'B' });
-      } else if (abJoined.includes('pull-shot') || abJoined.includes('high strike-rate')) {
-        candidates.push({ title: 'Pace Punisher', tier: 'B' });
-      } else if (
-        abJoined.includes('death overs power') ||
-        abJoined.includes('clutch finisher') ||
-        abJoined.includes('lower-order six')
-      ) {
-        candidates.push({ title: 'Endgame Expert', tier: 'B' });
-      } else if (
-        abJoined.includes('explosive boundary') ||
-        abJoined.includes('power-hitting') ||
-        abJoined.includes('boundary magnet')
-      ) {
-        candidates.push({ title: 'Big Hitter', tier: 'B' });
-      } else if (
-        abJoined.includes('anchor') ||
-        abJoined.includes('proven run-scorer') ||
-        abJoined.includes('chase master')
-      ) {
-        candidates.push({ title: 'The Anchor', tier: 'B' });
-      } else if (abJoined.includes('no.3') || abJoined.includes('middle-over accelerator')) {
-        candidates.push({ title: 'Strike Rotator', tier: 'B' });
-      } else if (
-        s.role !== 'BOWL' &&
-        (s.basePriceCr <= 1.0 || s.matches < 30)
-      ) {
-        candidates.push({ title: 'Underrated Artist — Batter', tier: 'C' });
-      }
-    } else {
-      if (abJoined.includes('mystery') || abJoined.includes('googly')) {
-        candidates.push({ title: 'Mystic Mystery', tier: 'B' });
-      } else if (
-        abJoined.includes('death yorker') ||
-        abJoined.includes('death/middle') ||
-        abJoined.includes('slower-ball')
-      ) {
-        candidates.push({ title: 'Death X Specialist', tier: 'B' });
-      } else if (abJoined.includes('powerplay strike')) {
-        candidates.push({ title: 'Swing Phantom', tier: 'B' });
-      } else if (
-        abJoined.includes('strike wicket-taker') ||
-        abJoined.includes('genuine wicket-taking')
-      ) {
-        candidates.push({ title: 'Golden Arm', tier: 'B' });
-      } else if (
-        s.role === 'BOWL' &&
-        (s.basePriceCr <= 1.0 || s.matches < 30)
-      ) {
-        candidates.push({ title: 'Underrated Artist — Bowler', tier: 'C' });
+export function hasOfficialAbilityTag(player: EnginePlayerInput | Player): boolean {
+  return getOfficialAbilityTag(player) !== null;
+}
+
+export function getMaxAbilityTaggedPlayers(
+  modeId?: GameModeId | string,
+  difficulty?: DifficultyLevel | null,
+): number {
+  const normDiff = normalizeDifficulty(difficulty);
+  if (normDiff === 'HARD' || normDiff === 'HARDCORE' || modeId === 'SUPER_REALISTIC') {
+    return 5;
+  }
+  return 6;
+}
+
+export function countAbilityTaggedPlayers(
+  players: Array<EnginePlayerInput | Player>,
+): number {
+  let count = 0;
+  for (const p of players) {
+    if (hasOfficialAbilityTag(p)) count += 1;
+  }
+  return count;
+}
+
+function inferRankTitleFromAbilities(
+  player: EnginePlayerInput | Player,
+  _side: 'BAT' | 'BOWL',
+): { title: string | null; tier: RankTier } {
+  const official = getOfficialAbilityTag(player);
+  if (!official) {
+    return { title: null, tier: 'NONE' };
+  }
+  return official;
+}
+
+export function computeUnifiedPlayerAttributes(
+  player: EnginePlayerInput | Player,
+): PlayerAttributes {
+  const existing = (player as EnginePlayerInput).attributes;
+  if (
+    existing &&
+    typeof existing.consistency === 'number' &&
+    typeof existing.strikeTempo === 'number' &&
+    typeof existing.boundaryHit === 'number'
+  ) {
+    return {
+      consistency: Math.round(clamp(existing.consistency, 0, 100)),
+      strikeTempo: Math.round(clamp(existing.strikeTempo, 0, 100)),
+      boundaryHit: Math.round(clamp(existing.boundaryHit, 0, 100)),
+    };
+  }
+
+  const role = normalizeRole((player as EnginePlayerInput).ROLE ?? player.role);
+  const batProfile = calculateBatterBaseScore(player);
+  const bowlProfile = calculateBowlerBaseScore(player);
+
+  if (role === 'BOWL') {
+    return {
+      consistency: Math.round(clamp(bowlProfile.B_ctrl * 0.5 + bowlProfile.B_econ * 0.5, 15, 99)),
+      strikeTempo: Math.round(clamp(bowlProfile.B_wkt, 15, 99)),
+      boundaryHit: Math.round(clamp(batProfile.A_hit * 0.55 + bowlProfile.BowlBase * 0.35, 15, 95)),
+    };
+  }
+  if (role === 'AR') {
+    return {
+      consistency: Math.round(clamp(batProfile.A_avg * 0.55 + bowlProfile.B_ctrl * 0.45, 15, 99)),
+      strikeTempo: Math.round(clamp(batProfile.A_sr * 0.6 + bowlProfile.B_wkt * 0.4, 15, 99)),
+      boundaryHit: Math.round(clamp(batProfile.A_hit * 0.75 + bowlProfile.BowlBase * 0.25, 15, 99)),
+    };
+  }
+  return {
+    consistency: Math.round(clamp(batProfile.A_avg, 15, 99)),
+    strikeTempo: Math.round(clamp(batProfile.A_sr, 15, 99)),
+    boundaryHit: Math.round(clamp(batProfile.A_hit, 15, 99)),
+  };
+}
+
+export function getPlayerRankProfile(player: EnginePlayerInput | Player): {
+  rankTier: RankTierCode;
+  rankTitle: string;
+  ovr: number;
+} {
+  const role = normalizeRole((player as EnginePlayerInput).ROLE ?? player.role);
+  const batProfile = calculateBatterBaseScore(player);
+  const bowlProfile = calculateBowlerBaseScore(player);
+
+  const explicitTier =
+    (player as Player).rank ?? (player as Player).rankTier;
+  const isRookie = Boolean((player as Player).isRookie);
+  const official = getOfficialAbilityTag(player);
+
+  let rawScore = batProfile.BatBase;
+  if (role === 'BOWL') {
+    rawScore = bowlProfile.BowlBase;
+  } else if (role === 'AR') {
+    rawScore = Math.max(
+      batProfile.BatBase * 0.55 + bowlProfile.BowlBase * 0.45,
+      Math.max(batProfile.BatBase, bowlProfile.BowlBase) * 0.9,
+    );
+  }
+
+  const basePriceBoost = Math.min(8, ((player.basePriceCr ?? 0.5) - 0.2) * 3.5);
+  let tier: RankTierCode =
+    explicitTier ??
+    (official
+      ? official.tier
+      : rawScore >= 72
+        ? 'B'
+        : 'C');
+
+  if (isRookie) {
+    tier = 'C';
+  }
+
+  const explicitOvr = (player as Player).ovr;
+  let ovr =
+    typeof explicitOvr === 'number' && explicitOvr >= 60 && explicitOvr <= 99
+      ? Math.round(explicitOvr)
+      : Math.round(clamp(rawScore * 0.85 + 10 + basePriceBoost, 60, 99));
+
+  if (tier === 'S') ovr = Math.round(clamp(Math.max(92, ovr), 92, 99));
+  else if (tier === 'A') ovr = Math.round(clamp(Math.max(85, ovr), 85, 91));
+  else if (tier === 'B') ovr = Math.round(clamp(ovr, 78, 84));
+  else if (isRookie) ovr = Math.round(clamp(ovr, 60, 72));
+  else ovr = Math.round(clamp(ovr, 64, 77));
+
+  return {
+    rankTier: tier,
+    rankTitle: official?.title ?? '',
+    ovr,
+  };
+}
+
+export function computeBatterTimingWindow(
+  striker: EnginePlayerInput | Player,
+  bowler: EnginePlayerInput | Player,
+  ctx: MatchDeliveryContext,
+): number {
+  const batProfile = calculateBatterBaseScore(striker);
+  const bowlProfile = calculateBowlerBaseScore(bowler);
+  const setMeter = clamp(ctx.batterSetMeter ?? 25, 0, 100);
+  const pitch = ctx.pitch;
+  const bowlerStyle = inferBowlingStyle(bowler);
+
+  let windowScore = 0.56 + (batProfile.BatBase - bowlProfile.BowlBase) * 0.0028;
+  windowScore += (setMeter / 100) * 0.2;
+
+  if (pitch) {
+    if (bowlerStyle === 'SPIN' && pitch.spinTurn >= 68) {
+      windowScore -= ((pitch.spinTurn - 65) / 100) * 0.28;
+    } else if (bowlerStyle === 'PACE' && pitch.paceBounce >= 72) {
+      windowScore -= ((pitch.paceBounce - 68) / 100) * 0.25;
+    } else if (pitch.battingFlatness >= 78) {
+      windowScore += ((pitch.battingFlatness - 70) / 100) * 0.22;
+    }
+  }
+
+  if (ctx.deliveryType) {
+    const allDel = [...PACE_DELIVERY_OPTIONS, ...SPIN_DELIVERY_OPTIONS];
+    const opt = allDel.find((o) => o.id === ctx.deliveryType);
+    if (opt && pitch) {
+      const attrVal = pitch[opt.preferredPitchAttr];
+      if (attrVal >= 70) {
+        windowScore -= 0.12;
       }
     }
   }
 
-  if (candidates.length === 0) {
-    return { title: null, tier: 'NONE' };
-  }
-
-  candidates.sort((a, b) => TIER_PRIORITY[b.tier] - TIER_PRIORITY[a.tier]);
-  return candidates[0];
+  return clamp(windowScore, 0.22, 0.94);
 }
 
 function classifyBatArchetype(
@@ -1279,45 +1627,6 @@ function evaluateTitleEffects(
     return empty();
   }
 
-  // ---------------- RANK C ----------------
-  if (
-    title === 'Underrated Artist — Batter' ||
-    (title === 'Underrated Artist' && side === 'BAT')
-  ) {
-    if (
-      side === 'BAT' &&
-      (s.basePriceCr <= 1.0 || s.matches < 30) &&
-      effectiveOver20 >= 7
-    ) {
-      return {
-        ...empty(),
-        title: 'Underrated Artist — Batter',
-        tier: 'C',
-        deltas: { '0': -0.04, '1': 0.03, '4': 0.02, W: -0.01 },
-      };
-    }
-    return empty();
-  }
-
-  if (
-    title === 'Underrated Artist — Bowler' ||
-    (title === 'Underrated Artist' && side === 'BOWL')
-  ) {
-    if (
-      side === 'BOWL' &&
-      (s.basePriceCr <= 1.0 || s.matches < 30) &&
-      dotsInCurrentOver >= 1
-    ) {
-      return {
-        ...empty(),
-        title: 'Underrated Artist — Bowler',
-        tier: 'C',
-        deltas: { '0': 0.04, '4': -0.03, '6': -0.02, W: 0.01 },
-      };
-    }
-    return empty();
-  }
-
   return empty();
 }
 
@@ -1472,19 +1781,79 @@ export function resolveDelivery(
     BatEffective *= 0.45; // -55%
   }
 
-  // World Venue Pitch Tactical Modifiers (Chepauk spin, Lord's pace, MCG boundaries, Dubai dew)
+  // World Venue Pitch Tactical Modifiers (2x Pitch Dominance + +20% Specialty Tag Pitch Surge)
   const venuePitch = matchState.pitch;
   const bowlerStyle = inferBowlingStyle(bowler);
   let venuePitchNetShift = 0;
   if (venuePitch) {
-    BatEffective *= venuePitch.batMultiplier;
-    const bowlPitchMult =
-      bowlerStyle === 'SPIN'
-        ? venuePitch.spinMultiplier
+    // Amplify explicit surface DNA physics (2x dominance on Spin turners & Pace green tops)
+    const spinDnaSurge =
+      bowlerStyle === 'SPIN' && (venuePitch.spinTurn ?? 50) >= 70
+        ? 1 + (venuePitch.spinMultiplier - 1) * 1.85
+        : venuePitch.spinMultiplier;
+    const paceDnaSurge =
+      bowlerStyle === 'PACE' && (venuePitch.paceBounce ?? 50) >= 74
+        ? 1 + (venuePitch.paceMultiplier - 1) * 1.85
         : venuePitch.paceMultiplier;
+
+    const batPitchMult =
+      (venuePitch.battingFlatness ?? 65) >= 82
+        ? 1 + (venuePitch.batMultiplier - 1) * 1.35
+        : venuePitch.batMultiplier;
+
+    BatEffective *= batPitchMult;
+    const bowlPitchMult = bowlerStyle === 'SPIN' ? spinDnaSurge : paceDnaSurge;
     BowlEffective *= bowlPitchMult;
 
-    venuePitchNetShift += (venuePitch.batMultiplier - 1.0) * 0.24;
+    // +20% Power / Effectiveness Surge when specialty tag matches active pitch conditions
+    const batTitle = batTitleMeta.title;
+    const bowlTitle = bowlTitleMeta.title;
+    const batMatchesSpinTrack =
+      (venuePitch.spinTurn ?? 50) >= 68 &&
+      (batTitle === 'Spin Assassin' || batTitle === 'Sir Jadeja' || batTitle === 'Surya 360');
+    const batMatchesPaceTrack =
+      (venuePitch.paceBounce ?? 50) >= 74 &&
+      (batTitle === 'Pace Punisher' || batTitle === 'Hitman' || batTitle === 'Mr. 360');
+    const batMatchesFlatTrack =
+      (venuePitch.battingFlatness ?? 65) >= 78 &&
+      (batTitle === 'Run Machine' ||
+        batTitle === 'Universe Boss' ||
+        batTitle === 'Early Sun' ||
+        batTitle === 'Blaze Opener' ||
+        batTitle === 'Big Hitter');
+    if (batMatchesSpinTrack || batMatchesPaceTrack || batMatchesFlatTrack) {
+      BatEffective *= 1.2;
+    }
+
+    const bowlMatchesSpinTrack =
+      bowlerStyle === 'SPIN' &&
+      (venuePitch.spinTurn ?? 50) >= 68 &&
+      (bowlTitle === 'The Magician' ||
+        bowlTitle === 'Mystic Mystery' ||
+        bowlTitle === 'The MVP' ||
+        bowlTitle === 'Sir Jadeja' ||
+        bowlTitle === 'Golden Arm' ||
+        bowlTitle === 'Historic Ace');
+    const bowlMatchesPaceTrack =
+      bowlerStyle === 'PACE' &&
+      (venuePitch.paceBounce ?? 50) >= 74 &&
+      (bowlTitle === 'Boom Boom' ||
+        bowlTitle === 'Swing Phantom' ||
+        bowlTitle === 'Speed Demon' ||
+        bowlTitle === 'Powerplay Knight' ||
+        bowlTitle === 'Yorker King' ||
+        bowlTitle === 'Slinga Malinga');
+    if (bowlMatchesSpinTrack || bowlMatchesPaceTrack) {
+      BowlEffective *= 1.2;
+    }
+
+    venuePitchNetShift += (batPitchMult - 1.0) * 0.28;
+    if (bowlerStyle === 'SPIN' && (venuePitch.spinTurn ?? 50) >= 75) {
+      venuePitchNetShift -= 0.04;
+    } else if (bowlerStyle === 'PACE' && (venuePitch.paceBounce ?? 50) >= 80) {
+      venuePitchNetShift -= 0.035;
+    }
+
     if (venuePitch.dewChasingBonus && (matchState.inningsNumber ?? 1) === 2) {
       // Heavy 2nd-innings dew reduces bowler grip & increases chasing boundary rate
       BatEffective *= 1.07;
@@ -1493,16 +1862,38 @@ export function resolveDelivery(
     }
   }
 
-  // Difficulty Clutch / Edge Multipliers (HARD: +12% clutch in death; INDIAN_LEVEL: +22% AI pressure/luck)
-  const diff = matchState.difficulty ?? 'NORMAL';
+  // Mean-reverting seasonal form factors (prevents snowball dynasty bugs)
+  if (matchState.batFormFactor && matchState.batFormFactor !== 1.0) {
+    BatEffective *= clamp(matchState.batFormFactor, 0.9, 1.1);
+  }
+  if (matchState.bowlFormFactor && matchState.bowlFormFactor !== 1.0) {
+    BowlEffective *= clamp(matchState.bowlFormFactor, 0.9, 1.1);
+  }
+
+  // Interactive Set Meter & Difficulty Scaling (CASUAL / PRO / HARD / HARDCORE)
+  const setMeter = clamp(matchState.batterSetMeter ?? 25, 0, 100);
+  if (matchState.shotIntent || matchState.superHitActive) {
+    BatEffective *= 0.95 + (setMeter / 100) * 0.14;
+  }
+
+  const diff = normalizeDifficulty(matchState.difficulty);
   const aiSide = matchState.aiAdvantageSide ?? null;
-  if (diff === 'HARD' && aiSide) {
+  if (diff === 'CASUAL' && aiSide) {
+    if (aiSide === 'BOWL') {
+      // Forgiving CASUAL tier: softer AI bowling & friendlier batting sweet-spot
+      BowlEffective *= 0.86;
+      BatEffective *= 1.07;
+    } else {
+      BatEffective *= 0.88;
+      BowlEffective *= 1.04;
+    }
+  } else if (diff === 'HARD' && aiSide) {
     if (aiSide === 'BOWL') {
       BowlEffective *= phase === 'DEATH' ? 1.12 : 1.06;
     } else {
       BatEffective *= phase === 'DEATH' ? 1.12 : 1.06;
     }
-  } else if (diff === 'INDIAN_LEVEL' && aiSide) {
+  } else if (diff === 'HARDCORE' && aiSide) {
     if (aiSide === 'BOWL') {
       BowlEffective *= phase === 'DEATH' ? 1.22 : 1.15;
     } else {
@@ -1518,7 +1909,7 @@ export function resolveDelivery(
       : effectivePitchType === 'BATTING_PARADISE'
         ? 0.06
         : 0.0;
-  const PitchModifier = clamp(basePitchModifier + venuePitchNetShift, -0.14, 0.14);
+  const PitchModifier = clamp(basePitchModifier + venuePitchNetShift, -0.18, 0.18);
 
   const rrr = matchState.requiredRunRate ?? 0;
   const PressureModifier =
@@ -1573,7 +1964,20 @@ export function resolveDelivery(
   }
 
   // Apply difficulty 50/50 edge shifts
-  if (diff === 'HARD' && aiSide) {
+  if (diff === 'CASUAL' && aiSide) {
+    if (aiSide === 'BOWL') {
+      probs['W'] -= 0.022;
+      probs['0'] -= 0.032;
+      probs['4'] += 0.028;
+      probs['6'] += 0.014;
+      probs['1'] += 0.012;
+    } else {
+      probs['W'] += 0.016;
+      probs['0'] += 0.026;
+      probs['4'] -= 0.022;
+      probs['6'] -= 0.02;
+    }
+  } else if (diff === 'HARD' && aiSide) {
     if (aiSide === 'BOWL') {
       probs['W'] += 0.015;
       probs['0'] += 0.022;
@@ -1585,7 +1989,7 @@ export function resolveDelivery(
       probs['4'] += 0.015;
       probs['6'] += 0.013;
     }
-  } else if (diff === 'INDIAN_LEVEL' && aiSide) {
+  } else if (diff === 'HARDCORE' && aiSide) {
     if (aiSide === 'BOWL') {
       probs['W'] += 0.032;
       probs['0'] += 0.044;
@@ -1619,6 +2023,71 @@ export function resolveDelivery(
   for (const k of DELIVERY_OUTCOMES) {
     probs[k] +=
       (activeBatTitle.deltas[k] ?? 0) + (activeBowlTitle.deltas[k] ?? 0);
+  }
+
+  // Step 5B: Interactive Delivery Type (Discipline-Locked) Modifiers
+  if (matchState.deliveryType) {
+    const allOpts = [...PACE_DELIVERY_OPTIONS, ...SPIN_DELIVERY_OPTIONS];
+    const opt = allOpts.find((o) => o.id === matchState.deliveryType);
+    if (opt && opt.style === bowlerStyle) {
+      const pitchMatchBoost =
+        venuePitch && venuePitch[opt.preferredPitchAttr] >= 70 ? 1.45 : 1.0;
+      probs['W'] += opt.wicketDelta * pitchMatchBoost;
+      probs['0'] += opt.dotDelta * pitchMatchBoost;
+      probs['4'] -= opt.boundarySuppress * 0.55 * pitchMatchBoost;
+      probs['6'] -= opt.boundarySuppress * 0.45 * pitchMatchBoost;
+    }
+  }
+
+  // Step 5C: Interactive Batting Shot Intent & SUPER HIT
+  if (matchState.shotIntent) {
+    const batSkillRatio = clamp((batProfile.BatBase - 35) / 55, 0, 1);
+    const tailPenalty = isPureBowlerBatting ? 0.55 : isLowerOrderFighter ? 0.78 : 1.0;
+    const timing = clamp(matchState.timingQuality ?? 0.62, 0.1, 1.0);
+    const setBonus = (setMeter / 100) * 0.12;
+    const intent = matchState.shotIntent;
+
+    if (intent === 'DEFEND') {
+      probs['0'] += 0.36;
+      probs['1'] += 0.06;
+      probs['4'] -= 0.08;
+      probs['6'] -= 0.05;
+      probs['W'] -= 0.035 + setBonus * 0.1;
+    } else if (intent === 'SINGLE') {
+      probs['1'] += 0.32 * tailPenalty + setBonus;
+      probs['0'] -= 0.14;
+      probs['2'] += 0.03;
+      probs['4'] -= 0.04;
+      probs['6'] -= 0.04;
+      probs['W'] -= 0.02;
+    } else if (intent === 'DOUBLE') {
+      probs['2'] += 0.24 * tailPenalty + setBonus * 0.5;
+      probs['1'] += 0.1;
+      probs['0'] -= 0.14;
+      probs['6'] -= 0.03;
+      probs['W'] += isPureBowlerBatting ? 0.035 : -0.005;
+    } else if (intent === 'FOUR') {
+      const edge = (0.16 + batSkillRatio * 0.1 + setBonus) * tailPenalty * (0.65 + timing * 0.55);
+      probs['4'] += edge;
+      probs['0'] -= edge * 0.6;
+      probs['1'] -= edge * 0.3;
+      probs['W'] += (isPureBowlerBatting ? 0.09 : 0.025) * (1.25 - timing);
+    } else if (intent === 'SIX') {
+      const edge = (0.14 + batSkillRatio * 0.12 + setBonus) * tailPenalty * (0.55 + timing * 0.65);
+      probs['6'] += edge;
+      probs['0'] -= edge * 0.4;
+      probs['1'] -= edge * 0.4;
+      probs['W'] += (isPureBowlerBatting ? 0.16 : 0.045) * (1.35 - timing);
+    } else if (intent === 'SUPER_HIT' || matchState.superHitActive) {
+      // +45% boundary/six surge when SUPER HIT is triggered
+      const superFourBoost = (probs['4'] * 0.45 + 0.1) * tailPenalty;
+      const superSixBoost = (probs['6'] * 0.45 + 0.14) * tailPenalty;
+      probs['4'] += superFourBoost;
+      probs['6'] += superSixBoost;
+      probs['0'] -= (superFourBoost + superSixBoost) * 0.55;
+      probs['1'] -= (superFourBoost + superSixBoost) * 0.35;
+      probs['W'] -= isPureBowlerBatting ? -0.04 : 0.015;
+    }
   }
 
   // Step 6: Floor, Normalize & Sample
@@ -1685,4 +2154,233 @@ export function resolveDelivery(
       isWicketkeeperBowlingBlocked,
     },
   };
+}
+
+export function computeDeliveryProbabilities(
+  striker: EnginePlayerInput | Player,
+  bowler: EnginePlayerInput | Player,
+  matchState: MatchDeliveryContext,
+): Omit<DeliveryResolution, 'outcome'> {
+  const res = resolveDelivery(striker, bowler, matchState, () => 0.5);
+  return {
+    probabilities: res.probabilities,
+    batProfile: res.batProfile,
+    bowlProfile: res.bowlProfile,
+    phase: res.phase,
+    M_pos: res.M_pos,
+    M_phase: res.M_phase,
+    BatEffective: res.BatEffective,
+    BowlEffective: res.BowlEffective,
+    NetEdge: res.NetEdge,
+    PitchModifier: res.PitchModifier,
+    PressureModifier: res.PressureModifier,
+    activeBatTitle: res.activeBatTitle,
+    activeBowlTitle: res.activeBowlTitle,
+    flags: res.flags,
+  };
+}
+
+export type BowlingTypeCode = 'RF' | 'RMF' | 'OB' | 'LB' | 'SLA' | 'OS' | 'NO';
+
+export interface BowlerTacticalProfile {
+  accuracy: number;
+  movementOrTurn: number;
+  bowlingCode: BowlingTypeCode;
+  isValidBowler: boolean;
+  abilityTag: string | null;
+}
+
+export function getBowlerTacticalProfile(
+  player: EnginePlayerInput | Player,
+): BowlerTacticalProfile {
+  const role = normalizeRole((player as EnginePlayerInput).ROLE ?? player.role);
+  const officialTag = getOfficialAbilityTag(player)?.title ?? null;
+  const stats = extractRawStats(player);
+
+  if (role === 'WK' || (role === 'BAT' && stats.wickets < 8 && !player.bowlingStyle)) {
+    return {
+      accuracy: 0,
+      movementOrTurn: 0,
+      bowlingCode: 'NO',
+      isValidBowler: false,
+      abilityTag: officialTag,
+    };
+  }
+
+  const bowlBase = calculateBowlerBaseScore(player);
+  const style = inferBowlingStyle(player);
+  const abLower = (player.abilities ?? []).join(' ').toLowerCase();
+  const nameLower = player.name.toLowerCase();
+
+  let accuracy = Math.round(
+    clamp(bowlBase.B_ctrl * 0.52 + bowlBase.B_econ * 0.48, 35, 98),
+  );
+  let movementOrTurn = Math.round(
+    clamp(bowlBase.B_wkt * 0.55 + bowlBase.B_ctrl * 0.45, 32, 98),
+  );
+
+  if (role === 'BAT') {
+    accuracy = Math.round(clamp(accuracy * 0.65, 28, 62));
+    movementOrTurn = Math.round(clamp(movementOrTurn * 0.62, 24, 58));
+  }
+
+  let bowlingCode: BowlingTypeCode = 'RMF';
+  if (style === 'SPIN') {
+    if (
+      abLower.includes('leg') ||
+      abLower.includes('googly') ||
+      nameLower.includes('rashid') ||
+      nameLower.includes('chahal') ||
+      nameLower.includes('kuldeep') ||
+      nameLower.includes('warne') ||
+      nameLower.includes('hasaranga') ||
+      nameLower.includes('bishnoi') ||
+      nameLower.includes('zampa') ||
+      nameLower.includes('noor')
+    ) {
+      bowlingCode = 'LB';
+    } else if (
+      abLower.includes('left-arm') ||
+      nameLower.includes('jadeja') ||
+      nameLower.includes('axar') ||
+      nameLower.includes('krunal') ||
+      nameLower.includes('santner')
+    ) {
+      bowlingCode = 'SLA';
+    } else if (
+      abLower.includes('off') ||
+      abLower.includes('carrom') ||
+      nameLower.includes('narine') ||
+      nameLower.includes('ashwin') ||
+      nameLower.includes('varun') ||
+      nameLower.includes('maxwell') ||
+      nameLower.includes('harbhajan') ||
+      nameLower.includes('livingstone')
+    ) {
+      bowlingCode = 'OB';
+    } else {
+      bowlingCode = 'OS';
+    }
+  } else {
+    const isExpressPace =
+      abLower.includes('express') ||
+      abLower.includes('speed') ||
+      abLower.includes('yorker') ||
+      movementOrTurn >= 76 ||
+      nameLower.includes('bumrah') ||
+      nameLower.includes('starc') ||
+      nameLower.includes('archer') ||
+      nameLower.includes('nortje') ||
+      nameLower.includes('ferguson') ||
+      nameLower.includes('mayank') ||
+      nameLower.includes('rabada') ||
+      nameLower.includes('shami') ||
+      nameLower.includes('boult') ||
+      nameLower.includes('malinga') ||
+      nameLower.includes('steyn') ||
+      nameLower.includes('siraj') ||
+      nameLower.includes('cummins') ||
+      nameLower.includes('hazlewood');
+    bowlingCode = isExpressPace ? 'RF' : 'RMF';
+  }
+
+  return {
+    accuracy,
+    movementOrTurn,
+    bowlingCode,
+    isValidBowler: true,
+    abilityTag: officialTag,
+  };
+}
+
+export function computeDeliveryExecutionProbability(
+  bowler: EnginePlayerInput | Player,
+  striker: EnginePlayerInput | Player,
+  deliveryType: DeliveryType,
+  ctx: MatchDeliveryContext,
+): number {
+  const tac = getBowlerTacticalProfile(bowler);
+  if (!tac.isValidBowler) return 20;
+
+  const allOpts = [...PACE_DELIVERY_OPTIONS, ...SPIN_DELIVERY_OPTIONS];
+  const opt = allOpts.find((o) => o.id === deliveryType);
+  const pitch = ctx.pitch;
+  const batBase = calculateBatterBaseScore(striker).BatBase;
+  const bowlBase = calculateBowlerBaseScore(bowler).BowlBase;
+  const { phase } = resolveMatchPhase(ctx.overNumber, ctx.maxOvers ?? 20);
+
+  let score = 58 + (bowlBase - batBase) * 0.28 + (tac.accuracy - 60) * 0.25;
+  if (opt && pitch) {
+    const pitchAttr = pitch[opt.preferredPitchAttr] ?? 60;
+    score += (pitchAttr - 60) * 0.35;
+  }
+  if (deliveryType === 'YORKER' && phase === 'DEATH') score += 9;
+  if ((deliveryType === 'OUTSWINGER' || deliveryType === 'INSWINGER') && phase === 'PP') {
+    score += 8;
+  }
+  if ((deliveryType === 'GOOGLY_DOOSRA' || deliveryType === 'CARROM_BALL') && phase === 'MID') {
+    score += 7;
+  }
+  if (ctx.batterSetMeter !== undefined) {
+    score -= (ctx.batterSetMeter - 25) * 0.14;
+  }
+
+  return Math.round(clamp(score, 18, 96));
+}
+
+export interface ShotIntentProbabilityReadout {
+  intent: ShotIntent;
+  hitProbabilityPct: number;
+  wicketRiskPct: number;
+  dotFallbackPct: number;
+}
+
+export function computeShotIntentHitProbabilities(
+  striker: EnginePlayerInput | Player,
+  bowler: EnginePlayerInput | Player,
+  ctx: MatchDeliveryContext,
+): ShotIntentProbabilityReadout[] {
+  const intents: ShotIntent[] = [
+    'DEFEND',
+    'SINGLE',
+    'DOUBLE',
+    'FOUR',
+    'SIX',
+    'SUPER_HIT',
+  ];
+
+  return intents.map((intent) => {
+    const res = resolveDelivery(
+      striker,
+      bowler,
+      {
+        ...ctx,
+        shotIntent: intent,
+        superHitActive: intent === 'SUPER_HIT',
+      },
+      () => 0.5,
+    );
+    const p = res.probabilities;
+    let rawSuccess = 0.5;
+    if (intent === 'DEFEND') {
+      rawSuccess = p['0'] + p['1'] * 0.65;
+    } else if (intent === 'SINGLE') {
+      rawSuccess = p['1'] + p['2'] + p['4'] * 0.35;
+    } else if (intent === 'DOUBLE') {
+      rawSuccess = p['2'] + p['3'] + p['4'] * 0.5 + p['1'] * 0.22;
+    } else if (intent === 'FOUR') {
+      rawSuccess = p['4'] + p['6'] * 0.25;
+    } else if (intent === 'SIX') {
+      rawSuccess = p['6'];
+    } else {
+      rawSuccess = p['4'] + p['6'];
+    }
+
+    return {
+      intent,
+      hitProbabilityPct: Math.round(clamp(rawSuccess * 100, 4, 96)),
+      wicketRiskPct: Math.round(clamp(p['W'] * 100, 1, 85)),
+      dotFallbackPct: Math.round(clamp(p['0'] * 100, 2, 90)),
+    };
+  });
 }

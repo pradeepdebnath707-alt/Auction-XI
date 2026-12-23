@@ -1,8 +1,13 @@
 import { getRequiredBowlersCount } from './auctionEngine';
 import {
+  calculateBatterBaseScore,
   calculateBowlerBaseScore,
+  countAbilityTaggedPlayers,
+  DeliveryOutcome,
   EnginePlayerInput,
+  getPlayerRankProfile,
   MatchDeliveryContext,
+  normalizeDifficulty,
   resolveDelivery,
   resolveMatchPhase,
 } from './ballResolutionEngine';
@@ -10,6 +15,7 @@ import {
   BallOutcomeEvent,
   BattingLine,
   BowlingLine,
+  DeliveryType,
   DifficultyLevel,
   Franchise,
   GameModeSpec,
@@ -19,11 +25,78 @@ import {
   OverSummary,
   PitchProfile,
   Player,
+  ShotIntent,
+  SuperOverState,
 } from './types';
+
+function scorePlayerForPitchLineup(
+  player: Player,
+  pitch?: PitchProfile,
+): number {
+  const rankMeta = getPlayerRankProfile(player);
+  const roleWeight =
+    player.role === 'BOWL'
+      ? 40
+      : player.role === 'AR'
+        ? 34
+        : player.role === 'WK'
+          ? 24
+          : 22;
+  let score = roleWeight + rankMeta.ovr * 0.75 + player.basePriceCr * 1.4;
+
+  if (pitch) {
+    const title = rankMeta.rankTitle.toLowerCase();
+    const isSpin = player.bowlingStyle === 'SPIN';
+    const isPace = !isSpin && (player.role === 'BOWL' || player.role === 'AR');
+
+    if (pitch.spinTurn >= 68) {
+      if (isSpin) score += 16;
+      if (
+        title.includes('spin assassin') ||
+        title.includes('strike rotator') ||
+        title.includes('mr. 360') ||
+        title.includes('mystic')
+      ) {
+        score += 10;
+      }
+      if (isPace && !title.includes('yorker') && !title.includes('death')) {
+        score -= 4;
+      }
+    }
+    if (pitch.paceBounce >= 72) {
+      if (isPace) score += 16;
+      if (
+        title.includes('pace punisher') ||
+        title.includes('swing phantom') ||
+        title.includes('speed demon') ||
+        title.includes('the anchor')
+      ) {
+        score += 10;
+      }
+      if (isSpin) score -= 4;
+    }
+    if (pitch.battingFlatness >= 78) {
+      const batBase = calculateBatterBaseScore(player).BatBase;
+      score += (batBase - 55) * 0.25;
+      if (
+        title.includes('big hitter') ||
+        title.includes('early sun') ||
+        title.includes('blaze opener') ||
+        title.includes('hitman') ||
+        title.includes('universe boss')
+      ) {
+        score += 9;
+      }
+    }
+  }
+  return score;
+}
 
 export function autoSelectLineup(
   franchise: Franchise,
   mode: GameModeSpec,
+  pitch?: PitchProfile,
+  difficulty?: DifficultyLevel,
 ): MatchLineup {
   const squad = franchise.squad.map((s) => s.player);
   const maxOvs = mode.maxOverseasPlaying;
@@ -31,24 +104,31 @@ export function autoSelectLineup(
   const requiredBowlers = getRequiredBowlersCount(mode);
 
   const sorted = [...squad].sort((a, b) => {
-    const roleWeight = (r: Player['role']) =>
-      r === 'BOWL' ? 4 : r === 'AR' ? 3 : r === 'WK' ? 2 : 1;
-    return roleWeight(b.role) - roleWeight(a.role) || b.basePriceCr - a.basePriceCr;
+    const ovrDiff = (b.ovr ?? 70) - (a.ovr ?? 70);
+    return (
+      ovrDiff ||
+      scorePlayerForPitchLineup(b, pitch) - scorePlayerForPitchLineup(a, pitch) ||
+      b.basePriceCr - a.basePriceCr
+    );
   });
 
   const playing: Player[] = [];
   let ovsCount = 0;
+
+  const pushPlayer = (p: Player) => {
+    playing.push(p);
+    if (p.isOverseas) ovsCount++;
+  };
 
   // 0. Season Captain is permanently locked into Starting Lineup
   const captain = franchise.captainId
     ? squad.find((p) => p.id === franchise.captainId)
     : undefined;
   if (captain) {
-    playing.push(captain);
-    if (captain.isOverseas) ovsCount++;
+    pushPlayer(captain);
   }
 
-  // 1. Pick exactly 1 Wicketkeeper if captain is not already a WK
+  // 1. Pick 1 Wicketkeeper if captain is not already a WK
   if (!playing.some((p) => p.role === 'WK')) {
     const firstWk =
       sorted.find(
@@ -58,36 +138,40 @@ export function autoSelectLineup(
           (!p.isOverseas || ovsCount < maxOvs),
       ) ?? sorted.find((p) => p.role === 'WK');
     if (firstWk) {
-      playing.push(firstWk);
-      if (firstWk.isOverseas) ovsCount++;
+      pushPlayer(firstWk);
     }
   }
 
-  // 2. Ensure at least `requiredBowlers` non-WK players to cover overs at max 3 overs each
+  // 2. Prefer bowlers first tactically for pitch balance (no ability-tag restriction)
   const nonWkPool = sorted.filter((p) => p.role !== 'WK');
-  for (const p of nonWkPool) {
+  const bowlerFirstPool = [...nonWkPool].sort((a, b) => {
+    const bw = (r: Player['role']) => (r === 'BOWL' ? 3 : r === 'AR' ? 2 : 1);
+    return (
+      bw(b.role) - bw(a.role) ||
+      scorePlayerForPitchLineup(b, pitch) - scorePlayerForPitchLineup(a, pitch)
+    );
+  });
+  for (const p of bowlerFirstPool) {
     if (playing.length >= targetSize) break;
     if (playing.filter((x) => x.role !== 'WK').length >= requiredBowlers) break;
     if (playing.some((x) => x.id === p.id)) continue;
     if (p.isOverseas && ovsCount >= maxOvs) continue;
-    playing.push(p);
-    if (p.isOverseas) ovsCount++;
+    pushPlayer(p);
   }
 
-  // 3. Fill remaining playing slots respecting overseas cap (preferring non-WK first)
+  // 3. Fill remaining playing slots respecting overseas cap only
   for (const p of [...nonWkPool, ...sorted]) {
     if (playing.length >= targetSize) break;
     if (playing.some((x) => x.id === p.id)) continue;
     if (p.isOverseas && ovsCount >= maxOvs) continue;
-    playing.push(p);
-    if (p.isOverseas) ovsCount++;
+    pushPlayer(p);
   }
 
   // Fallback if overseas cap prevented filling
   for (const p of squad) {
     if (playing.length >= targetSize) break;
     if (!playing.some((x) => x.id === p.id)) {
-      playing.push(p);
+      pushPlayer(p);
     }
   }
 
@@ -95,7 +179,11 @@ export function autoSelectLineup(
   const orderedPlaying = [...playing].sort((a, b) => {
     const batRank = (r: Player['role']) =>
       r === 'BAT' ? 4 : r === 'WK' ? 3 : r === 'AR' ? 2 : 1;
-    return batRank(b.role) - batRank(a.role) || b.basePriceCr - a.basePriceCr;
+    return (
+      batRank(b.role) - batRank(a.role) ||
+      calculateBatterBaseScore(b).BatBase - calculateBatterBaseScore(a).BatBase ||
+      b.basePriceCr - a.basePriceCr
+    );
   });
 
   const bench = squad.filter((p) => !orderedPlaying.some((x) => x.id === p.id));
@@ -114,6 +202,110 @@ export function autoSelectLineup(
   };
 }
 
+export interface ResolvedTournamentXI {
+  lineup: MatchLineup;
+  source: 'SAVED' | 'AUTO_FALLBACK';
+}
+
+/**
+ * Resolves the permanent tournament Playing XI for a franchise.
+ * Reuses `franchise.savedTournamentXI` if it remains valid against the current
+ * squad (exact playing count, all IDs owned, WK >= 1, overseas cap, and locked
+ * season captain). Otherwise generates a smart highest-OVR fallback XI.
+ */
+export function resolveTournamentXI(
+  franchise: Franchise,
+  mode: GameModeSpec,
+  pitch?: PitchProfile,
+  difficulty?: DifficultyLevel,
+): ResolvedTournamentXI {
+  const saved = franchise.savedTournamentXI;
+  const squad = franchise.squad.map((s) => s.player);
+  const squadById = new Map(squad.map((p) => [p.id, p]));
+
+  if (saved && Array.isArray(saved.playingIds)) {
+    const uniqueIds = Array.from(new Set(saved.playingIds));
+    const hasExactCount = uniqueIds.length === mode.playingCount;
+    const allInSquad = uniqueIds.every((id) => squadById.has(id));
+
+    if (hasExactCount && allInSquad) {
+      const playingPlayers = uniqueIds
+        .map((id) => squadById.get(id)!)
+        .filter(Boolean);
+      const ovsCount = playingPlayers.filter((p) => p.isOverseas).length;
+      const captainValid =
+        !franchise.captainId ||
+        !squadById.has(franchise.captainId) ||
+        uniqueIds.includes(franchise.captainId);
+      const hasWk = playingPlayers.some((p) => p.role === 'WK');
+
+      if (ovsCount <= mode.maxOverseasPlaying && captainValid && hasWk) {
+        const designatedWkId =
+          saved.designatedWkId &&
+          uniqueIds.includes(saved.designatedWkId) &&
+          squadById.get(saved.designatedWkId)?.role === 'WK'
+            ? saved.designatedWkId
+            : (playingPlayers.find((p) => p.role === 'WK')?.id ?? null);
+
+        const benchIds = squad
+          .map((p) => p.id)
+          .filter((id) => !uniqueIds.includes(id));
+        const validNamedSubs = (saved.namedSubIds ?? [])
+          .filter((id) => benchIds.includes(id))
+          .slice(0, mode.maxNamedSubs);
+        const resolvedSubs =
+          validNamedSubs.length > 0
+            ? validNamedSubs
+            : benchIds.slice(0, mode.maxNamedSubs);
+        const primaryImpactId =
+          saved.primaryImpactId && resolvedSubs.includes(saved.primaryImpactId)
+            ? saved.primaryImpactId
+            : (resolvedSubs[0] ?? benchIds[0] ?? null);
+
+        return {
+          source: 'SAVED',
+          lineup: {
+            franchiseId: franchise.id,
+            playingIds: uniqueIds,
+            designatedWkId,
+            namedSubIds: resolvedSubs,
+            primaryImpactId,
+          },
+        };
+      }
+    }
+  }
+
+  return {
+    source: 'AUTO_FALLBACK',
+    lineup: autoSelectLineup(franchise, mode, pitch, difficulty),
+  };
+}
+
+/**
+ * Pure helper to move an item inside a batting order array from `fromIndex`
+ * to `toIndex`, returning a new array without mutating the input.
+ */
+export function reorderBattingOrderByIndex(
+  ids: string[],
+  fromIndex: number,
+  toIndex: number,
+): string[] {
+  if (
+    fromIndex < 0 ||
+    toIndex < 0 ||
+    fromIndex >= ids.length ||
+    toIndex >= ids.length ||
+    fromIndex === toIndex
+  ) {
+    return ids;
+  }
+  const next = [...ids];
+  const [moved] = next.splice(fromIndex, 1);
+  next.splice(toIndex, 0, moved);
+  return next;
+}
+
 export interface LineupValidationResult {
   valid: boolean;
   error: string | null;
@@ -121,6 +313,8 @@ export interface LineupValidationResult {
   nonWkCount: number;
   specialistBowlersCount: number;
   requiredBowlers: number;
+  abilityTagCount: number;
+  maxAbilityTags: number;
 }
 
 export function validateLineupSelection(
@@ -128,6 +322,7 @@ export function validateLineupSelection(
   mode: GameModeSpec,
   designatedWkId: string | null,
   captainId?: string | null,
+  difficulty?: DifficultyLevel,
 ): LineupValidationResult {
   const requiredBowlers = getRequiredBowlersCount(mode);
   const ovsCount = playingPlayers.filter((p) => p.isOverseas).length;
@@ -138,6 +333,8 @@ export function validateLineupSelection(
     (p) => p.role === 'BOWL' || p.role === 'AR',
   ).length;
   const designatedWk = playingPlayers.find((p) => p.id === designatedWkId);
+  const abilityTagCount = countAbilityTaggedPlayers(playingPlayers);
+  const maxAbilityTags = playingPlayers.length;
 
   if (captainId && !playingPlayers.some((p) => p.id === captainId)) {
     return {
@@ -147,6 +344,8 @@ export function validateLineupSelection(
       nonWkCount: nonWkPlayers.length,
       specialistBowlersCount,
       requiredBowlers,
+      abilityTagCount,
+      maxAbilityTags,
     };
   }
 
@@ -158,6 +357,8 @@ export function validateLineupSelection(
       nonWkCount: nonWkPlayers.length,
       specialistBowlersCount,
       requiredBowlers,
+      abilityTagCount,
+      maxAbilityTags,
     };
   }
   if (ovsCount > mode.maxOverseasPlaying) {
@@ -168,33 +369,29 @@ export function validateLineupSelection(
       nonWkCount: nonWkPlayers.length,
       specialistBowlersCount,
       requiredBowlers,
+      abilityTagCount,
+      maxAbilityTags,
     };
   }
   if (!designatedWk || designatedWk.role !== 'WK') {
     return {
       valid: false,
-      error: 'Assign exactly 1 Wicketkeeper (WK) in your Starting lineup.',
+      error: 'Assign at least 1 specialist Wicketkeeper (WK) in your Starting lineup.',
       tacticalWarning: null,
       nonWkCount: nonWkPlayers.length,
       specialistBowlersCount,
       requiredBowlers,
-    };
-  }
-  if (nonWkPlayers.length < requiredBowlers) {
-    return {
-      valid: false,
-      error: `Need at least ${requiredBowlers} non-WK players to bowl ${mode.oversPerInnings} overs at max ${mode.maxOversPerBowler} overs each.`,
-      tacticalWarning: null,
-      nonWkCount: nonWkPlayers.length,
-      specialistBowlersCount,
-      requiredBowlers,
+      abilityTagCount,
+      maxAbilityTags,
     };
   }
 
   const tacticalWarning =
-    specialistBowlersCount < requiredBowlers
-      ? `Only ${specialistBowlersCount} specialist BOWL/AR in XI (need ${requiredBowlers} bowlers at ${mode.maxOversPerBowler} ov max) — batters will have to bowl overs.`
-      : null;
+    nonWkPlayers.length < requiredBowlers
+      ? `Only ${nonWkPlayers.length} non-WK players selected (${requiredBowlers} recommended at ${mode.maxOversPerBowler} ov max).`
+      : specialistBowlersCount < requiredBowlers
+        ? `Only ${specialistBowlersCount} specialist BOWL/AR in XI (need ${requiredBowlers} bowlers at ${mode.maxOversPerBowler} ov max) — batters will have to bowl overs.`
+        : null;
 
   return {
     valid: true,
@@ -203,6 +400,8 @@ export function validateLineupSelection(
     nonWkCount: nonWkPlayers.length,
     specialistBowlersCount,
     requiredBowlers,
+    abilityTagCount,
+    maxAbilityTags,
   };
 }
 
@@ -411,15 +610,12 @@ export function pickAutoEligibleBowlerIndex(
 ): number {
   const list = getBowlerEligibility(innings);
   const eligible = list.filter((x) => x.eligible);
-  const difficulty = options?.difficulty ?? 'NORMAL';
+  const difficulty = normalizeDifficulty(options?.difficulty);
   const bowlingFranchise = options?.bowlingFranchise;
   const pitch = options?.pitch;
 
   if (eligible.length > 0) {
-    if (
-      (difficulty === 'HARD' || difficulty === 'INDIAN_LEVEL') &&
-      bowlingFranchise
-    ) {
+    if (difficulty !== 'CASUAL' && bowlingFranchise) {
       const nextOver = Math.floor(innings.ballsBowled / 6) + 1;
       const { phase } = resolveMatchPhase(nextOver, innings.maxOvers);
 
@@ -437,13 +633,16 @@ export function pickAutoEligibleBowlerIndex(
 
         let tacticalScore = roleScore + bowlBase * 0.65;
         if (pitch) {
-          tacticalScore *= isSpin ? pitch.spinMultiplier : pitch.paceMultiplier;
+          const pitchBias = isSpin
+            ? (pitch.spinMultiplier - 1) * 2 + 1 + (pitch.spinTurn - 50) * 0.008
+            : (pitch.paceMultiplier - 1) * 2 + 1 + (pitch.paceBounce - 50) * 0.008;
+          tacticalScore *= Math.max(0.75, pitchBias);
         }
         if (phase === 'PP' && isPace) tacticalScore += 14;
         if (phase === 'PP' && (ab.includes('powerplay') || ab.includes('swing'))) {
           tacticalScore += 16;
         }
-        if (phase === 'MID' && isSpin) tacticalScore += 15;
+        if (phase === 'MID' && isSpin) tacticalScore += 16;
         if (
           phase === 'DEATH' &&
           (ab.includes('death') || ab.includes('yorker') || line.role === 'BOWL')
@@ -451,16 +650,14 @@ export function pickAutoEligibleBowlerIndex(
           tacticalScore += 18;
         }
 
-        // Prefer freshest quota in key overs
         const remainingBalls = innings.maxOversPerBowler * 6 - line.oversBalls;
         tacticalScore += remainingBalls * 0.4;
 
-        // Slight penalty if already leaking lots of runs today
         if (line.oversBalls >= 6) {
           const todayEcon = line.runsConceded / (line.oversBalls / 6);
           if (todayEcon > 10.5 && line.wickets === 0) tacticalScore -= 12;
         }
-        return tacticalScore;
+        return difficulty === 'PRO' ? tacticalScore * 0.75 : tacticalScore;
       };
 
       const smartSorted = [...eligible].sort(
@@ -560,6 +757,59 @@ export function reorderUnbattedBatter(
     nextCard[targetIdx],
     nextCard[currentIdx],
   ];
+
+  return {
+    ...innings,
+    battingCard: nextCard,
+  };
+}
+
+/**
+ * Moves an eligible unbatted batter directly to `targetEligibleIndex` within
+ * the sequence of eligible unbatted slots. Currently at-crease, dismissed, and
+ * subbed-out batters stay strictly locked in their exact card positions.
+ */
+export function reorderUnbattedBatterToSlot(
+  innings: InningsState,
+  playerId: string,
+  targetEligibleIndex: number,
+): InningsState {
+  const isUnbattedEligible = (line: BattingLine, idx: number) =>
+    idx !== innings.strikerIndex &&
+    idx !== innings.nonStrikerIndex &&
+    !line.out &&
+    !line.subbedOut &&
+    line.balls === 0;
+
+  const eligibleCardIndices: number[] = [];
+  innings.battingCard.forEach((b, idx) => {
+    if (isUnbattedEligible(b, idx)) {
+      eligibleCardIndices.push(idx);
+    }
+  });
+
+  const fromEligibleIdx = eligibleCardIndices.findIndex(
+    (cardIdx) => innings.battingCard[cardIdx].playerId === playerId,
+  );
+  if (
+    fromEligibleIdx < 0 ||
+    targetEligibleIndex < 0 ||
+    targetEligibleIndex >= eligibleCardIndices.length ||
+    fromEligibleIdx === targetEligibleIndex
+  ) {
+    return innings;
+  }
+
+  const eligibleBatters = eligibleCardIndices.map((cardIdx) => ({
+    ...innings.battingCard[cardIdx],
+  }));
+  const [moved] = eligibleBatters.splice(fromEligibleIdx, 1);
+  eligibleBatters.splice(targetEligibleIndex, 0, moved);
+
+  const nextCard = innings.battingCard.map((b) => ({ ...b }));
+  eligibleCardIndices.forEach((cardIdx, idx) => {
+    nextCard[cardIdx] = eligibleBatters[idx];
+  });
 
   return {
     ...innings,
@@ -894,6 +1144,167 @@ export function syncLineupAfterImpactSub(
   };
 }
 
+export interface InteractiveBallOptions {
+  shotIntent?: ShotIntent;
+  deliveryType?: DeliveryType;
+  timingQuality?: number;
+  superHitActive?: boolean;
+  overrideOutcome?: DeliveryOutcome;
+  dismissalTextOverride?: string;
+  skipWideCheck?: boolean;
+}
+
+export function canBatterUseSuperHit(
+  innings: InningsState,
+  playerId: string,
+): boolean {
+  if ((innings.superHitUsedIds ?? []).includes(playerId)) return false;
+  const line = innings.battingCard.find((b) => b.playerId === playerId);
+  if (!line || line.out) return false;
+  const boundaries =
+    innings.batterBoundaries?.[playerId] ?? line.fours + line.sixes;
+  return boundaries >= 2 || line.runs >= 15;
+}
+
+export interface InteractiveDeliveryPreview {
+  isWide: boolean;
+  outcome: DeliveryOutcome;
+}
+
+export function previewInteractiveDeliveryResolution(
+  innings: InningsState,
+  inningsNumber: 1 | 2 | 3 | 4,
+  battingFranchise: Franchise,
+  bowlingFranchise: Franchise,
+  targetRuns: number | null,
+  rng: () => number = Math.random,
+  pitch?: PitchProfile,
+  difficulty: DifficultyLevel = 'NORMAL',
+  userFranchiseId?: string | null,
+  interactive?: InteractiveBallOptions,
+): InteractiveDeliveryPreview {
+  const strikerLine = innings.battingCard[innings.strikerIndex];
+  const bowlerLine = innings.bowlingCard[innings.currentBowlerIndex];
+  const batter = getPlayerById(battingFranchise, strikerLine.playerId);
+  const bowler = getPlayerById(bowlingFranchise, bowlerLine.playerId);
+
+  const eCtrl = bowler?.hiddenEngine.economyControl ?? 0.65;
+  const wideProb = interactive?.skipWideCheck
+    ? 0
+    : Math.max(0.012, 0.036 - eCtrl * 0.02);
+  const roll = rng();
+
+  if (roll < wideProb) {
+    return { isWide: true, outcome: '1' };
+  }
+
+  let partnershipRuns = 0;
+  for (const ev of innings.events) {
+    if (ev.isWicket) break;
+    partnershipRuns += ev.runs;
+  }
+
+  let consecutiveWickets = 0;
+  for (const ev of innings.events) {
+    if (ev.isExtra) continue;
+    if (ev.isWicket) consecutiveWickets++;
+    else break;
+  }
+
+  let consecutiveSixes = 0;
+  for (const ev of innings.events) {
+    if (ev.isExtra || ev.batterName !== strikerLine.name) continue;
+    if (ev.isBoundarySix) consecutiveSixes++;
+    else break;
+  }
+
+  const ballsRemaining = Math.max(1, innings.maxOvers * 6 - innings.ballsBowled);
+  const requiredRunRate =
+    targetRuns !== null
+      ? Math.max(0, targetRuns - innings.runs) / (ballsRemaining / 6)
+      : 0;
+
+  const userIsBatting =
+    userFranchiseId !== undefined && userFranchiseId !== null
+      ? battingFranchise.id === userFranchiseId
+      : !battingFranchise.isBot;
+  const userIsBowling =
+    userFranchiseId !== undefined && userFranchiseId !== null
+      ? bowlingFranchise.id === userFranchiseId
+      : !bowlingFranchise.isBot;
+
+  const aiAdvantageSide: 'BAT' | 'BOWL' | null =
+    battingFranchise.isBot && userIsBowling
+      ? 'BAT'
+      : bowlingFranchise.isBot && userIsBatting
+        ? 'BOWL'
+        : null;
+
+  const strikerSetMeter = innings.batterSetMeters?.[strikerLine.playerId] ?? 20;
+  const requestedSuperHit =
+    Boolean(interactive?.superHitActive) ||
+    interactive?.shotIntent === 'SUPER_HIT';
+  const superHitEligible = canBatterUseSuperHit(innings, strikerLine.playerId);
+  const superHitActive = requestedSuperHit && superHitEligible;
+  const resolvedShotIntent: ShotIntent | undefined =
+    interactive?.shotIntent === 'SUPER_HIT' && !superHitActive
+      ? 'SIX'
+      : interactive?.shotIntent;
+
+  const matchContext: MatchDeliveryContext = {
+    overNumber: Math.floor(innings.ballsBowled / 6) + 1,
+    ballInOver: (innings.ballsBowled % 6) + 1,
+    maxOvers: innings.maxOvers,
+    inningsNumber,
+    slot: innings.strikerIndex + 1,
+    ballsFaced: strikerLine.balls,
+    teamWickets: innings.wickets,
+    requiredRunRate,
+    partnershipRuns,
+    dotsInCurrentOver: innings.currentOverBalls.filter((b) => b === '0').length,
+    consecutiveWickets,
+    consecutiveSixes,
+    pitchType: pitch?.pitchType ?? 'BALANCED',
+    pitch,
+    difficulty,
+    aiAdvantageSide,
+    shotIntent: resolvedShotIntent,
+    deliveryType: interactive?.deliveryType,
+    batterSetMeter: strikerSetMeter,
+    timingQuality: interactive?.timingQuality,
+    superHitActive,
+    batFormFactor: battingFranchise.seasonalFormFactor ?? 1.0,
+    bowlFormFactor: bowlingFranchise.seasonalFormFactor ?? 1.0,
+  };
+
+  const resolvedStriker: EnginePlayerInput = batter ?? {
+    id: strikerLine.playerId,
+    name: strikerLine.name,
+    role: strikerLine.role,
+    publicStats: { matches: 20, runs: 300, strikeRate: 120 },
+  };
+  const resolvedBowler: EnginePlayerInput = bowler ?? {
+    id: bowlerLine.playerId,
+    name: bowlerLine.name,
+    role: bowlerLine.role,
+    publicStats: { matches: 20, wickets: 15, economy: 8.5 },
+  };
+
+  const adjRoll =
+    wideProb > 0 ? Math.max(0, (roll - wideProb) / (1 - wideProb)) : roll;
+  const resolution = resolveDelivery(
+    resolvedStriker,
+    resolvedBowler,
+    matchContext,
+    () => adjRoll,
+  );
+
+  return {
+    isWide: false,
+    outcome: resolution.outcome,
+  };
+}
+
 export function simulateNextBall(
   innings: InningsState,
   inningsNumber: 1 | 2 | 3 | 4,
@@ -906,6 +1317,7 @@ export function simulateNextBall(
   pitch?: PitchProfile,
   difficulty: DifficultyLevel = 'NORMAL',
   userFranchiseId?: string | null,
+  interactive?: InteractiveBallOptions,
 ): InningsState {
   if (isInningsComplete(innings, targetRuns)) {
     return innings;
@@ -923,6 +1335,9 @@ export function simulateNextBall(
     currentOverWicketTexts: [...innings.currentOverWicketTexts],
     overSummaries: [...innings.overSummaries],
     events: [...innings.events],
+    batterSetMeters: { ...(innings.batterSetMeters ?? {}) },
+    batterBoundaries: { ...(innings.batterBoundaries ?? {}) },
+    superHitUsedIds: [...(innings.superHitUsedIds ?? [])],
   };
 
   let impactTriggeredText: string | undefined;
@@ -1014,7 +1429,9 @@ export function simulateNextBall(
       ? innings.partnershipBalls
       : inferredPartnershipBalls;
 
-  const wideProb = Math.max(0.012, 0.036 - eCtrl * 0.02);
+  const wideProb = interactive?.skipWideCheck || interactive?.overrideOutcome
+    ? 0
+    : Math.max(0.012, 0.036 - eCtrl * 0.02);
   const roll = rng();
 
   if (roll < wideProb) {
@@ -1085,6 +1502,21 @@ export function simulateNextBall(
         ? 'BOWL'
         : null;
 
+  const strikerSetMeter = next.batterSetMeters?.[strikerLine.playerId] ?? 20;
+  const requestedSuperHit =
+    Boolean(interactive?.superHitActive) ||
+    interactive?.shotIntent === 'SUPER_HIT';
+  const superHitEligible = canBatterUseSuperHit(next, strikerLine.playerId);
+  const superHitActive = requestedSuperHit && superHitEligible;
+  const resolvedShotIntent: ShotIntent | undefined =
+    interactive?.shotIntent === 'SUPER_HIT' && !superHitActive
+      ? 'SIX'
+      : interactive?.shotIntent;
+
+  if (superHitActive && !next.superHitUsedIds!.includes(strikerLine.playerId)) {
+    next.superHitUsedIds!.push(strikerLine.playerId);
+  }
+
   const matchContext: MatchDeliveryContext = {
     overNumber: Math.floor(next.ballsBowled / 6) + 1,
     ballInOver: (next.ballsBowled % 6) + 1,
@@ -1102,6 +1534,13 @@ export function simulateNextBall(
     pitch,
     difficulty,
     aiAdvantageSide,
+    shotIntent: resolvedShotIntent,
+    deliveryType: interactive?.deliveryType,
+    batterSetMeter: strikerSetMeter,
+    timingQuality: interactive?.timingQuality,
+    superHitActive,
+    batFormFactor: battingFranchise.seasonalFormFactor ?? 1.0,
+    bowlFormFactor: bowlingFranchise.seasonalFormFactor ?? 1.0,
   };
 
   const resolvedStriker: EnginePlayerInput = batter ?? {
@@ -1125,6 +1564,9 @@ export function simulateNextBall(
     () => adjRoll,
   );
 
+  const effectiveOutcome: DeliveryOutcome =
+    interactive?.overrideOutcome ?? resolution.outcome;
+
   let runs = 0;
   let isWicket = false;
   let isFour = false;
@@ -1132,7 +1574,7 @@ export function simulateNextBall(
   let ballSymbol = '0';
   let commentary = '';
 
-  if (resolution.outcome === 'W') {
+  if (effectiveOutcome === 'W') {
     isWicket = true;
     ballSymbol = 'W';
     const activeFielders = next.bowlingCard.filter((bw) => !bw.subbedOut);
@@ -1144,33 +1586,41 @@ export function simulateNextBall(
         bw.playerId !== bowlerLine.playerId &&
         bw.playerId !== wkFielder?.playerId,
     );
-    const dRoll = rng();
-    let dismissalText = `b ${bowlerLine.name}`;
-    if (dRoll < 0.42 && otherFielders.length > 0) {
-      const catcher = otherFielders[Math.floor(rng() * otherFielders.length)];
-      catcher.catches = (catcher.catches ?? 0) + 1;
-      dismissalText = `c ${catcher.name} b ${bowlerLine.name}`;
-    } else if (dRoll < 0.56 && wkFielder && wkFielder.playerId !== bowlerLine.playerId) {
-      wkFielder.catches = (wkFielder.catches ?? 0) + 1;
-      dismissalText = `c †${wkFielder.name} b ${bowlerLine.name}`;
-    } else if (dRoll < 0.64 && wkFielder && wkFielder.playerId !== bowlerLine.playerId) {
-      wkFielder.stumpings = (wkFielder.stumpings ?? 0) + 1;
-      dismissalText = `st †${wkFielder.name} b ${bowlerLine.name}`;
-    } else if (dRoll < 0.74) {
-      bowlerLine.catches = (bowlerLine.catches ?? 0) + 1;
-      dismissalText = `c & b ${bowlerLine.name}`;
-    } else if (dRoll < 0.90) {
-      dismissalText = `b ${bowlerLine.name}`;
-    } else {
-      dismissalText = `lbw b ${bowlerLine.name}`;
+    const customDismissal = interactive?.dismissalTextOverride;
+    const isRunOut = Boolean(customDismissal?.toLowerCase().includes('run out'));
+    let dismissalText = customDismissal ?? `b ${bowlerLine.name}`;
+    if (!customDismissal) {
+      const dRoll = rng();
+      if (dRoll < 0.42 && otherFielders.length > 0) {
+        const catcher = otherFielders[Math.floor(rng() * otherFielders.length)];
+        catcher.catches = (catcher.catches ?? 0) + 1;
+        dismissalText = `c ${catcher.name} b ${bowlerLine.name}`;
+      } else if (dRoll < 0.56 && wkFielder && wkFielder.playerId !== bowlerLine.playerId) {
+        wkFielder.catches = (wkFielder.catches ?? 0) + 1;
+        dismissalText = `c †${wkFielder.name} b ${bowlerLine.name}`;
+      } else if (dRoll < 0.64 && wkFielder && wkFielder.playerId !== bowlerLine.playerId) {
+        wkFielder.stumpings = (wkFielder.stumpings ?? 0) + 1;
+        dismissalText = `st †${wkFielder.name} b ${bowlerLine.name}`;
+      } else if (dRoll < 0.74) {
+        bowlerLine.catches = (bowlerLine.catches ?? 0) + 1;
+        dismissalText = `c & b ${bowlerLine.name}`;
+      } else if (dRoll < 0.90) {
+        dismissalText = `b ${bowlerLine.name}`;
+      } else {
+        dismissalText = `lbw b ${bowlerLine.name}`;
+      }
     }
     strikerLine.out = true;
     strikerLine.balls += 1;
     strikerLine.dismissalText = dismissalText;
-    bowlerLine.wickets += 1;
+    if (!isRunOut) {
+      bowlerLine.wickets += 1;
+    }
     next.wickets += 1;
-    commentary = `OUT! ${bowlerLine.name} strikes! ${strikerLine.name} departs for ${strikerLine.runs} (${strikerLine.balls}).`;
-  } else if (resolution.outcome === '6') {
+    commentary = isRunOut
+      ? `RUN OUT! Direct hit catches ${strikerLine.name} short for ${strikerLine.runs} (${strikerLine.balls})!`
+      : `OUT! ${bowlerLine.name} strikes! ${strikerLine.name} departs for ${strikerLine.runs} (${strikerLine.balls}).`;
+  } else if (effectiveOutcome === '6') {
     runs = 6;
     isSix = true;
     ballSymbol = '6';
@@ -1178,8 +1628,10 @@ export function simulateNextBall(
     strikerLine.runs += 6;
     strikerLine.balls += 1;
     bowlerLine.sixesConceded = (bowlerLine.sixesConceded ?? 0) + 1;
-    commentary = `MAXIMUM! ${strikerLine.name} launches ${bowlerLine.name} deep into the stands for 6!`;
-  } else if (resolution.outcome === '4') {
+    commentary = superHitActive
+      ? `SUPER HIT MAXIMUM! ${strikerLine.name} unleashes a golden rocket off ${bowlerLine.name} for 6!`
+      : `MAXIMUM! ${strikerLine.name} launches ${bowlerLine.name} deep into the stands for 6!`;
+  } else if (effectiveOutcome === '4') {
     runs = 4;
     isFour = true;
     ballSymbol = '4';
@@ -1187,19 +1639,44 @@ export function simulateNextBall(
     strikerLine.runs += 4;
     strikerLine.balls += 1;
     bowlerLine.foursConceded = (bowlerLine.foursConceded ?? 0) + 1;
-    commentary = `FOUR! Crisp timing from ${strikerLine.name}, pierces the gap off ${bowlerLine.name}.`;
-  } else if (resolution.outcome === '0') {
+    commentary = superHitActive
+      ? `SUPER HIT FOUR! ${strikerLine.name} blisters ${bowlerLine.name} to the fence!`
+      : `FOUR! Crisp timing from ${strikerLine.name}, pierces the gap off ${bowlerLine.name}.`;
+  } else if (effectiveOutcome === '0') {
     runs = 0;
     ballSymbol = '0';
     strikerLine.balls += 1;
     bowlerLine.dotsBowled = (bowlerLine.dotsBowled ?? 0) + 1;
-    commentary = `Dot ball. Tight line from ${bowlerLine.name}, ${strikerLine.name} defends.`;
+    commentary =
+      resolvedShotIntent === 'DEFEND'
+        ? `Solid defensive block by ${strikerLine.name} (+Confidence).`
+        : `Dot ball. Tight line from ${bowlerLine.name}, ${strikerLine.name} defends.`;
   } else {
-    runs = Number(resolution.outcome);
-    ballSymbol = resolution.outcome;
+    runs = Number(effectiveOutcome);
+    ballSymbol = effectiveOutcome;
     strikerLine.runs += runs;
     strikerLine.balls += 1;
     commentary = `${runs} run${runs > 1 ? 's' : ''}. ${strikerLine.name} rotates strike against ${bowlerLine.name}.`;
+  }
+
+  // Track striker Set / Confidence Meter & boundaries for Super Hit unlock
+  if (!isWicket) {
+    const meterGain =
+      resolvedShotIntent === 'DEFEND'
+        ? 18
+        : isFour || isSix
+          ? 14
+          : runs > 0
+            ? 8
+            : 4;
+    next.batterSetMeters![strikerLine.playerId] = Math.min(
+      100,
+      strikerSetMeter + meterGain,
+    );
+    if (isFour || isSix) {
+      next.batterBoundaries![strikerLine.playerId] =
+        (next.batterBoundaries![strikerLine.playerId] ?? 0) + 1;
+    }
   }
 
   next.runs += runs;
@@ -1340,6 +1817,7 @@ export function computeMatchResult(
   away: Franchise,
   innings1: InningsState,
   innings2: InningsState,
+  superOver?: SuperOverState | null,
 ): { winnerId: string | null; resultSummary: string } {
   const firstTeam = innings1.battingFranchiseId === home.id ? home : away;
   const secondTeam = innings2.battingFranchiseId === home.id ? home : away;
@@ -1361,10 +1839,452 @@ export function computeMatchResult(
       resultSummary: `${firstTeam.name} won by ${margin} run${margin > 1 ? 's' : ''}`,
     };
   }
+  if (superOver?.winnerId) {
+    const soWinner = superOver.winnerId === firstTeam.id ? firstTeam : secondTeam;
+    return {
+      winnerId: soWinner.id,
+      resultSummary:
+        superOver.summaryText ||
+        `Match Tied (${soWinner.shortCode} won Super Over${superOver.tieCount > 1 ? ` #${superOver.tieCount}` : ''})`,
+    };
+  }
   return {
     winnerId: firstTeam.id,
     resultSummary: `Match Tied (${firstTeam.shortCode} wins Super Over tiebreak)`,
   };
+}
+
+export function isTiedWhiteBallMatch(
+  innings1: InningsState,
+  innings2: InningsState,
+  isTestMatch = false,
+): boolean {
+  if (isTestMatch) return false;
+  return (
+    isInningsComplete(innings1, null) &&
+    isInningsComplete(innings2, innings1.runs + 1) &&
+    innings1.runs === innings2.runs
+  );
+}
+
+export function pickDefaultSuperOverParticipants(
+  franchise: Franchise,
+  lineup: MatchLineup,
+): { batIds: string[]; bowlerId: string } {
+  const xi = lineup.playingIds
+    .map((id) => getPlayerById(franchise, id))
+    .filter((p): p is Player => Boolean(p));
+  const pool = xi.length > 0 ? xi : franchise.squad.map((s) => s.player);
+
+  const batSorted = [...pool].sort((a, b) => {
+    const roleBonus = (p: Player) =>
+      p.role === 'BAT' ? 12 : p.role === 'AR' ? 9 : p.role === 'WK' ? 8 : -20;
+    return (
+      roleBonus(b) +
+      calculateBatterBaseScore(b).BatBase -
+      (roleBonus(a) + calculateBatterBaseScore(a).BatBase)
+    );
+  });
+  const batIds = batSorted.slice(0, 3).map((p) => p.id);
+
+  const nonWkBowlers = pool.filter(
+    (p) => p.id !== lineup.designatedWkId && p.role !== 'WK',
+  );
+  const bowlSorted = [...(nonWkBowlers.length > 0 ? nonWkBowlers : pool)].sort(
+    (a, b) => {
+      const rw = (r: Player['role']) => (r === 'BOWL' ? 20 : r === 'AR' ? 12 : 0);
+      return (
+        rw(b.role) +
+        calculateBowlerBaseScore(b).BowlBase -
+        (rw(a.role) + calculateBowlerBaseScore(a).BowlBase)
+      );
+    },
+  );
+  const bowlerId = bowlSorted[0]?.id ?? pool[0]?.id ?? '';
+
+  return { batIds, bowlerId };
+}
+
+export function createSuperOverInnings(
+  battingFranchise: Franchise,
+  bowlingFranchise: Franchise,
+  batterIds: string[],
+  bowlerId: string,
+): InningsState {
+  const batPlayers = batterIds
+    .slice(0, 3)
+    .map((id) => getPlayerById(battingFranchise, id))
+    .filter((p): p is Player => Boolean(p));
+  const fallbackBatters = battingFranchise.squad
+    .map((s) => s.player)
+    .filter((p) => !batPlayers.some((x) => x.id === p.id));
+  while (batPlayers.length < 2 && fallbackBatters.length > 0) {
+    batPlayers.push(fallbackBatters.shift()!);
+  }
+
+  const bowlerPlayer =
+    getPlayerById(bowlingFranchise, bowlerId) ??
+    bowlingFranchise.squad.find((s) => s.player.role !== 'WK')?.player ??
+    bowlingFranchise.squad[0]?.player;
+
+  const wkPlayer = bowlingFranchise.squad.find(
+    (s) => s.player.role === 'WK' && s.player.id !== bowlerPlayer?.id,
+  )?.player;
+
+  const battingCard: BattingLine[] = batPlayers.map((p) => ({
+    playerId: p.id,
+    name: p.name,
+    role: p.role,
+    isOverseas: p.isOverseas,
+    runs: 0,
+    balls: 0,
+    fours: 0,
+    sixes: 0,
+    out: false,
+    dismissalText: 'not out',
+  }));
+
+  const bowlingCard: BowlingLine[] = [];
+  if (bowlerPlayer) {
+    bowlingCard.push({
+      playerId: bowlerPlayer.id,
+      name: bowlerPlayer.name,
+      role: bowlerPlayer.role,
+      isOverseas: bowlerPlayer.isOverseas,
+      isDesignatedWk: false,
+      oversBalls: 0,
+      maidens: 0,
+      dotsBowled: 0,
+      runsConceded: 0,
+      wickets: 0,
+      foursConceded: 0,
+      sixesConceded: 0,
+      catches: 0,
+      stumpings: 0,
+    });
+  }
+  if (wkPlayer) {
+    bowlingCard.push({
+      playerId: wkPlayer.id,
+      name: wkPlayer.name,
+      role: wkPlayer.role,
+      isOverseas: wkPlayer.isOverseas,
+      isDesignatedWk: true,
+      oversBalls: 0,
+      maidens: 0,
+      dotsBowled: 0,
+      runsConceded: 0,
+      wickets: 0,
+      foursConceded: 0,
+      sixesConceded: 0,
+      catches: 0,
+      stumpings: 0,
+    });
+  }
+
+  return {
+    battingFranchiseId: battingFranchise.id,
+    bowlingFranchiseId: bowlingFranchise.id,
+    designatedWkId: wkPlayer?.id ?? null,
+    lastBowlerId: null,
+    runs: 0,
+    wickets: 0,
+    ballsBowled: 0,
+    maxOvers: 1,
+    maxOversPerBowler: 1,
+    maxWickets: Math.min(2, Math.max(1, battingCard.length - 1)),
+    battingCard,
+    bowlingCard,
+    strikerIndex: 0,
+    nonStrikerIndex: battingCard.length > 1 ? 1 : 0,
+    currentBowlerIndex: 0,
+    impactSubUsed: true,
+    impactSubInId: null,
+    impactSubInName: null,
+    impactSubOutId: null,
+    impactSubOutName: null,
+    bowlingImpactSubUsed: true,
+    currentOverBalls: [],
+    currentOverRuns: 0,
+    currentOverWickets: 0,
+    currentOverFours: 0,
+    currentOverSixes: 0,
+    currentOverWicketTexts: [],
+    overSummaries: [],
+    events: [],
+    partnershipRuns: 0,
+    partnershipBalls: 0,
+    batterSetMeters: {},
+    batterBoundaries: {},
+    superHitUsedIds: [],
+  };
+}
+
+export function createSuperOverSetup(
+  firstInningsBatTeam: Franchise,
+  secondInningsBatTeam: Franchise,
+  firstInningsLineup: MatchLineup,
+  secondInningsLineup: MatchLineup,
+  tieCount = 1,
+): SuperOverState {
+  // In standard Super Over rules, the team chasing in the main match bats first.
+  const soTeam1 = secondInningsBatTeam;
+  const soTeam2 = firstInningsBatTeam;
+  const soLineup1 = secondInningsLineup;
+  const soLineup2 = firstInningsLineup;
+
+  const p1 = pickDefaultSuperOverParticipants(soTeam1, soLineup1);
+  const p2 = pickDefaultSuperOverParticipants(soTeam2, soLineup2);
+
+  return {
+    phase: 'SETUP',
+    firstBattingTeamId: soTeam1.id,
+    secondBattingTeamId: soTeam2.id,
+    team1BatIds: p1.batIds,
+    team1BowlerId: p1.bowlerId,
+    team2BatIds: p2.batIds,
+    team2BowlerId: p2.bowlerId,
+    innings1: null,
+    innings2: null,
+    winnerId: null,
+    tieCount,
+    summaryText: `Super Over${tieCount > 1 ? ` #${tieCount}` : ''} ready! Select 3 batters and 1 bowler.`,
+  };
+}
+
+export function startSuperOverPlay(
+  superOver: SuperOverState,
+  franchises: Franchise[],
+  overrides?: Partial<
+    Pick<
+      SuperOverState,
+      'team1BatIds' | 'team1BowlerId' | 'team2BatIds' | 'team2BowlerId'
+    >
+  >,
+): SuperOverState {
+  const soTeam1 = franchises.find((f) => f.id === superOver.firstBattingTeamId);
+  const soTeam2 = franchises.find((f) => f.id === superOver.secondBattingTeamId);
+  if (!soTeam1 || !soTeam2) return superOver;
+
+  const team1BatIds = overrides?.team1BatIds ?? superOver.team1BatIds;
+  const team1BowlerId = overrides?.team1BowlerId ?? superOver.team1BowlerId;
+  const team2BatIds = overrides?.team2BatIds ?? superOver.team2BatIds;
+  const team2BowlerId = overrides?.team2BowlerId ?? superOver.team2BowlerId;
+
+  const inn1 = createSuperOverInnings(
+    soTeam1,
+    soTeam2,
+    team1BatIds,
+    team2BowlerId,
+  );
+
+  return {
+    ...superOver,
+    team1BatIds,
+    team1BowlerId,
+    team2BatIds,
+    team2BowlerId,
+    phase: 'INNINGS_1',
+    innings1: inn1,
+    innings2: null,
+    winnerId: null,
+    summaryText: `Super Over${superOver.tieCount > 1 ? ` #${superOver.tieCount}` : ''}: ${soTeam1.shortCode} batting first.`,
+  };
+}
+
+export function simulateSuperOverBall(
+  superOver: SuperOverState,
+  franchises: Franchise[],
+  pitch?: PitchProfile,
+  difficulty: DifficultyLevel = 'PRO',
+  userFranchiseId?: string | null,
+  interactive?: InteractiveBallOptions,
+  rng: () => number = Math.random,
+): SuperOverState {
+  const soTeam1 = franchises.find((f) => f.id === superOver.firstBattingTeamId);
+  const soTeam2 = franchises.find((f) => f.id === superOver.secondBattingTeamId);
+  if (!soTeam1 || !soTeam2) return superOver;
+
+  if (superOver.phase === 'SETUP') {
+    return startSuperOverPlay(superOver, franchises);
+  }
+
+  if (superOver.phase === 'INNINGS_1') {
+    const inn1 =
+      superOver.innings1 ??
+      createSuperOverInnings(
+        soTeam1,
+        soTeam2,
+        superOver.team1BatIds,
+        superOver.team2BowlerId,
+      );
+    const dummyLineup: MatchLineup = {
+      franchiseId: soTeam1.id,
+      playingIds: superOver.team1BatIds,
+      designatedWkId: null,
+      namedSubIds: [],
+      primaryImpactId: null,
+    };
+    const nextInn1 = simulateNextBall(
+      inn1,
+      1,
+      soTeam1,
+      soTeam2,
+      dummyLineup,
+      null,
+      rng,
+      false,
+      pitch,
+      difficulty,
+      userFranchiseId,
+      interactive,
+    );
+    if (isInningsComplete(nextInn1, null)) {
+      const inn2 = createSuperOverInnings(
+        soTeam2,
+        soTeam1,
+        superOver.team2BatIds,
+        superOver.team1BowlerId,
+      );
+      return {
+        ...superOver,
+        phase: 'INNINGS_2',
+        innings1: nextInn1,
+        innings2: inn2,
+        summaryText: `${soTeam2.shortCode} need ${nextInn1.runs + 1} runs in 6 balls!`,
+      };
+    }
+    return {
+      ...superOver,
+      innings1: nextInn1,
+    };
+  }
+
+  if (superOver.phase === 'INNINGS_2' && superOver.innings1) {
+    const inn1 = superOver.innings1;
+    const inn2 =
+      superOver.innings2 ??
+      createSuperOverInnings(
+        soTeam2,
+        soTeam1,
+        superOver.team2BatIds,
+        superOver.team1BowlerId,
+      );
+    const target = inn1.runs + 1;
+    const dummyLineup: MatchLineup = {
+      franchiseId: soTeam2.id,
+      playingIds: superOver.team2BatIds,
+      designatedWkId: null,
+      namedSubIds: [],
+      primaryImpactId: null,
+    };
+    const nextInn2 = simulateNextBall(
+      inn2,
+      2,
+      soTeam2,
+      soTeam1,
+      dummyLineup,
+      target,
+      rng,
+      false,
+      pitch,
+      difficulty,
+      userFranchiseId,
+      interactive,
+    );
+
+    if (!isInningsComplete(nextInn2, target)) {
+      return {
+        ...superOver,
+        innings2: nextInn2,
+      };
+    }
+
+    if (nextInn2.runs > inn1.runs) {
+      return {
+        ...superOver,
+        phase: 'COMPLETE',
+        innings2: nextInn2,
+        winnerId: soTeam2.id,
+        summaryText: `${soTeam2.shortCode} won Super Over (${nextInn2.runs}/${nextInn2.wickets} vs ${inn1.runs}/${inn1.wickets})!`,
+      };
+    }
+    if (inn1.runs > nextInn2.runs) {
+      return {
+        ...superOver,
+        phase: 'COMPLETE',
+        innings2: nextInn2,
+        winnerId: soTeam1.id,
+        summaryText: `${soTeam1.shortCode} won Super Over (${inn1.runs}/${inn1.wickets} vs ${nextInn2.runs}/${nextInn2.wickets})!`,
+      };
+    }
+
+    // Super Over tied too!
+    if (superOver.tieCount < 2) {
+      return {
+        ...superOver,
+        phase: 'SETUP',
+        innings1: null,
+        innings2: null,
+        tieCount: superOver.tieCount + 1,
+        summaryText: `Super Over #${superOver.tieCount} TIED (${inn1.runs}-${nextInn2.runs})! Launching Super Over #${superOver.tieCount + 1}!`,
+      };
+    }
+
+    // Final tiebreak after 2nd Super Over: boundary countback then wickets lost
+    const b1 = inn1.battingCard.reduce((a, b) => a + b.fours + b.sixes, 0);
+    const b2 = nextInn2.battingCard.reduce((a, b) => a + b.fours + b.sixes, 0);
+    const winner =
+      b2 > b1 || (b2 === b1 && nextInn2.wickets < inn1.wickets)
+        ? soTeam2
+        : soTeam1;
+    return {
+      ...superOver,
+      phase: 'COMPLETE',
+      innings2: nextInn2,
+      winnerId: winner.id,
+      summaryText: `${winner.shortCode} won Super Over #${superOver.tieCount} on boundary tiebreak!`,
+    };
+  }
+
+  return superOver;
+}
+
+export function resolveSuperOverInstant(
+  firstInningsBatTeam: Franchise,
+  secondInningsBatTeam: Franchise,
+  firstInningsLineup: MatchLineup,
+  secondInningsLineup: MatchLineup,
+  pitch?: PitchProfile,
+  difficulty: DifficultyLevel = 'PRO',
+  rng: () => number = Math.random,
+): SuperOverState {
+  const franchises = [firstInningsBatTeam, secondInningsBatTeam];
+  let so = createSuperOverSetup(
+    firstInningsBatTeam,
+    secondInningsBatTeam,
+    firstInningsLineup,
+    secondInningsLineup,
+    1,
+  );
+  let guard = 0;
+  while (so.phase !== 'COMPLETE' && guard < 120) {
+    if (so.phase === 'SETUP') {
+      so = startSuperOverPlay(so, franchises);
+    } else {
+      so = simulateSuperOverBall(
+        so,
+        franchises,
+        pitch,
+        difficulty,
+        null,
+        undefined,
+        rng,
+      );
+    }
+    guard += 1;
+  }
+  return so;
 }
 
 export interface TestMatchLiveStatus {

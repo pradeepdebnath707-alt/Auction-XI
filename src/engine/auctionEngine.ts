@@ -1,14 +1,17 @@
 import { evaluatePlayerForBot } from './botBidderAI';
+import { assignHomePitchesToFranchises } from './pitchDatabase';
 import {
   buildDynamicBalancedDeck,
   buildSetWiseAuctionPool,
   filterAndDeduplicatePlayers,
+  generateDomesticRookiePlayer,
   loadCuratedPlayers,
 } from './playerLoader';
 import {
   AuctionDeckMode,
   AuctionState,
   BalancedShuffleDeckConfig,
+  DifficultyLevel,
   EraPool,
   Franchise,
   GameModeSpec,
@@ -108,6 +111,7 @@ export function validateBid(
   nextBidCr: number,
   highestBidderId: string | null,
   mode: GameModeSpec,
+  difficulty?: DifficultyLevel,
 ): BidValidationResult {
   if (highestBidderId === franchise.id) {
     return { allowed: false, reason: 'Holding highest bid' };
@@ -143,22 +147,6 @@ export function validateBid(
     };
   }
 
-  // Ensure enough non-WK players remain achievable to cover overs at max 3 overs/bowler
-  if (player.role === 'WK') {
-    const requiredBowlers = getRequiredBowlersCount(mode);
-    const nonWkCount = getNonWkCount(franchise);
-    const remainingMaxAfterThis = Math.max(
-      0,
-      mode.maxSquadSize - (franchise.squad.length + 1),
-    );
-    if (nonWkCount + remainingMaxAfterThis < requiredBowlers) {
-      return {
-        allowed: false,
-        reason: `Must keep slots for ${requiredBowlers} non-WK bowlers (${mode.maxOversPerBowler} ov max each)`,
-      };
-    }
-  }
-
   const remainingMandatorySlotsAfterThis = Math.max(
     0,
     mode.minSquadSize - (franchise.squad.length + 1),
@@ -182,6 +170,7 @@ export function getSafeMaxBidCr(
   franchise: Franchise,
   player: Player,
   mode: GameModeSpec,
+  difficulty?: DifficultyLevel,
 ): number {
   if (franchise.squad.length >= mode.maxSquadSize) return 0;
   if (player.isOverseas && getOverseasCount(franchise) >= mode.maxOverseasSquad) {
@@ -203,18 +192,6 @@ export function getSafeMaxBidCr(
   ) {
     return 0;
   }
-  if (player.role === 'WK') {
-    const requiredBowlers = getRequiredBowlersCount(mode);
-    const nonWkCount = getNonWkCount(franchise);
-    const remainingMaxAfterThis = Math.max(
-      0,
-      mode.maxSquadSize - (franchise.squad.length + 1),
-    );
-    if (nonWkCount + remainingMaxAfterThis < requiredBowlers) {
-      return 0;
-    }
-  }
-
   const remainingMandatorySlotsAfterThis = Math.max(
     0,
     mode.minSquadSize - (franchise.squad.length + 1),
@@ -233,6 +210,7 @@ export function submitJumpBid(
   franchiseId: string,
   targetBidCr: number,
   mode: GameModeSpec,
+  difficulty?: DifficultyLevel,
 ): { nextAuction: AuctionState; allowed: boolean; reason: string | null } {
   if (auction.status !== 'BIDDING') {
     return { nextAuction: auction, allowed: false, reason: 'Bidding is not active' };
@@ -262,6 +240,7 @@ export function submitJumpBid(
     roundedTarget,
     auction.highestBidderId,
     mode,
+    difficulty,
   );
   if (!validation.allowed) {
     return { nextAuction: auction, allowed: false, reason: validation.reason };
@@ -407,11 +386,15 @@ export function createInitialFranchises(
       isHost: false,
       purseRemainingCr: mode.startingPurseCr,
       captainId: null,
+      seasonalFormFactor: 1.0,
       squad: [],
     });
   }
 
-  return franchises;
+  return assignHomePitchesToFranchises(franchises, 'team_host').map((f) => ({
+    ...f,
+    seasonalFormFactor: f.seasonalFormFactor ?? 1.0,
+  }));
 }
 
 export function switchFranchiseSelection(
@@ -609,6 +592,7 @@ export function resolveViaBotConsensusSkip(
   franchises: Franchise[],
   mode: GameModeSpec,
   botCapsOverride?: Record<string, number>,
+  difficulty?: DifficultyLevel,
 ): { nextAuction: AuctionState; nextFranchises: Franchise[] } {
   const player = auction.pool[auction.currentIndex];
   if (!player) {
@@ -619,11 +603,15 @@ export function resolveViaBotConsensusSkip(
   }
 
   const bots = franchises.filter((f) => f.isBot);
+  const remainingQueue = auction.pool.slice(auction.currentIndex + 1);
   const botValuations = bots
     .map((bot) => {
       const cap =
         botCapsOverride?.[bot.id] ??
-        evaluatePlayerForBot(bot, player, mode).maxWillingCr;
+        evaluatePlayerForBot(bot, player, mode, undefined, {
+          difficulty,
+          remainingQueue,
+        }).maxWillingCr;
       const canBase = validateBid(
         bot,
         player,
@@ -632,6 +620,7 @@ export function resolveViaBotConsensusSkip(
           : player.basePriceCr,
         auction.highestBidderId,
         mode,
+        difficulty,
       );
       return { bot, cap, canBid: canBase.allowed };
     })
@@ -651,7 +640,14 @@ export function resolveViaBotConsensusSkip(
     while (finalPrice < runnerUpCap && finalPrice < winner.cap) {
       const nextStep = getNextBidAmount(finalPrice, winner.bot.id);
       if (nextStep > winner.cap) break;
-      const valid = validateBid(winner.bot, player, nextStep, null, mode);
+      const valid = validateBid(
+        winner.bot,
+        player,
+        nextStep,
+        null,
+        mode,
+        difficulty,
+      );
       if (!valid.allowed) break;
       finalPrice = nextStep;
     }
@@ -662,6 +658,7 @@ export function resolveViaBotConsensusSkip(
       finalPrice,
       auction.highestBidderId,
       mode,
+      difficulty,
     );
     if (winnerCheck.allowed) {
       updatedAuction = {
@@ -681,6 +678,7 @@ export function toggleHumanSkip(
   humanFranchiseId: string,
   mode: GameModeSpec,
   botCapsOverride?: Record<string, number>,
+  difficulty?: DifficultyLevel,
 ): { nextAuction: AuctionState; nextFranchises: Franchise[]; resolvedBySkip: boolean } {
   const already = auction.skippedByFranchiseIds.includes(humanFranchiseId);
   const nextSkips = already
@@ -693,6 +691,7 @@ export function toggleHumanSkip(
       franchises,
       mode,
       botCapsOverride,
+      difficulty,
     );
     return { ...res, resolvedBySkip: true };
   }
@@ -718,6 +717,7 @@ export function toggleSkipEntireSet(
   humanFranchiseId: string,
   mode: GameModeSpec,
   botCapsOverride?: Record<string, number>,
+  difficulty?: DifficultyLevel,
 ): SkipEntireSetResult {
   if (auction.status !== 'BIDDING') {
     return {
@@ -766,6 +766,7 @@ export function toggleSkipEntireSet(
       currFranchises,
       mode,
       guard === 0 ? botCapsOverride : undefined,
+      difficulty,
     );
     const latestEntry = res.nextAuction.soldLog[0];
     if (latestEntry) {
@@ -968,31 +969,23 @@ export function resolveCurrentLot(
 
 function topUpShortSquads(
   franchises: Franchise[],
-  pool: Player[],
-  soldLog: AuctionState['soldLog'],
+  _pool: Player[],
+  _soldLog: AuctionState['soldLog'],
   mode: GameModeSpec,
 ): Franchise[] {
-  const soldIds = new Set(soldLog.filter((s) => s.sold).map((s) => s.player.id));
   const usedIds = new Set<string>();
   for (const f of franchises) {
     for (const s of f.squad) {
       usedIds.add(s.player.id);
     }
   }
-  const combinedCurated: Player[] = [];
-  const seen = new Set<string>();
-  for (const p of [...pool, ...loadCuratedPlayers()]) {
-    if (!seen.has(p.id) && !soldIds.has(p.id) && !usedIds.has(p.id)) {
-      seen.add(p.id);
-      combinedCurated.push(p);
-    }
-  }
 
+  let rookieCounter = 1;
   return franchises.map((f) => {
     let updated = { ...f, squad: [...f.squad] };
 
     const addPlayer = (candidate: Player) => {
-      if (usedIds.has(candidate.id)) return;
+      if (updated.squad.some((s) => s.player.id === candidate.id)) return;
       usedIds.add(candidate.id);
       const price = fromLakhs(Math.min(20, toLakhs(updated.purseRemainingCr)));
       updated = {
@@ -1002,40 +995,38 @@ function topUpShortSquads(
       };
     };
 
+    // Strict Emergency / Empty-Pool Rule: NEVER inject S-Rank/A-Rank legends.
+    // Generate strictly Rank C / Domestic Rookie prospects (60-72 OVR, ₹0.20 Cr).
     if (getWicketkeeperCount(updated) === 0) {
-      const ovsFull = getOverseasCount(updated) >= mode.maxOverseasSquad;
-      const unsoldWk =
-        combinedCurated.find(
-          (p) =>
-            !usedIds.has(p.id) &&
-            p.role === 'WK' &&
-            (!ovsFull || !p.isOverseas),
-        ) ?? combinedCurated.find((p) => !usedIds.has(p.id) && p.role === 'WK');
-      if (unsoldWk) {
-        addPlayer(unsoldWk);
-      }
+      const rookieWk = generateDomesticRookiePlayer({
+        index: rookieCounter++,
+        roleHint: 'WK',
+        existingIds: usedIds,
+      });
+      addPlayer(rookieWk);
     }
 
     const requiredBowlers = getRequiredBowlersCount(mode);
-    while (updated.squad.length < mode.minSquadSize) {
-      const ovsFull = getOverseasCount(updated) >= mode.maxOverseasSquad;
+    let fillGuard = 0;
+    while (updated.squad.length < mode.minSquadSize && fillGuard < 40) {
+      fillGuard += 1;
       const needNonWk = getNonWkCount(updated) < requiredBowlers;
-      const candidate =
-        combinedCurated.find(
-          (p) =>
-            !usedIds.has(p.id) &&
-            (!ovsFull || !p.isOverseas) &&
-            (!needNonWk || p.role !== 'WK'),
-        ) ??
-        combinedCurated.find(
-          (p) => !usedIds.has(p.id) && (!ovsFull || !p.isOverseas),
-        ) ??
-        combinedCurated.find((p) => !usedIds.has(p.id));
-      if (candidate) {
-        addPlayer(candidate);
-      } else {
-        break;
-      }
+      const roleHint: Player['role'] = needNonWk
+        ? rookieCounter % 3 === 0
+          ? 'AR'
+          : 'BOWL'
+        : rookieCounter % 3 === 0
+          ? 'BAT'
+          : rookieCounter % 3 === 1
+            ? 'BOWL'
+            : 'AR';
+      const rookie = generateDomesticRookiePlayer({
+        index: rookieCounter++,
+        roleHint,
+        bowlingStyleHint: rookieCounter % 2 === 0 ? 'PACE' : 'SPIN',
+        existingIds: usedIds,
+      });
+      addPlayer(rookie);
     }
 
     return updated;

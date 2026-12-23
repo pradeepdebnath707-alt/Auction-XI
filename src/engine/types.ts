@@ -102,6 +102,55 @@ export const ALL_ERAS: EraPool[] = [
   '2021-2027',
 ];
 
+export type SeasonEraPresetId =
+  | '2008'
+  | '2010'
+  | '2016'
+  | '2020'
+  | '2026'
+  | 'ALL_TIME_MIX';
+
+export interface SeasonEraPresetSpec {
+  id: SeasonEraPresetId;
+  label: string;
+  subtitle: string;
+  eras: EraPool[];
+}
+
+export const SEASON_ERA_PRESETS: SeasonEraPresetSpec[] = [
+  { id: '2008', label: '2008', subtitle: 'Inaugural Icons', eras: ['2008-2010'] },
+  {
+    id: '2010',
+    label: '2010',
+    subtitle: 'Classic Dynasty',
+    eras: ['2008-2010', '2011-2015'],
+  },
+  { id: '2016', label: '2016', subtitle: 'Peak T20 Legends', eras: ['2016-2020'] },
+  {
+    id: '2020',
+    label: '2020',
+    subtitle: 'Modern Transition',
+    eras: ['2016-2020', '2021-2027'],
+  },
+  { id: '2026', label: '2026', subtitle: 'Current Meta Stars', eras: ['2021-2027'] },
+  {
+    id: 'ALL_TIME_MIX',
+    label: 'ALL-TIME MIX',
+    subtitle: 'Full Curated Pool',
+    eras: [...ALL_ERAS],
+  },
+];
+
+export function resolveSeasonEraPresetId(eras: EraPool[]): SeasonEraPresetId {
+  const key = [...eras].sort().join(',');
+  for (const preset of SEASON_ERA_PRESETS) {
+    if ([...preset.eras].sort().join(',') === key) {
+      return preset.id;
+    }
+  }
+  return 'ALL_TIME_MIX';
+}
+
 export interface OfficialFranchise {
   id: string;
   name: string;
@@ -250,13 +299,40 @@ export const OFFICIAL_IPL_FRANCHISES: OfficialFranchise[] = [
   },
 ];
 
+export type RankTierCode = 'S' | 'A' | 'B' | 'C';
+
+export type BattingStyle = 'RHB' | 'LHB';
+
+export interface PlayerAttributes {
+  consistency: number; // 0-100
+  strikeTempo: number; // 0-100
+  boundaryHit: number; // 0-100
+}
+
 export interface PublicStats {
   matches?: number;
   runs?: number;
+  average?: number;
   strikeRate?: number;
   wickets?: number;
   economy?: number;
   catches?: number;
+}
+
+export interface CareerSaveStats {
+  seasonsPlayed: number;
+  matches: number;
+  runs: number;
+  balls: number;
+  fours: number;
+  sixes: number;
+  highestScore: number;
+  wickets: number;
+  oversBalls: number;
+  runsConceded: number;
+  catches: number;
+  stumpings: number;
+  mvpAwards: number;
 }
 
 export interface HiddenEngine {
@@ -270,7 +346,9 @@ export interface HiddenEngine {
 export interface Player {
   id: string;
   name: string;
+  shortName?: string;
   role: PlayerRole;
+  battingStyle?: BattingStyle;
   bowlingStyle?: BowlingStyle;
   auctionSet: AuctionSetId;
   nationality: string;
@@ -278,7 +356,19 @@ export interface Player {
   basePriceCr: number;
   eras: EraPool[];
   abilities: string[];
+  abilityTag?: string | null;
+  attributes?: PlayerAttributes;
   publicStats: PublicStats;
+  base2026Stats?: PublicStats;
+  careerSaveStats?: CareerSaveStats;
+  rank?: RankTierCode;
+  rankTier?: RankTierCode;
+  rankTitle?: string;
+  ovr?: number;
+  age?: number;
+  retiredYear?: number;
+  isRookie?: boolean;
+  rookieOriginYear?: number;
   hiddenEngine: HiddenEngine;
 }
 
@@ -486,7 +576,49 @@ export function getPresetTeamCount(mode: GameModeId): 4 | 6 | 8 | 10 | null {
   return null;
 }
 
-export type DifficultyLevel = 'NORMAL' | 'HARD' | 'INDIAN_LEVEL';
+export type DifficultyLevel =
+  | 'CASUAL'
+  | 'PRO'
+  | 'HARD'
+  | 'HARDCORE'
+  | 'LEGEND'
+  | 'NORMAL'
+  | 'INDIAN_LEVEL';
+
+export const ACTIVE_DIFFICULTY_TIERS = [
+  'CASUAL',
+  'PRO',
+  'HARD',
+  'HARDCORE',
+] as const;
+
+export type ActiveDifficultyTier = (typeof ACTIVE_DIFFICULTY_TIERS)[number];
+
+export type ShotIntent =
+  | 'DEFEND'
+  | 'SINGLE'
+  | 'DOUBLE'
+  | 'FOUR'
+  | 'SIX'
+  | 'SUPER_HIT';
+
+export type PaceDeliveryType =
+  | 'OUTSWINGER'
+  | 'INSWINGER'
+  | 'YORKER'
+  | 'BOUNCER'
+  | 'OFF_CUTTER'
+  | 'KNUCKLE_BALL';
+
+export type SpinDeliveryType =
+  | 'STOCK_SPIN'
+  | 'GOOGLY_DOOSRA'
+  | 'CARROM_BALL'
+  | 'ARM_BALL'
+  | 'FLIGHTED'
+  | 'FLAT_DART';
+
+export type DeliveryType = PaceDeliveryType | SpinDeliveryType;
 
 export type PitchId =
   | 'wankhede'
@@ -498,7 +630,8 @@ export type PitchId =
   | 'mcg'
   | 'gabba'
   | 'wanderers'
-  | 'dubai';
+  | 'dubai'
+  | 'neutral_championship';
 
 export interface PitchProfile {
   id: PitchId;
@@ -511,9 +644,14 @@ export interface PitchProfile {
   paceMultiplier: number;
   spinMultiplier: number;
   wicketFactor: number;
+  spinTurn: number; // 0..100
+  paceBounce: number; // 0..100
+  battingFlatness: number; // 0..100
+  outfieldSpeed: number; // 0..100
   sixBoundaryFactor?: number;
   bigBoundary?: boolean;
   dewChasingBonus?: boolean;
+  isNeutralChampionship?: boolean;
 }
 
 export type TransportMode = 'WIFI_HOTSPOT' | 'NEARBY_P2P' | 'ONLINE_RELAY';
@@ -526,6 +664,7 @@ export interface RoomConfig {
   botAllowance: number; // 0 up to totalTeams - 1
   mode: GameModeId;
   selectedEras: EraPool[];
+  seasonEraId?: SeasonEraPresetId;
   matchesPerTeam: number;
   leagueRounds: 1 | 2;
   rtmEnabled: false;
@@ -550,6 +689,9 @@ export interface Franchise {
   isHost: boolean;
   purseRemainingCr: number;
   captainId: string | null;
+  homePitchId?: PitchId;
+  seasonalFormFactor?: number;
+  savedTournamentXI?: MatchLineup | null;
   squad: AcquiredPlayer[];
 }
 
@@ -682,6 +824,9 @@ export interface InningsState {
   events: BallOutcomeEvent[];
   partnershipRuns?: number;
   partnershipBalls?: number;
+  batterSetMeters?: Record<string, number>;
+  batterBoundaries?: Record<string, number>;
+  superHitUsedIds?: string[];
 }
 
 export type FixtureStage =
@@ -707,6 +852,21 @@ export interface ManOfTheMatchAward {
   fieldingFigures: string | null;
 }
 
+export interface SuperOverState {
+  phase: 'SETUP' | 'INNINGS_1' | 'INNINGS_2' | 'COMPLETE';
+  firstBattingTeamId: string;
+  secondBattingTeamId: string;
+  team1BatIds: string[];
+  team1BowlerId: string;
+  team2BatIds: string[];
+  team2BowlerId: string;
+  innings1: InningsState | null;
+  innings2: InningsState | null;
+  winnerId: string | null;
+  tieCount: number;
+  summaryText: string;
+}
+
 export interface MatchFixture {
   id: string;
   stage: FixtureStage;
@@ -728,6 +888,7 @@ export interface MatchFixture {
   innings2: InningsState | null;
   innings3?: InningsState | null;
   innings4?: InningsState | null;
+  superOver?: SuperOverState | null;
 }
 
 export interface PointsRow {
@@ -814,6 +975,28 @@ export type CareerPhase =
   | 'SEASON'
   | 'CAREER_COMPLETE';
 
+export interface PlayerSeasonPerformance {
+  playerId: string;
+  playerName: string;
+  franchiseId: string;
+  role: PlayerRole;
+  matches: number;
+  runs: number;
+  balls: number;
+  strikeRate: number;
+  wickets: number;
+  oversBalls: number;
+  economy: number;
+  impactPoints: number;
+  mvpAwardsCount: number;
+  seasonScore: number; // 0..100+ normalized strictly from on-field season performance
+  marketValueCr: number; // Performance-driven trade valuation independent of auction price
+  isBreakout: boolean; // True for high-performing low-price / rookie gems
+  breakoutTag?: string;
+}
+
+export type TradeOfferType = 'ALL_CASH' | 'PLAYER_SWAP' | 'HYBRID_SWAP_CASH';
+
 export interface TradeOffer {
   id: string;
   fromFranchiseId: string;
@@ -821,7 +1004,7 @@ export interface TradeOffer {
   fromShortCode: string;
   fromAccentHex: string;
   toFranchiseId: string;
-  offerType: 'ALL_CASH' | 'PLAYER_SWAP';
+  offerType: TradeOfferType;
   requestedPlayerId: string;
   requestedPlayerName: string;
   requestedPlayerRole: PlayerRole;
@@ -830,6 +1013,18 @@ export interface TradeOffer {
   offeredPlayerName?: string;
   offeredPlayerRole?: PlayerRole;
   offeredPlayerPriceCr?: number;
+  offeredPlayerIds?: string[];
+  offeredPlayers?: Array<{
+    id: string;
+    name: string;
+    role: PlayerRole;
+    priceCr: number;
+    seasonScore?: number;
+  }>;
+  fairnessBadge?: 'STEAL' | 'FAIR' | 'LOWBALL';
+  performanceScore?: number;
+  marketValueCr?: number;
+  breakoutTag?: string;
   cashAmountCr: number; // +ve = cash paid by proposer to receiver
   status: 'PENDING' | 'ACCEPTED' | 'REJECTED';
   rationale: string;
@@ -850,14 +1045,16 @@ export interface CareerYearArchive {
 
 export interface CareerState {
   careerId: string;
-  currentYear: number; // 1..16
-  maxYears: number; // 16
+  currentYear: number; // 1..50
+  maxYears: number; // 50
   phase: CareerPhase;
   completedCycles: CareerYearArchive[];
+  expansionLog?: string[];
 }
 
 export type ScreenRoute =
   | 'HOME'
+  | 'FRANCHISE_SELECT'
   | 'AUCTION'
   | 'CAPTAIN_SELECT'
   | 'TOURNAMENT_HUB'
@@ -877,6 +1074,7 @@ export interface LiveMatchSnapshot {
   innings4: InningsState | null;
   lineupMap: Record<string, MatchLineup>;
   pickedOverKey: string | null;
+  superOver?: SuperOverState | null;
 }
 
 export interface SessionState {
@@ -884,12 +1082,15 @@ export interface SessionState {
   route: ScreenRoute;
   career: CareerState;
   config: RoomConfig | null;
+  selectedFranchiseId?: string | null;
+  pendingLaunchDeckMode?: AuctionDeckMode;
   franchises: Franchise[];
   userFranchiseId: string;
   auction: AuctionState | null;
   fixtures: MatchFixture[];
   releasedPlayers: Player[];
   incomingOffers: TradeOffer[];
+  lastSeasonPerformances?: Record<string, PlayerSeasonPerformance>;
   activeFixtureId: string | null;
   activeHomeLineup: MatchLineup | null;
   activeAwayLineup: MatchLineup | null;

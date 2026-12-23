@@ -176,6 +176,17 @@ export const TournamentHubScreen: React.FC<TournamentHubScreenProps> = ({
             )}
           </div>
 
+          {career?.expansionLog && career.expansionLog.length > 0 && (
+            <div className="rounded-xl border border-purple-400/35 bg-[#1B1033]/85 px-4 py-2.5 text-xs font-semibold text-purple-100 flex items-center justify-between gap-2">
+              <span>
+                League Expansion Bulletin: {career.expansionLog[career.expansionLog.length - 1]}
+              </span>
+              <span className="font-mono-num text-[10px] uppercase tracking-wider text-[#F5B82E] shrink-0">
+                Yr {career.currentYear}
+              </span>
+            </div>
+          )}
+
           {/* DOCK TAB 1: STANDINGS */}
           {dockTab === 'STANDINGS' && (
             <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 items-start">
@@ -413,14 +424,27 @@ export const TournamentHubScreen: React.FC<TournamentHubScreenProps> = ({
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="min-w-0">
-                            <div className="text-[10px] font-bold uppercase tracking-wider text-[#F5B82E]">
-                              {fx.label}
-                              {involvesUser ? ' · Your Match' : ''}
+                            <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-[#F5B82E]">
+                              <span>
+                                {fx.label}
+                                {involvesUser ? ' · Your Match' : ''}
+                              </span>
+                              {fx.superOver && (
+                                <span className="rounded border border-amber-400/45 bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-extrabold text-amber-200">
+                                  SUPER OVER
+                                </span>
+                              )}
                             </div>
                             <div className="text-sm font-bold text-white truncate">
                               {home?.shortCode ?? 'TBD'} vs{' '}
                               {away?.shortCode ?? 'TBD'}
                             </div>
+                            {fx.pitch && (
+                              <div className="text-[10px] text-purple-200/80 truncate mt-0.5">
+                                {fx.pitch.name}
+                                {fx.stage !== 'LEAGUE' ? ' · Neutral Playoff Strip' : ''}
+                              </div>
+                            )}
                             {fx.completed && fx.resultSummary && (
                               <p className="text-[11px] text-emerald-400 mt-0.5">
                                 {fx.resultSummary}
@@ -485,9 +509,21 @@ export const TournamentHubScreen: React.FC<TournamentHubScreenProps> = ({
                     >
                       <div className="flex flex-wrap items-center justify-between gap-3">
                         <div className="space-y-1">
-                          <div className="text-[11px] font-bold uppercase tracking-wider text-[#F5B82E]">
-                            {fx.label}
-                            {involvesUser ? ' · Your Match' : ''}
+                          <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#F5B82E]">
+                            <span>
+                              {fx.label}
+                              {involvesUser ? ' · Your Match' : ''}
+                            </span>
+                            {fx.stage !== 'LEAGUE' && (
+                              <span className="rounded border border-purple-400/40 bg-purple-900/45 px-1.5 py-0.5 text-[9px] font-bold text-purple-200">
+                                Neutral Playoff Strip
+                              </span>
+                            )}
+                            {fx.superOver && (
+                              <span className="rounded border border-amber-400/45 bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-extrabold text-amber-200">
+                                SUPER OVER
+                              </span>
+                            )}
                           </div>
                           <div className="flex items-center gap-2 text-base font-bold text-white">
                             <span
@@ -510,6 +546,11 @@ export const TournamentHubScreen: React.FC<TournamentHubScreenProps> = ({
                             </span>
                             <span>{away?.name ?? 'TBD'}</span>
                           </div>
+                          {fx.pitch && (
+                            <p className="text-[11px] text-purple-200/80">
+                              Pitch: {fx.pitch.name} · {fx.pitch.tagline}
+                            </p>
+                          )}
                           {fx.completed && fx.resultSummary && (
                             <p className="text-xs text-emerald-400">
                               {fx.resultSummary}

@@ -3,11 +3,14 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { Capacitor } from '@capacitor/core';
+import { ScreenOrientation } from '@capacitor/screen-orientation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AuctionArenaScreen } from './components/AuctionArenaScreen';
 import { BootLoadingScreen } from './components/BootLoadingScreen';
 import { CaptainSelectScreen } from './components/CaptainSelectScreen';
 import { ChampionScreen } from './components/ChampionScreen';
+import { FranchiseSelectScreen } from './components/FranchiseSelectScreen';
 import { HomeScreen } from './components/HomeScreen';
 import { LineupScreen } from './components/LineupScreen';
 import { MatchSimScreen } from './components/MatchSimScreen';
@@ -20,23 +23,28 @@ import {
   createInitialAuctionState,
   createInitialFranchises,
   selectAuctionDeckMode,
+  subCr,
 } from './engine/auctionEngine';
 import {
   CAREER_MAX_YEARS,
   CareerSnapshot,
+  advanceFranchiseSeasonLifecycle,
   appendCareerYearArchive,
   autoReleaseBotPlayersForOffseason,
   buildMegaAuctionRetentionState,
   buildMiniAuctionState,
+  computeSeasonPerformanceScores,
   createInitialCareerState,
   generateIncomingTradeOffers,
   isMegaAuctionTriggerYear,
+  proposeUserSellOffer,
   proposeUserTrade,
+  recordSeasonIntoCareerPlayerStats,
   releasePlayerFromSquad,
   respondToTradeOffer,
   saveCareerSnapshot,
 } from './engine/careerEngine';
-import { autoSelectLineup } from './engine/matchSimulator';
+import { autoSelectLineup, resolveTournamentXI } from './engine/matchSimulator';
 import {
   advancePlayoffBracket,
   calculatePointsTable,
@@ -55,11 +63,13 @@ import {
   RoomConfig,
   ScreenRoute,
   SessionState,
+  TradeOfferType,
   resolveModeSpec,
 } from './engine/types';
 import { subscribeWipeAllData } from './utils/leagueHistory';
 import {
   SaveSlotsArray,
+  autoSaveToSlot1,
   deleteSaveSlotByNumber,
   loadSaveSlots,
   saveSessionToSlot,
@@ -104,7 +114,7 @@ function createAutostartSession(): SessionState {
     matchesPerTeam: 2,
     leagueRounds: 1,
     rtmEnabled: false,
-    difficulty: 'NORMAL',
+    difficulty: 'PRO',
   };
   return {
     seasonId: makeSeasonId(),
@@ -145,7 +155,30 @@ export default function App() {
   const [slots, setSlots] = useState<SaveSlotsArray>(() => loadSaveSlots());
   const [saveLoadModalOpen, setSaveLoadModalOpen] = useState<boolean>(false);
   const [saveLoadMode, setSaveLoadMode] = useState<'SAVE' | 'LOAD'>('LOAD');
+  const [autoSaveToastVisible, setAutoSaveToastVisible] = useState<boolean>(false);
+  const autoSaveTimerRef = useRef<number | null>(null);
   const liveMatchProviderRef = useRef<(() => LiveMatchSnapshot) | null>(null);
+
+  useEffect(() => {
+    try {
+      if (Capacitor.isNativePlatform?.()) {
+        ScreenOrientation.lock({ orientation: 'landscape' }).catch(() => {});
+      }
+      const screenOrientation = window.screen?.orientation as
+        | (ScreenOrientation & { lock?: (o: string) => Promise<void> })
+        | undefined;
+      if (typeof screenOrientation?.lock === 'function') {
+        screenOrientation.lock('landscape').catch(() => {});
+      }
+    } catch {
+      // Ignore browser orientation lock restrictions
+    }
+    return () => {
+      if (autoSaveTimerRef.current) {
+        window.clearTimeout(autoSaveTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     return soundEngine.subscribe(() => {
@@ -213,13 +246,26 @@ export default function App() {
       userFranchiseId: next.userFranchiseId,
       fixtures: next.fixtures,
       teamLineups: {},
-      difficulty: next.config.difficulty ?? 'NORMAL',
+      difficulty: next.config.difficulty ?? 'PRO',
       savedAtIso: new Date().toISOString(),
     });
   }, []);
 
+  const triggerAutoSaveSlot1 = useCallback((next: SessionState) => {
+    if (!next.config || next.franchises.length === 0) return;
+    autoSaveToSlot1(next, null);
+    setAutoSaveToastVisible(true);
+    if (autoSaveTimerRef.current) {
+      window.clearTimeout(autoSaveTimerRef.current);
+    }
+    autoSaveTimerRef.current = window.setTimeout(() => {
+      setAutoSaveToastVisible(false);
+    }, 2600);
+  }, []);
+
   const canSaveCurrentGame =
     session.route !== 'HOME' &&
+    session.route !== 'FRANCHISE_SELECT' &&
     session.franchises.length > 0 &&
     Boolean(session.config);
 
@@ -298,9 +344,10 @@ export default function App() {
     ],
   );
 
-  const handleStartOfflineAuction = (
+  const launchConfirmedAuction = (
     cfg: RoomConfig,
     deckMode: AuctionDeckMode,
+    selectedFranchiseId: string | null = null,
   ) => {
     const franchises = createInitialFranchises(cfg);
     const baseAuction = createInitialAuctionState(cfg);
@@ -319,6 +366,8 @@ export default function App() {
       config: cfg,
       franchises,
       userFranchiseId: 'team_host',
+      selectedFranchiseId,
+      pendingLaunchDeckMode: deckMode,
       auction: configuredAuction,
       fixtures: [],
       releasedPlayers: [],
@@ -327,6 +376,35 @@ export default function App() {
       activeHomeLineup: null,
       activeAwayLineup: null,
     });
+  };
+
+  const handleStartOfflineAuction = (
+    cfg: RoomConfig,
+    deckMode: AuctionDeckMode,
+  ) => {
+    // Enforce mandatory manual Franchise Selection slider on fresh career start (no default MI lock)
+    if (!cfg.hostFranchiseName.trim()) {
+      soundEngine.playScreenSlide();
+      setSession({
+        seasonId: makeSeasonId(),
+        route: 'FRANCHISE_SELECT',
+        career: createInitialCareerState(),
+        config: { ...cfg, hostFranchiseName: '' },
+        franchises: [],
+        userFranchiseId: 'team_host',
+        selectedFranchiseId: null,
+        pendingLaunchDeckMode: deckMode,
+        auction: null,
+        fixtures: [],
+        releasedPlayers: [],
+        incomingOffers: [],
+        activeFixtureId: null,
+        activeHomeLineup: null,
+        activeAwayLineup: null,
+      });
+      return;
+    }
+    launchConfirmedAuction(cfg, deckMode, null);
   };
 
   const handleResumeCareer = (snapshot: CareerSnapshot) => {
@@ -420,8 +498,18 @@ export default function App() {
         ...prev,
         route: 'TOSS',
         activeFixtureId: fixture.id,
-        activeHomeLineup: autoSelectLineup(home, mode),
-        activeAwayLineup: autoSelectLineup(away, mode),
+        activeHomeLineup: autoSelectLineup(
+          home,
+          mode,
+          fixture.pitch,
+          session.config?.difficulty,
+        ),
+        activeAwayLineup: autoSelectLineup(
+          away,
+          mode,
+          fixture.pitch,
+          session.config?.difficulty,
+        ),
       }));
     }
   };
@@ -439,18 +527,54 @@ export default function App() {
     const homeLineup =
       home.id === session.userFranchiseId
         ? userLineup
-        : autoSelectLineup(home, mode);
+        : autoSelectLineup(
+            home,
+            mode,
+            fixture.pitch,
+            session.config.difficulty,
+          );
     const awayLineup =
       away.id === session.userFranchiseId
         ? userLineup
-        : autoSelectLineup(away, mode);
+        : autoSelectLineup(
+            away,
+            mode,
+            fixture.pitch,
+            session.config.difficulty,
+          );
 
-    setSession((prev) => ({
-      ...prev,
-      route: 'TOSS',
-      activeHomeLineup: homeLineup,
-      activeAwayLineup: awayLineup,
-    }));
+    setSession((prev) => {
+      const nextFranchises = prev.franchises.map((f) =>
+        f.id === prev.userFranchiseId
+          ? { ...f, savedTournamentXI: userLineup }
+          : f,
+      );
+      const next: SessionState = {
+        ...prev,
+        franchises: nextFranchises,
+        route: 'TOSS',
+        activeHomeLineup: homeLineup,
+        activeAwayLineup: awayLineup,
+      };
+      persistCareer(next);
+      triggerAutoSaveSlot1(next);
+      return next;
+    });
+  };
+
+  const handleSkipLineupWithAutoXI = () => {
+    if (!session.config || !session.activeFixtureId) return;
+    const mode = resolveModeSpec(session.config);
+    const fixture = session.fixtures.find((f) => f.id === session.activeFixtureId);
+    const userTeam = session.franchises.find((f) => f.id === session.userFranchiseId);
+    if (!fixture || !userTeam) return;
+    const resolved = resolveTournamentXI(
+      userTeam,
+      mode,
+      fixture.pitch,
+      session.config.difficulty,
+    );
+    handleLockLineup(resolved.lineup);
   };
 
   const handleTossComplete = (toss: TossResultPayload) => {
@@ -491,6 +615,7 @@ export default function App() {
         restoredMatchSnapshot: null,
       };
       persistCareer(next);
+      triggerAutoSaveSlot1(next);
       return next;
     });
   };
@@ -498,7 +623,7 @@ export default function App() {
   const handleSimSingleFixture = (fixtureId: string) => {
     if (!session.config) return;
     const mode = resolveModeSpec(session.config);
-    const difficulty = session.config.difficulty ?? 'NORMAL';
+    const difficulty = session.config.difficulty ?? 'PRO';
     setSession((prev) => {
       const updated = prev.fixtures.map((fx) =>
         fx.id === fixtureId && !fx.completed
@@ -519,6 +644,7 @@ export default function App() {
         fixtures: withPlayoffs,
       };
       persistCareer(next);
+      triggerAutoSaveSlot1(next);
       return next;
     });
   };
@@ -526,7 +652,7 @@ export default function App() {
   const handleSimAllRemaining = () => {
     if (!session.config) return;
     const mode = resolveModeSpec(session.config);
-    const difficulty = session.config.difficulty ?? 'NORMAL';
+    const difficulty = session.config.difficulty ?? 'PRO';
     setSession((prev) => {
       let current = [...prev.fixtures];
       let guard = 0;
@@ -552,6 +678,7 @@ export default function App() {
         fixtures: current,
       };
       persistCareer(next);
+      triggerAutoSaveSlot1(next);
       return next;
     });
   };
@@ -572,6 +699,17 @@ export default function App() {
     const userRankIdx = table.findIndex(
       (r) => r.franchiseId === session.userFranchiseId,
     );
+
+    const franchisesWithCareerStats = recordSeasonIntoCareerPlayerStats(
+      session.franchises,
+      session.fixtures,
+    );
+    const lifecycle = advanceFranchiseSeasonLifecycle(
+      franchisesWithCareerStats,
+      session.career.currentYear,
+      session.userFranchiseId,
+    );
+    const agedFranchises = lifecycle.franchises;
 
     const archivedCareer = appendCareerYearArchive(session.career, {
       year: session.career.currentYear,
@@ -596,8 +734,10 @@ export default function App() {
           ...prev,
           route: 'OFFSEASON',
           career: doneCareer,
+          franchises: agedFranchises,
         };
         persistCareer(next);
+        triggerAutoSaveSlot1(next);
         return next;
       });
       return;
@@ -613,24 +753,32 @@ export default function App() {
           ...prev,
           route: 'OFFSEASON',
           career: megaCareer,
+          franchises: agedFranchises,
           releasedPlayers: [],
           incomingOffers: [],
         };
         persistCareer(next);
+        triggerAutoSaveSlot1(next);
         return next;
       });
       return;
     }
 
     const botRel = autoReleaseBotPlayersForOffseason(
-      session.franchises,
+      agedFranchises,
       session.userFranchiseId,
       mode,
+    );
+    const lastSeasonPerformances = computeSeasonPerformanceScores(
+      botRel.franchises,
+      session.fixtures,
     );
     const offers = generateIncomingTradeOffers(
       botRel.franchises,
       session.userFranchiseId,
       mode,
+      Math.random,
+      lastSeasonPerformances,
     );
     const offCareer: CareerState = {
       ...archivedCareer,
@@ -644,8 +792,10 @@ export default function App() {
         franchises: botRel.franchises,
         releasedPlayers: botRel.releasedPlayers,
         incomingOffers: offers,
+        lastSeasonPerformances,
       };
       persistCareer(next);
+      triggerAutoSaveSlot1(next);
       return next;
     });
   };
@@ -671,6 +821,33 @@ export default function App() {
         <HomeScreen
           onStartOfflineAuction={handleStartOfflineAuction}
           onResumeCareer={handleResumeCareer}
+        />
+      )}
+
+      {session.route === 'FRANCHISE_SELECT' && session.config && (
+        <FranchiseSelectScreen
+          pendingConfig={session.config}
+          initialSelectedFranchiseId={session.selectedFranchiseId ?? null}
+          onBack={() =>
+            setSession((prev) => ({
+              ...prev,
+              route: 'HOME',
+              selectedFranchiseId: null,
+            }))
+          }
+          onConfirmAndEnterAuction={(club, selectedEras, seasonEraId) => {
+            if (!session.config) return;
+            launchConfirmedAuction(
+              {
+                ...session.config,
+                hostFranchiseName: club.name,
+                selectedEras,
+                seasonEraId,
+              },
+              session.pendingLaunchDeckMode ?? 'BALANCED_SHUFFLE',
+              club.id,
+            );
+          }}
         />
       )}
 
@@ -722,7 +899,12 @@ export default function App() {
           onSimAllRemaining={handleSimAllRemaining}
           onViewChampion={() => {
             soundFx.playChampionFanfare();
-            setSession((prev) => ({ ...prev, route: 'CHAMPION' }));
+            setSession((prev) => {
+              const next: SessionState = { ...prev, route: 'CHAMPION' };
+              persistCareer(next);
+              triggerAutoSaveSlot1(next);
+              return next;
+            });
           }}
         />
       )}
@@ -747,6 +929,7 @@ export default function App() {
               userFranchise={userTeam}
               opponentFranchise={oppTeam}
               onLockLineup={handleLockLineup}
+              onSkipWithAutoXI={handleSkipLineupWithAutoXI}
             />
           );
         })()}
@@ -800,7 +983,7 @@ export default function App() {
               homeLineup={session.activeHomeLineup}
               awayLineup={session.activeAwayLineup}
               userFranchiseId={session.userFranchiseId}
-              difficulty={session.config.difficulty ?? 'NORMAL'}
+              difficulty={session.config.difficulty ?? 'PRO'}
               muted={muted}
               onToggleMute={toggleMute}
               initialMatchSnapshot={session.restoredMatchSnapshot ?? null}
@@ -860,7 +1043,11 @@ export default function App() {
           userFranchiseId={session.userFranchiseId}
           releasedPlayers={session.releasedPlayers}
           incomingOffers={session.incomingOffers}
+          seasonPerformances={session.lastSeasonPerformances}
           onReleasePlayer={(playerId) => {
+            const existingSlot = session.franchises
+              .find((f) => f.id === session.userFranchiseId)
+              ?.squad.find((s) => s.player.id === playerId);
             const res = releasePlayerFromSquad(
               session.franchises,
               session.userFranchiseId,
@@ -874,10 +1061,38 @@ export default function App() {
                   releasedPlayers: [...prev.releasedPlayers, res.releasedPlayer!],
                 };
                 persistCareer(next);
+                triggerAutoSaveSlot1(next);
                 return next;
               });
             }
-            return { error: res.error };
+            return {
+              error: res.error,
+              releasedSlot: !res.error && existingSlot ? existingSlot : null,
+            };
+          }}
+          onUndoReleasePlayer={(slot) => {
+            setSession((prev) => {
+              const nextFranchises = prev.franchises.map((f) => {
+                if (f.id !== prev.userFranchiseId) return f;
+                if (f.squad.some((s) => s.player.id === slot.player.id)) return f;
+                return {
+                  ...f,
+                  purseRemainingCr: Math.max(0, subCr(f.purseRemainingCr, slot.boughtPriceCr)),
+                  squad: [...f.squad, slot],
+                };
+              });
+              const nextReleased = prev.releasedPlayers.filter(
+                (p) => p.id !== slot.player.id,
+              );
+              const next: SessionState = {
+                ...prev,
+                franchises: nextFranchises,
+                releasedPlayers: nextReleased,
+              };
+              persistCareer(next);
+              triggerAutoSaveSlot1(next);
+              return next;
+            });
           }}
           onRespondOffer={(offer, accept) => {
             if (!session.config) return { accepted: false, error: 'Missing config' };
@@ -899,7 +1114,14 @@ export default function App() {
             });
             return { accepted: res.accepted, error: res.error };
           }}
-          onProposeTrade={(params) => {
+          onProposeTrade={(params: {
+            targetFranchiseId: string;
+            targetPlayerId: string;
+            offerType: TradeOfferType;
+            offeredUserPlayerId?: string;
+            offeredUserPlayerIds?: string[];
+            cashOfferCr: number;
+          }) => {
             if (!session.config) {
               return { accepted: false, message: 'Missing configuration.' };
             }
@@ -910,8 +1132,43 @@ export default function App() {
               targetPlayerId: params.targetPlayerId,
               offerType: params.offerType,
               offeredUserPlayerId: params.offeredUserPlayerId,
+              offeredUserPlayerIds: params.offeredUserPlayerIds,
               cashOfferCr: params.cashOfferCr,
               mode: resolveModeSpec(session.config),
+              seasonPerformances: session.lastSeasonPerformances,
+            });
+            if (res.accepted) {
+              setSession((prev) => {
+                const next: SessionState = {
+                  ...prev,
+                  franchises: res.franchises,
+                };
+                persistCareer(next);
+                return next;
+              });
+            }
+            return { accepted: res.accepted, message: res.message };
+          }}
+          onProposeSellOffer={(params: {
+            buyerFranchiseId: string;
+            sellPlayerId: string;
+            offerType: TradeOfferType;
+            requestedRivalPlayerIds?: string[];
+            cashAskCr: number;
+          }) => {
+            if (!session.config) {
+              return { accepted: false, message: 'Missing configuration.' };
+            }
+            const res = proposeUserSellOffer({
+              franchises: session.franchises,
+              userFranchiseId: session.userFranchiseId,
+              buyerFranchiseId: params.buyerFranchiseId,
+              sellPlayerId: params.sellPlayerId,
+              offerType: params.offerType,
+              requestedRivalPlayerIds: params.requestedRivalPlayerIds,
+              cashAskCr: params.cashAskCr,
+              mode: resolveModeSpec(session.config),
+              seasonPerformances: session.lastSeasonPerformances,
             });
             if (res.accepted) {
               setSession((prev) => {
@@ -932,6 +1189,8 @@ export default function App() {
               session.franchises,
               session.releasedPlayers,
               cfg,
+              Math.random,
+              session.career.currentYear + 1,
             );
             setSession((prev) => {
               const next: SessionState = {
@@ -979,19 +1238,30 @@ export default function App() {
               userFranchiseId: session.userFranchiseId,
               retainedUserPlayerIds: retainedPlayerIds,
               config: session.config,
+              currentYear: session.career.currentYear,
+              deckMode: session.auction?.deckMode ?? 'BALANCED_SHUFFLE',
             });
             if (res.error) {
               return { error: res.error };
             }
             setSession((prev) => {
+              const nextYear = Math.min(CAREER_MAX_YEARS, prev.career.currentYear + 1);
+              const expNote =
+                res.expansionAddedNames && res.expansionAddedNames.length > 0
+                  ? [
+                      `Year ${nextYear}: League expanded (+${res.expansionAddedNames.length}) — ${res.expansionAddedNames.join(' & ')} joined!`,
+                    ]
+                  : [];
               const next: SessionState = {
                 ...prev,
                 seasonId: makeSeasonId(),
                 route: 'AUCTION',
+                config: res.expandedConfig ?? prev.config,
                 career: {
                   ...prev.career,
-                  currentYear: Math.min(CAREER_MAX_YEARS, prev.career.currentYear + 1),
+                  currentYear: nextYear,
                   phase: 'MEGA_AUCTION',
+                  expansionLog: [...(prev.career.expansionLog ?? []), ...expNote],
                 },
                 franchises: res.franchises,
                 auction: res.auctionState,
@@ -1009,6 +1279,36 @@ export default function App() {
       )}
 
       <SaveSlotsModal />
+
+      {autoSaveToastVisible && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-testid="autosave-slot1-toast"
+          className="pointer-events-none fixed right-4 top-3 z-[90] flex items-center gap-2 rounded-lg border border-[#F5B82E]/70 bg-[#0A1328]/95 px-3.5 py-2 shadow-[0_10px_28px_rgba(2,4,14,0.85)]"
+        >
+          <span className="h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]" />
+          <span className="font-display text-xs font-extrabold uppercase tracking-[0.14em] text-[#FDE047]">
+            AUTO-SAVED TO SLOT 1
+          </span>
+        </div>
+      )}
+
+      {/* Portrait Mobile Orientation Prompt Fallback */}
+      <div
+        data-testid="portrait-rotate-overlay"
+        className="fixed inset-0 z-[100] hidden flex-col items-center justify-center bg-[#070812]/96 px-8 text-center [@media(orientation:portrait)_and_(max-width:900px)]:flex"
+      >
+        <div className="mb-5 flex h-16 w-24 items-center justify-center rounded-2xl border-2 border-[#F5B82E]/70 bg-[#0F295C]/60 shadow-[0_0_32px_rgba(245,184,46,0.22)]">
+          <div className="h-7 w-12 rounded border border-sky-300/70 bg-sky-400/20" />
+        </div>
+        <h2 className="font-display text-2xl font-extrabold uppercase tracking-[0.14em] text-[#FDE047]">
+          Rotate Device to Landscape
+        </h2>
+        <p className="mt-2 max-w-xs text-xs leading-relaxed text-slate-300">
+          My Auction Squad is built exclusively for 16:9 widescreen broadcast controls. Rotate your phone sideways to play.
+        </p>
+      </div>
     </SaveSystemContext.Provider>
   );
 }

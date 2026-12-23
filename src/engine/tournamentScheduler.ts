@@ -7,10 +7,16 @@ import {
   createInitialInnings,
   decideBotToss,
   isTestInnings3EndsMatch,
+  isTiedWhiteBallMatch,
+  resolveSuperOverInstant,
   simulateFullInnings,
   syncLineupAfterImpactSub,
 } from './matchSimulator';
-import { getRandomPitch } from './pitchDatabase';
+import {
+  getPitchById,
+  getRandomPitch,
+  NEUTRAL_CHAMPIONSHIP_PITCH,
+} from './pitchDatabase';
 import {
   DifficultyLevel,
   Franchise,
@@ -21,6 +27,7 @@ import {
   PointsRow,
   PurpleCapRow,
   SquadPlayerTournamentStat,
+  SuperOverState,
 } from './types';
 
 /**
@@ -56,7 +63,9 @@ export function generateLeagueSchedule(
         label: `Match ${matchNum}`,
         homeFranchiseId: home.id,
         awayFranchiseId: away.id,
-        pitch: getRandomPitch(),
+        pitch: home.homePitchId
+          ? getPitchById(home.homePitchId)
+          : getRandomPitch(),
         isTestMatch,
         completed: false,
         winnerId: null,
@@ -196,7 +205,7 @@ export function advancePlayoffBracket(
         label: 'Qualifier 1',
         homeFranchiseId: pointsTable[0].franchiseId,
         awayFranchiseId: pointsTable[1].franchiseId,
-        pitch: getRandomPitch(),
+        pitch: NEUTRAL_CHAMPIONSHIP_PITCH,
         isTestMatch: isTest,
         completed: false,
         winnerId: null,
@@ -210,7 +219,7 @@ export function advancePlayoffBracket(
         label: 'Eliminator',
         homeFranchiseId: pointsTable[2].franchiseId,
         awayFranchiseId: pointsTable[3].franchiseId,
-        pitch: getRandomPitch(),
+        pitch: NEUTRAL_CHAMPIONSHIP_PITCH,
         isTestMatch: isTest,
         completed: false,
         winnerId: null,
@@ -232,7 +241,7 @@ export function advancePlayoffBracket(
       label: 'Qualifier 2',
       homeFranchiseId: q1Loser,
       awayFranchiseId: elim.winnerId,
-      pitch: getRandomPitch(),
+      pitch: NEUTRAL_CHAMPIONSHIP_PITCH,
       isTestMatch: isTest,
       completed: false,
       winnerId: null,
@@ -251,7 +260,7 @@ export function advancePlayoffBracket(
       label: 'Grand Final',
       homeFranchiseId: q1.winnerId,
       awayFranchiseId: q2.winnerId,
-      pitch: getRandomPitch(),
+      pitch: NEUTRAL_CHAMPIONSHIP_PITCH,
       isTestMatch: isTest,
       completed: false,
       winnerId: null,
@@ -276,10 +285,16 @@ export function simulateFixtureInstant(
   const away = franchises.find((f) => f.id === fixture.awayFranchiseId);
   if (!home || !away) return fixture;
 
-  const pitch = fixture.pitch ?? getRandomPitch();
+  const pitch =
+    fixture.pitch ??
+    (fixture.stage !== 'LEAGUE'
+      ? NEUTRAL_CHAMPIONSHIP_PITCH
+      : home.homePitchId
+        ? getPitchById(home.homePitchId)
+        : getRandomPitch());
 
-  const homeLineup = autoSelectLineup(home, mode);
-  const awayLineup = autoSelectLineup(away, mode);
+  const homeLineup = autoSelectLineup(home, mode, pitch, difficulty);
+  const awayLineup = autoSelectLineup(away, mode, pitch, difficulty);
 
   const tossWinner = rng() < 0.5 ? home : away;
   const tossLoser = tossWinner.id === home.id ? away : home;
@@ -428,7 +443,20 @@ export function simulateFixtureInstant(
     };
   }
 
-  const res = computeMatchResult(firstTeam, secondTeam, inn1, inn2);
+  let superOver: SuperOverState | null = null;
+  if (isTiedWhiteBallMatch(inn1, inn2, false)) {
+    superOver = resolveSuperOverInstant(
+      firstTeam,
+      secondTeam,
+      syncedFirstLineup,
+      syncedSecondLineup,
+      pitch,
+      difficulty,
+      rng,
+    );
+  }
+
+  const res = computeMatchResult(firstTeam, secondTeam, inn1, inn2, superOver);
   const manOfTheMatch = computeMatchManOfTheMatch(
     firstTeam,
     secondTeam,
@@ -438,6 +466,7 @@ export function simulateFixtureInstant(
   );
   return {
     ...fixture,
+    pitch,
     tossWinnerId: tossWinner.id,
     tossDecision,
     firstInningsTeamId: firstTeam.id,
@@ -448,6 +477,7 @@ export function simulateFixtureInstant(
     manOfTheMatch,
     innings1: inn1,
     innings2: inn2,
+    superOver,
   };
 }
 

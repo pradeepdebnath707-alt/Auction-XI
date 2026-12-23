@@ -29,8 +29,14 @@ import {
   buildDynamicBalancedDeck,
   buildSetWiseAuctionPool,
   computeBalancedDeckSpec,
+  COUNTRY_PRIORITY_ORDER,
+  generateDomesticRookiePlayer,
+  generateSeasonalRookieBatch,
+  getSeasonalRookieQuota,
   getSetPlayersPreview,
   groupPlayersByAuctionSet,
+  normalizeCountryCode,
+  sanitizeDisplayAbilities,
 } from './playerLoader';
 import {
   LOSS_ROAST_QUOTES,
@@ -42,16 +48,23 @@ import {
   applyInteractiveBattingImpactSub,
   applyInteractiveBowlingImpactSub,
   calculateMatchImpactBreakdown,
+  canBatterUseSuperHit,
   computeMatchManOfTheMatch,
   computeInningsWormPoints,
   computeTestMatchLiveStatus,
   computeTestMatchResult,
   createInitialInnings,
+  createSuperOverSetup,
   decideBotToss,
   getBowlerEligibility,
   isTestInnings3EndsMatch,
+  isTiedWhiteBallMatch,
   pickAutoEligibleBowlerIndex,
+  reorderBattingOrderByIndex,
   reorderUnbattedBatter,
+  reorderUnbattedBatterToSlot,
+  resolveSuperOverInstant,
+  resolveTournamentXI,
   simulateFullInnings,
   simulateNextBall,
   syncLineupAfterImpactSub,
@@ -73,9 +86,12 @@ import {
   wipeAllAuctionXiStorage,
 } from '../utils/leagueHistory';
 import {
+  AUTO_SAVE_META_KEY,
+  autoSaveToSlot1,
   deleteSaveSlotByNumber,
   loadSaveSlots,
   MAX_SAVE_SLOTS,
+  SAVE_SLOTS_STORAGE_KEY,
   saveSessionToSlot,
 } from '../utils/saveSlots';
 import {
@@ -87,24 +103,40 @@ import {
   OFFICIAL_IPL_FRANCHISES,
   RoomConfig,
   resolveModeSpec,
+  resolveSeasonEraPresetId,
+  SEASON_ERA_PRESETS,
   SessionState,
 } from './types';
 import {
   calculateBatterBaseScore,
   calculateBowlerBaseScore,
   canPlayerBowl,
+  computeDeliveryExecutionProbability,
+  computeShotIntentHitProbabilities,
+  countAbilityTaggedPlayers,
   DELIVERY_OUTCOMES,
+  getAllowedDeliveriesForBowler,
+  getBowlerTacticalProfile,
+  getMaxAbilityTaggedPlayers,
+  getOfficialAbilityTag,
+  getPlayerRankProfile,
   isLowerOrderFighterProfile,
+  isPaceDelivery,
+  isSpinDelivery,
+  normalizeDifficulty,
   resolveDelivery,
 } from './ballResolutionEngine';
 import {
   computePlayerStarRating,
   evaluatePlayerForBot,
+  isRankSLegend,
   pickBotBidder,
 } from './botBidderAI';
 import {
+  assignHomePitchesToFranchises,
   getPitchBadges,
   getPitchById,
+  NEUTRAL_CHAMPIONSHIP_PITCH,
   PITCH_DATABASE,
 } from './pitchDatabase';
 import {
@@ -112,15 +144,43 @@ import {
   buildMegaAuctionRetentionState,
   buildMiniAuctionState,
   calculateRetentionCostCr,
+  CAREER_MAX_YEARS,
+  computeSeasonPerformanceScores,
   createInitialCareerState,
+  evaluateUserSellProposal,
+  evaluateUserTradeProposal,
   generateIncomingTradeOffers,
+  generateTransferBlockCounterOffers,
+  getMaxRetentionSlots,
   isMegaAuctionTriggerYear,
   loadCareerSnapshot,
+  proposeUserSellOffer,
   proposeUserTrade,
+  recordSeasonIntoCareerPlayerStats,
   releasePlayerFromSquad,
   respondToTradeOffer,
   saveCareerSnapshot,
+  validateTradeRosters,
 } from './careerEngine';
+import {
+  angleFromVector,
+  computeBowlingSpeedometerReading,
+  computeFieldGapScore,
+  cycleFieldPreset,
+  evaluateTimingZone,
+  FIELD_PRESETS,
+  getFieldPlacements,
+  getTimingSweetSpotHalfWidth,
+  mapBattingControlsToEngine,
+  mapBowlingControlsToEngine,
+  recordShotIntoHeatmap,
+  resolvePitchTargetZone,
+  resolveRunningOutcomeAtThrowImpact,
+  resolveShotSector,
+  selectAdaptiveBotFieldAndPlan,
+  SHOT_DIRECTION_SECTORS,
+  simulateBallTrajectoryAndFielding,
+} from './interactiveMatchEngine';
 
 test('mode budgets, Blitz 7-player squad, match overs, and universal 3-over bowler cap strictly match specification', () => {
   assert.equal(GAME_MODES.BLITZ.startingPurseCr, 20);
@@ -205,7 +265,35 @@ test('PlayerLoader orders sets strictly MARQUEE -> BAT -> ALL -> WK -> BOWL with
   };
 
   const ordered = buildSetWiseAuctionPool(config, () => 0.37);
-  assert.equal(ordered.length, players.length);
+  const indianCount = ordered.filter((p) => !p.isOverseas).length;
+  const ovsCount = ordered.filter((p) => p.isOverseas).length;
+  const indianShare = indianCount / ordered.length;
+  assert.ok(
+    indianShare >= 0.7 && indianShare <= 0.76,
+    `Expected ~70-75% Indian pool ratio, got ${(indianShare * 100).toFixed(1)}% (${indianCount}/${ordered.length})`,
+  );
+  assert.ok(
+    ovsCount >= 50 && ovsCount <= Math.ceil(ordered.length * 0.3),
+    `Expected balanced ~25-30% overseas count, got ${ovsCount}/${ordered.length}`,
+  );
+  assert.equal(
+    ordered.filter((p) => p.isRookie).length,
+    getSeasonalRookieQuota(config.mode),
+  );
+  assert.ok(ordered.length < players.length + getSeasonalRookieQuota(config.mode));
+
+  // Verify Indian-first ordering inside MARQUEE (Tier 1)
+  const marqueePlayers = ordered.filter((p) => p.auctionSet === 'MARQUEE');
+  const firstOvsMarqueeIdx = marqueePlayers.findIndex((p) => p.isOverseas);
+  assert.ok(firstOvsMarqueeIdx > 0, 'MARQUEE must start with Indian Icons first');
+  assert.ok(
+    marqueePlayers.slice(0, firstOvsMarqueeIdx).every((p) => !p.isOverseas),
+    'All Indian MARQUEE icons must precede Overseas MARQUEE icons',
+  );
+  assert.ok(
+    marqueePlayers.slice(firstOvsMarqueeIdx).every((p) => p.isOverseas),
+    'All Overseas MARQUEE icons must follow Indian MARQUEE icons',
+  );
 
   let seenRank = -1;
   for (const p of ordered) {
@@ -591,7 +679,7 @@ test('compulsory Top-4 playoffs run in Blitz Mode (7 players) and populate leade
 test('mandatory 1 WK slot lock prevents non-WK bid on final mandatory slot and guarantees WK in pool', () => {
   const mode = GAME_MODES.BLITZ; // minSquadSize = 7
   const players = getBasePlayers();
-  const nonWks = players.filter((p) => p.role !== 'WK' && !p.isOverseas);
+  const nonWks = players.filter((p) => p.role !== 'WK' && !p.isOverseas && !getOfficialAbilityTag(p));
   const wk = players.find((p) => p.role === 'WK' && !p.isOverseas)!;
 
   const [host] = createInitialFranchises({
@@ -643,12 +731,23 @@ test('bowler eligibility enforces WK prohibition, consecutive over lock, 3-over 
   const wk2 = players.filter((p) => p.role === 'WK')[1];
   const nonWks = players.filter((p) => p.role !== 'WK').slice(0, 6);
 
-  const invalidBlitz = validateLineupSelection(
+  // Under simplified rules (WK >= 1 and OVS cap only), 2 WKs in 5-player XI is allowed with a tactical warning
+  const twoWkBlitz = validateLineupSelection(
     [wk, wk2, nonWks[0], nonWks[1], nonWks[2]],
     mode,
     wk.id,
   );
-  assert.equal(invalidBlitz.valid, false);
+  assert.equal(twoWkBlitz.valid, true);
+  assert.ok(twoWkBlitz.tacticalWarning);
+
+  // Missing WK is still rejected
+  const noWkBlitz = validateLineupSelection(
+    [nonWks[0], nonWks[1], nonWks[2], nonWks[3], nonWks[4]],
+    mode,
+    null,
+  );
+  assert.equal(noWkBlitz.valid, false);
+  assert.match(noWkBlitz.error ?? '', /Wicketkeeper/i);
 
   const validBlitz = validateLineupSelection(
     [wk, nonWks[0], nonWks[1], nonWks[2], nonWks[3]],
@@ -795,8 +894,8 @@ test('Freestyle Mode resolves custom purse, squad size, dual overseas caps, over
   assert.equal(home.purseRemainingCr, 185);
 
   const wkDom = players.find((p) => p.role === 'WK' && !p.isOverseas)!;
-  const ovsNonWks = players.filter((p) => p.isOverseas && p.role !== 'WK');
-  const domNonWks = players.filter((p) => !p.isOverseas && p.role !== 'WK');
+  const ovsNonWks = players.filter((p) => p.isOverseas && p.role !== 'WK' && !getOfficialAbilityTag(p));
+  const domNonWks = players.filter((p) => !p.isOverseas && p.role !== 'WK' && !getOfficialAbilityTag(p));
 
   // Lineup allows up to maxOverseasSquad (4) in squad, but caps Playing XI/VII at maxOverseasPlaying (2)
   const tooManyOvsLineup = validateLineupSelection(
@@ -838,8 +937,21 @@ test('Freestyle Mode resolves custom purse, squad size, dual overseas caps, over
   assert.equal(inn.maxOversPerBowler, 2);
 
   // Trying to Impact-Sub a 3rd overseas bench player for a domestic active batter violates maxOverseasPlaying=2
-  const ovsBench = ovsNonWks[2];
-  const domBatter = domNonWks[0];
+  const ovsBench =
+    homeFull.squad
+      .map((s) => s.player)
+      .find((p) => p.isOverseas && !homeLineup.playingIds.includes(p.id)) ??
+    ovsNonWks[2];
+  const domBatter =
+    homeFull.squad
+      .map((s) => s.player)
+      .find(
+        (p) =>
+          !p.isOverseas &&
+          homeLineup.playingIds.includes(p.id) &&
+          p.id !== homeLineup.designatedWkId &&
+          p.id !== homeFull.captainId,
+      ) ?? domNonWks[0];
   const blockedSub = validateImpactSubSwap(
     inn,
     'BATTING',
@@ -863,7 +975,7 @@ test('Freestyle Mode resolves custom purse, squad size, dual overseas caps, over
   }
 });
 
-test('Tight (SquadSize * TotalTeams) + 4 Balanced Shuffle Deck scales across all 4 modes with locked WK floors', () => {
+test('Tight (SquadSize * TotalTeams) + 10 Balanced Shuffle Deck scales across all 4 modes with locked WK floors', () => {
   const mkConfig = (
     mode: RoomConfig['mode'],
     totalTeams: RoomConfig['totalTeams'],
@@ -882,57 +994,57 @@ test('Tight (SquadSize * TotalTeams) + 4 Balanced Shuffle Deck scales across all
     customRules,
   });
 
-  // 1. Blitz Mode (7/team): (7 * 4) + 4 = 32 players (5 WK floor, 7 BAT, 7 ALL, 7 PACE, 6 SPIN)
+  // 1. Blitz Mode (7/team): (7 * 4) + 10 = 38 players (5 WK floor, 9 BAT, 8 ALL, 8 PACE, 8 SPIN)
   const blitz4Spec = computeBalancedDeckSpec(mkConfig('BLITZ', 4));
   assert.deepEqual(blitz4Spec, {
-    deckSize: 32,
+    deckSize: 38,
     wkCount: 5,
     minWkFloor: 5,
-    batCount: 7,
-    allCount: 7,
-    paceCount: 7,
-    spinCount: 6,
+    batCount: 9,
+    allCount: 8,
+    paceCount: 8,
+    spinCount: 8,
   });
   const blitz6Spec = computeBalancedDeckSpec(mkConfig('BLITZ', 6));
-  assert.equal(blitz6Spec.deckSize, 46);
+  assert.equal(blitz6Spec.deckSize, 52);
   assert.equal(blitz6Spec.wkCount, 7);
   const blitz10Spec = computeBalancedDeckSpec(mkConfig('BLITZ', 10));
-  assert.equal(blitz10Spec.deckSize, 74);
+  assert.equal(blitz10Spec.deckSize, 80);
   assert.equal(blitz10Spec.wkCount, 11);
 
-  // 2. Standard Mode (15/team): (15 * teams) + 4; WK floor = teams + 1
+  // 2. Standard Mode (15/team): (15 * teams) + 10; WK floor = teams + 1
   const std4 = computeBalancedDeckSpec(mkConfig('STANDARD', 4));
-  assert.equal(std4.deckSize, 64);
+  assert.equal(std4.deckSize, 70);
   assert.equal(std4.wkCount, 5);
   const std6 = computeBalancedDeckSpec(mkConfig('STANDARD', 6));
-  assert.equal(std6.deckSize, 94);
+  assert.equal(std6.deckSize, 100);
   assert.equal(std6.wkCount, 7);
   const std8 = computeBalancedDeckSpec(mkConfig('STANDARD', 8));
-  assert.equal(std8.deckSize, 124);
+  assert.equal(std8.deckSize, 130);
   assert.equal(std8.wkCount, 9);
   const std10 = computeBalancedDeckSpec(mkConfig('STANDARD', 10));
-  assert.equal(std10.deckSize, 154);
+  assert.equal(std10.deckSize, 160);
   assert.equal(std10.wkCount, 11);
 
-  // 3. Super Realistic Mode (18/team): (18 * teams) + 4; WK floor = teams + 1
+  // 3. Super Realistic Mode (18/team): (18 * teams) + 10; WK floor = teams + 1
   const sr4 = computeBalancedDeckSpec(mkConfig('SUPER_REALISTIC', 4));
-  assert.equal(sr4.deckSize, 76);
+  assert.equal(sr4.deckSize, 82);
   assert.equal(sr4.wkCount, 5);
   const sr6 = computeBalancedDeckSpec(mkConfig('SUPER_REALISTIC', 6));
-  assert.equal(sr6.deckSize, 112);
+  assert.equal(sr6.deckSize, 118);
   assert.equal(sr6.wkCount, 7);
   const sr8 = computeBalancedDeckSpec(mkConfig('SUPER_REALISTIC', 8));
-  assert.equal(sr8.deckSize, 148);
+  assert.equal(sr8.deckSize, 154);
   assert.equal(sr8.wkCount, 9);
   const sr10 = computeBalancedDeckSpec(mkConfig('SUPER_REALISTIC', 10));
-  assert.equal(sr10.deckSize, 184);
+  assert.equal(sr10.deckSize, 190);
   assert.equal(sr10.wkCount, 11);
   assert.equal(
     sr10.wkCount + sr10.batCount + sr10.allCount + sr10.paceCount + sr10.spinCount,
-    184,
+    190,
   );
 
-  // 4. Freestyle Mode: (minSquadSize * teams) + 4; WK floor = teams + 1
+  // 4. Freestyle Mode: (minSquadSize * teams) + 10; WK floor = teams + 1
   const fs6 = computeBalancedDeckSpec(
     mkConfig('FREESTYLE', 6, {
       purseCr: 120,
@@ -946,28 +1058,28 @@ test('Tight (SquadSize * TotalTeams) + 4 Balanced Shuffle Deck scales across all
       matchesPerTeam: 4,
     }),
   );
-  assert.equal(fs6.deckSize, 10 * 6 + 4); // 64
+  assert.equal(fs6.deckSize, 10 * 6 + 10); // 70
   assert.equal(fs6.wkCount, 7);
 
   // Build actual decks for both Blitz 4 and Super Realistic 10 (verifying water-filling & zero duplicates)
   const blitzResult = buildDynamicBalancedDeck(mkConfig('BLITZ', 4), undefined, () => 0.42);
-  assert.equal(blitzResult.deck.length, 32);
-  assert.equal(new Set(blitzResult.deck.map((p) => p.id)).size, 32);
+  assert.equal(blitzResult.deck.length, 38);
+  assert.equal(new Set(blitzResult.deck.map((p) => p.id)).size, 38);
   assert.equal(blitzResult.deck.filter((p) => p.role === 'WK').length, 5);
-  assert.equal(blitzResult.deck.filter((p) => p.role === 'BAT').length, 7);
-  assert.equal(blitzResult.deck.filter((p) => p.role === 'AR').length, 7);
+  assert.equal(blitzResult.deck.filter((p) => p.role === 'BAT').length, 9);
+  assert.equal(blitzResult.deck.filter((p) => p.role === 'AR').length, 8);
   assert.equal(
     blitzResult.deck.filter((p) => p.role === 'BOWL' && p.bowlingStyle === 'PACE').length,
-    7,
+    8,
   );
   assert.equal(
     blitzResult.deck.filter((p) => p.role === 'BOWL' && p.bowlingStyle === 'SPIN').length,
-    6,
+    8,
   );
 
   const sr10Result = buildDynamicBalancedDeck(mkConfig('SUPER_REALISTIC', 10), undefined, () => 0.31);
-  assert.equal(sr10Result.deck.length, 184);
-  assert.equal(new Set(sr10Result.deck.map((p) => p.id)).size, 184);
+  assert.equal(sr10Result.deck.length, 190);
+  assert.equal(new Set(sr10Result.deck.map((p) => p.id)).size, 190);
   assert.equal(sr10Result.deck.filter((p) => p.role === 'WK').length, 11);
 
   // Select BALANCED_SHUFFLE in AuctionState -> enters SET_PREVIEW & routes exclusively to UNSOLD_RECALL or COMPLETE (never standard sets)
@@ -980,15 +1092,15 @@ test('Tight (SquadSize * TotalTeams) + 4 Balanced Shuffle Deck scales across all
   );
   assert.equal(deckState.status, 'SET_PREVIEW');
   assert.equal(deckState.activeSet, 'BALANCED_SHUFFLE');
-  assert.equal(deckState.pool.length, 32);
+  assert.equal(deckState.pool.length, 38);
   assert.equal(deckState.deferredSetPlayers.length, 0);
   assert.equal(deckState.balancedDeckSpec?.wkCount, 5);
 
   const started = beginAuctionSet(deckState);
   const atLast = {
     ...started,
-    currentIndex: 31,
-    currentBidCr: started.pool[31].basePriceCr,
+    currentIndex: 37,
+    currentBidCr: started.pool[37].basePriceCr,
   };
   const franchises = createInitialFranchises(blitzConfig);
   const finishedDeck = resolveCurrentLot(atLast, franchises, resolveModeSpec(blitzConfig));
@@ -1019,30 +1131,30 @@ test('5-role Custom Ratio Sliders support WK extra allocation above floor and fa
     },
     () => 0.25,
   );
-  assert.equal(batHeavyDeck.spec.deckSize, 32);
+  assert.equal(batHeavyDeck.spec.deckSize, 38);
   assert.equal(batHeavyDeck.spec.wkCount, 5);
-  assert.equal(batHeavyDeck.spec.batCount, 21);
+  assert.equal(batHeavyDeck.spec.batCount, 27);
   assert.equal(batHeavyDeck.spec.allCount, 3);
   assert.equal(batHeavyDeck.spec.paceCount, 3);
   assert.equal(batHeavyDeck.spec.spinCount, 0);
   assert.equal(batHeavyDeck.deck.filter((p) => p.role === 'WK').length, 5);
-  assert.equal(batHeavyDeck.deck.filter((p) => p.role === 'BAT').length, 21);
+  assert.equal(batHeavyDeck.deck.filter((p) => p.role === 'BAT').length, 27);
 
   // Positive wk weight allocates extra WKs strictly on top of locked minWkFloor (5)
   const wkBoostedSpec = computeBalancedDeckSpec(blitzConfig, {
     ratioMode: 'CUSTOM_RATIOS',
     weights: { wk: 20, bat: 40, all: 20, pace: 10, spin: 10 },
   });
-  assert.equal(wkBoostedSpec.deckSize, 32);
+  assert.equal(wkBoostedSpec.deckSize, 38);
   assert.equal(wkBoostedSpec.minWkFloor, 5);
-  assert.equal(wkBoostedSpec.wkCount, 10);
+  assert.equal(wkBoostedSpec.wkCount, 12);
   assert.equal(
     wkBoostedSpec.wkCount +
       wkBoostedSpec.batCount +
       wkBoostedSpec.allCount +
       wkBoostedSpec.paceCount +
       wkBoostedSpec.spinCount,
-    32,
+    38,
   );
 
   // Zero-sum custom weights fall back cleanly to equal balanced allocation with locked WK floor
@@ -1051,13 +1163,13 @@ test('5-role Custom Ratio Sliders support WK extra allocation above floor and fa
     weights: { wk: 0, bat: 0, all: 0, pace: 0, spin: 0 },
   });
   assert.deepEqual(zeroWeightSpec, {
-    deckSize: 32,
+    deckSize: 38,
     wkCount: 5,
     minWkFloor: 5,
-    batCount: 7,
-    allCount: 7,
-    paceCount: 7,
-    spinCount: 6,
+    batCount: 9,
+    allCount: 8,
+    paceCount: 8,
+    spinCount: 8,
   });
 });
 
@@ -2359,7 +2471,8 @@ test('16-year career engine handles releases, incoming/user trades, mini-auction
   const loaded = loadCareerSnapshot(mockStorage);
   assert.ok(loaded);
   assert.equal(loaded?.difficulty, 'HARD');
-  assert.equal(loaded?.career.maxYears, 16);
+  assert.equal(loaded?.career.maxYears, CAREER_MAX_YEARS);
+  assert.equal(loaded?.career.maxYears, 50);
 });
 
 test('6-Slot Save & Load persists metadata/session/live match snapshot, supports overwrite & delete, and locks preset team counts', () => {
@@ -2470,9 +2583,1558 @@ test('Live partnership counter increments across runs and resets to 0 on wickets
   assert.ok(worm[worm.length - 1].over > 1);
 });
 
+test('v2.0 Pool exhaustion emergency auto-fill spawns strictly Rank C Domestic Rookies (60-72 OVR), never Rank S legends', () => {
+  const cfg = makeBlitzTestConfig();
+  const franchises = createInitialFranchises(cfg);
+  const all = getBasePlayers();
+  // Seed only 1 player per team and exhaust a 1-lot accelerated auction so topUpShortSquads fills all remaining slots
+  franchises.forEach((f, idx) => {
+    f.squad = [{ player: all[idx], boughtPriceCr: 1.5 }];
+  });
 
+  const rookie = generateDomesticRookiePlayer({
+    index: 1,
+    roleHint: 'BAT',
+    year: 2,
+    rng: () => 0.42,
+  });
+  assert.equal(rookie.rankTier, 'C');
+  assert.ok((rookie.ovr ?? 0) >= 60 && (rookie.ovr ?? 0) <= 72);
+  assert.equal(rookie.basePriceCr, 0.2);
 
+  const exhaustedAuction = {
+    ...createInitialAuctionState(cfg),
+    pool: [rookie],
+    currentIndex: 0,
+    currentBidCr: rookie.basePriceCr,
+    isAcceleratedRound: true,
+    activeSet: 'UNSOLD_RECALL' as const,
+    status: 'BIDDING' as const,
+  };
+  const { nextAuction, nextFranchises } = resolveCurrentLot(
+    exhaustedAuction,
+    franchises,
+    GAME_MODES.BLITZ,
+  );
+  assert.equal(nextAuction.status, 'COMPLETE');
+  for (const f of nextFranchises) {
+    assert.equal(f.squad.length, GAME_MODES.BLITZ.minSquadSize);
+    const filledRookies = f.squad.slice(1).map((s) => s.player);
+    for (const p of filledRookies) {
+      assert.equal(p.rankTier, 'C');
+      assert.equal(p.isRookie, true);
+      assert.ok((p.ovr ?? 0) >= 60 && (p.ovr ?? 0) <= 72);
+      assert.notEqual(p.name, 'Virat Kohli');
+      assert.notEqual(p.name, 'Rohit Sharma');
+    }
+  }
+});
 
+test('v2.0 Seasonal rookie intake scales strictly by mode (10 Blitz / 15 Standard / 20 Super Realistic)', () => {
+  assert.equal(getSeasonalRookieQuota('BLITZ'), 10);
+  assert.equal(getSeasonalRookieQuota('STANDARD'), 15);
+  assert.equal(getSeasonalRookieQuota('SUPER_REALISTIC'), 20);
 
+  const blitzBatch = generateSeasonalRookieBatch('BLITZ', new Set(), 3, () => 0.35);
+  const stdBatch = generateSeasonalRookieBatch('STANDARD', new Set(), 3, () => 0.35);
+  const srBatch = generateSeasonalRookieBatch('SUPER_REALISTIC', new Set(), 3, () => 0.35);
+  assert.equal(blitzBatch.length, 10);
+  assert.equal(stdBatch.length, 15);
+  assert.equal(srBatch.length, 20);
+  assert.ok(blitzBatch.every((p) => p.rankTier === 'C' && p.rookieOriginYear === 3));
+});
 
+test('v2.0 Base 2026 stats stay immutable while careerSaveStats accumulate across completed seasons', () => {
+  const all = getBasePlayers();
+  const cfg = makeBlitzTestConfig();
+  const franchises = createInitialFranchises(cfg);
+  const wkPool = all.filter((p) => p.role === 'WK');
+  const batPool = all.filter((p) => p.role === 'BAT');
+  const bowlPool = all.filter((p) => p.role === 'BOWL' || p.role === 'AR');
+  franchises.forEach((f, idx) => {
+    f.squad = [
+      { player: wkPool[idx], boughtPriceCr: 2 },
+      { player: batPool[idx * 2], boughtPriceCr: 2 },
+      { player: batPool[idx * 2 + 1], boughtPriceCr: 2 },
+      { player: bowlPool[idx * 4], boughtPriceCr: 2 },
+      { player: bowlPool[idx * 4 + 1], boughtPriceCr: 2 },
+      { player: bowlPool[idx * 4 + 2], boughtPriceCr: 2 },
+      { player: bowlPool[idx * 4 + 3], boughtPriceCr: 2 },
+    ];
+    f.captainId = f.squad[0].player.id;
+  });
+
+  const beforeRuns = franchises[0].squad[0].player.publicStats.runs;
+  const fixtures = generateLeagueSchedule(franchises, 1).map((fx) =>
+    simulateFixtureInstant(fx, franchises, GAME_MODES.BLITZ, () => 0.45),
+  );
+  const updated = recordSeasonIntoCareerPlayerStats(franchises, fixtures);
+  const trackedPlayer = updated[0].squad[0].player; // Captain always plays in XI
+  assert.equal(trackedPlayer.base2026Stats?.runs, beforeRuns);
+  assert.equal(trackedPlayer.publicStats.runs, beforeRuns);
+  assert.ok((trackedPlayer.careerSaveStats?.seasonsPlayed ?? 0) >= 1);
+  assert.ok((trackedPlayer.careerSaveStats?.matches ?? 0) >= 1);
+});
+
+test('v2.0 Pitch DNA dominance (Chepauk vs Gabba) shapes lineup selection, spin turn outcomes, and bot reserve pacing', () => {
+  const all = getBasePlayers();
+  const cfg = makeBlitzTestConfig();
+  const franchises = createInitialFranchises(cfg);
+  const wk = all.find((p) => p.role === 'WK')!;
+  const bats = all.filter((p) => p.role === 'BAT').slice(0, 2);
+  const pacers = all.filter((p) => p.role === 'BOWL' && p.bowlingStyle === 'PACE').slice(0, 2);
+  const spinners = all.filter((p) => p.role === 'BOWL' && p.bowlingStyle === 'SPIN').slice(0, 2);
+  franchises[0].squad = [wk, ...bats, ...pacers, ...spinners].map((player) => ({
+    player,
+    boughtPriceCr: 2,
+  }));
+  franchises[0].captainId = wk.id;
+
+  const chepaukLineup = autoSelectLineup(franchises[0], GAME_MODES.BLITZ, getPitchById('chepauk'));
+  const gabbaLineup = autoSelectLineup(franchises[0], GAME_MODES.BLITZ, getPitchById('gabba'));
+  assert.equal(chepaukLineup.playingIds.length, GAME_MODES.BLITZ.playingCount);
+  assert.equal(gabbaLineup.playingIds.length, GAME_MODES.BLITZ.playingCount);
+
+  // Spinners on Chepauk should get higher wicket probability vs batters than on flat Chinnaswamy
+  const starBat = bats[0];
+  const starSpin = spinners[0];
+  const chepaukRes = resolveDelivery(starBat, starSpin, {
+    overNumber: 10,
+    maxOvers: 20,
+    pitch: getPitchById('chepauk'),
+  });
+  const chinnaswamyRes = resolveDelivery(starBat, starSpin, {
+    overNumber: 10,
+    maxOvers: 20,
+    pitch: getPitchById('chinnaswamy'),
+  });
+  assert.ok(chepaukRes.probabilities.W > chinnaswamyRes.probabilities.W);
+  assert.ok(chinnaswamyRes.probabilities['6'] > chepaukRes.probabilities['6']);
+
+  // Bot AI reserves 35-44% purse on PRO/HARD/LEGEND when top-tier S/A stars remain queued and lot is non-star
+  const marqueeStar = all.find((p) => getPlayerRankProfile(p).rankTier === 'S')!;
+  const nonStarTarget =
+    all.find(
+      (p) =>
+        getPlayerRankProfile(p).rankTier === 'C' &&
+        computePlayerStarRating(p) < 7.5,
+    ) ?? generateDomesticRookiePlayer({ index: 88, roleHint: 'BAT', year: 1 });
+  const botEvalWithReserve = evaluatePlayerForBot(
+    franchises[1],
+    nonStarTarget,
+    GAME_MODES.BLITZ,
+    1.0,
+    { difficulty: 'LEGEND', remainingQueue: [marqueeStar] },
+  );
+  assert.ok((botEvalWithReserve.reservedForStarsCr ?? 0) > 5);
+});
+
+test('v2.0 Interactive batting (DEFEND Set Meter + SUPER HIT gate) and discipline-locked deliveries enforce strict PACE vs SPIN split', () => {
+  const all = getBasePlayers();
+  const cfg = makeBlitzTestConfig();
+  const franchises = createInitialFranchises(cfg);
+  const wkPool = all.filter((p) => p.role === 'WK');
+  const batPool = all.filter((p) => p.role === 'BAT');
+  const pacers = all.filter((p) => p.role === 'BOWL' && p.bowlingStyle === 'PACE');
+  const spinners = all.filter((p) => p.role === 'BOWL' && p.bowlingStyle === 'SPIN');
+
+  franchises.forEach((f, idx) => {
+    f.squad = [
+      { player: wkPool[idx], boughtPriceCr: 2 },
+      { player: batPool[idx * 2], boughtPriceCr: 2 },
+      { player: batPool[idx * 2 + 1], boughtPriceCr: 2 },
+      { player: pacers[idx * 2], boughtPriceCr: 2 },
+      { player: pacers[idx * 2 + 1], boughtPriceCr: 2 },
+      { player: spinners[idx * 2], boughtPriceCr: 2 },
+      { player: spinners[idx * 2 + 1], boughtPriceCr: 2 },
+    ];
+    f.captainId = f.squad[0].player.id;
+  });
+
+  const paceDeliveries = getAllowedDeliveriesForBowler(pacers[0]);
+  const spinDeliveries = getAllowedDeliveriesForBowler(spinners[0]);
+  assert.equal(paceDeliveries.length, 6);
+  assert.equal(spinDeliveries.length, 6);
+  assert.ok(paceDeliveries.every((d) => isPaceDelivery(d.id) && !isSpinDelivery(d.id)));
+  assert.ok(spinDeliveries.every((d) => isSpinDelivery(d.id) && !isPaceDelivery(d.id)));
+
+  const l0 = autoSelectLineup(franchises[0], GAME_MODES.BLITZ);
+  const l1 = autoSelectLineup(franchises[1], GAME_MODES.BLITZ);
+  let inn = createInitialInnings(franchises[0], franchises[1], l0, l1, GAME_MODES.BLITZ);
+  const strikerId = inn.battingCard[inn.strikerIndex].playerId;
+
+  // Initially Super Hit is locked
+  assert.equal(canBatterUseSuperHit(inn, strikerId), false);
+
+  // Playing DEFEND builds Set Meter cleanly
+  inn = simulateNextBall(
+    inn,
+    1,
+    franchises[0],
+    franchises[1],
+    l0,
+    null,
+    () => 0.45,
+    false,
+    getPitchById('wankhede'),
+    'PRO',
+    franchises[0].id,
+    { shotIntent: 'DEFEND', timingQuality: 0.9 },
+  );
+  assert.ok((inn.batterSetMeters?.[strikerId] ?? 0) > 0);
+
+  // Unlock SUPER HIT at 2+ boundaries and verify one-time consumption
+  inn = {
+    ...inn,
+    batterBoundaries: { ...(inn.batterBoundaries ?? {}), [strikerId]: 2 },
+  };
+  assert.equal(canBatterUseSuperHit(inn, strikerId), true);
+  inn = simulateNextBall(
+    inn,
+    1,
+    franchises[0],
+    franchises[1],
+    l0,
+    null,
+    () => 0.55,
+    false,
+    getPitchById('chinnaswamy'),
+    'PRO',
+    franchises[0].id,
+    { shotIntent: 'SUPER_HIT', timingQuality: 0.95, superHitActive: true },
+  );
+  assert.equal(canBatterUseSuperHit(inn, strikerId), false);
+});
+
+test('v2.0 Tied white-ball matches launch Super Over setup and resolve cleanly to a single winner', () => {
+  const all = getBasePlayers();
+  const cfg = makeBlitzTestConfig();
+  const franchises = createInitialFranchises(cfg);
+  const wkPool = all.filter((p) => p.role === 'WK');
+  const batPool = all.filter((p) => p.role === 'BAT');
+  const bowlPool = all.filter((p) => p.role === 'BOWL' || p.role === 'AR');
+  franchises.forEach((f, idx) => {
+    f.squad = [
+      { player: wkPool[idx], boughtPriceCr: 2 },
+      { player: batPool[idx * 2], boughtPriceCr: 2 },
+      { player: batPool[idx * 2 + 1], boughtPriceCr: 2 },
+      { player: bowlPool[idx * 4], boughtPriceCr: 2 },
+      { player: bowlPool[idx * 4 + 1], boughtPriceCr: 2 },
+      { player: bowlPool[idx * 4 + 2], boughtPriceCr: 2 },
+      { player: bowlPool[idx * 4 + 3], boughtPriceCr: 2 },
+    ];
+    f.captainId = f.squad[0].player.id;
+  });
+
+  const l0 = autoSelectLineup(franchises[0], GAME_MODES.BLITZ);
+  const l1 = autoSelectLineup(franchises[1], GAME_MODES.BLITZ);
+  const baseInn1 = createInitialInnings(franchises[0], franchises[1], l0, l1, GAME_MODES.BLITZ);
+  const baseInn2 = createInitialInnings(franchises[1], franchises[0], l1, l0, GAME_MODES.BLITZ);
+  const tiedInn1 = { ...baseInn1, runs: 108, ballsBowled: 12 * 6 };
+  const tiedInn2 = { ...baseInn2, runs: 108, ballsBowled: 12 * 6 };
+
+  assert.equal(isTiedWhiteBallMatch(tiedInn1, tiedInn2, false), true);
+  assert.equal(isTiedWhiteBallMatch(tiedInn1, tiedInn2, true), false);
+
+  const setup = createSuperOverSetup(franchises[0], franchises[1], l0, l1);
+  assert.equal(setup.phase, 'SETUP');
+  assert.equal(setup.firstBattingTeamId, franchises[1].id);
+  assert.equal(setup.team1BatIds.length, 3);
+
+  const resolved = resolveSuperOverInstant(
+    franchises[0],
+    franchises[1],
+    l0,
+    l1,
+    getPitchById('eden'),
+    'PRO',
+    () => 0.42,
+  );
+  assert.equal(resolved.phase, 'COMPLETE');
+  assert.ok(resolved.winnerId === franchises[0].id || resolved.winnerId === franchises[1].id);
+});
+
+test('v2.0 War Room evaluates multi-player 2-for-1 + cash trades, generates Transfer Block counter-offers, and executes valid swaps', () => {
+  const all = getBasePlayers().filter((p) => !p.isOverseas);
+  const cfg = makeBlitzTestConfig();
+  const franchises = createInitialFranchises(cfg);
+  const wkPool = all.filter((p) => p.role === 'WK');
+  const batPool = all.filter((p) => p.role === 'BAT');
+  const bowlPool = all.filter((p) => p.role === 'BOWL' || p.role === 'AR');
+  franchises.forEach((f, idx) => {
+    f.purseRemainingCr = 12;
+    f.squad = [
+      { player: wkPool[idx], boughtPriceCr: 2 },
+      { player: batPool[idx * 2], boughtPriceCr: 3 },
+      { player: batPool[idx * 2 + 1], boughtPriceCr: 1.5 },
+      { player: bowlPool[idx * 4], boughtPriceCr: 2 },
+      { player: bowlPool[idx * 4 + 1], boughtPriceCr: 2 },
+    ];
+    f.captainId = f.squad[0].player.id;
+  });
+
+  const user = franchises[0];
+  const rival = franchises[1];
+  const target = rival.squad[1].player;
+  const offerIds = [user.squad[1].player.id, user.squad[2].player.id];
+
+  const evalRes = evaluateUserTradeProposal({
+    franchises,
+    userFranchiseId: user.id,
+    targetFranchiseId: rival.id,
+    targetPlayerId: target.id,
+    offerType: 'PLAYER_SWAP',
+    offeredUserPlayerIds: offerIds,
+    cashOfferCr: 4.5,
+    mode: GAME_MODES.BLITZ,
+  });
+  assert.equal(evalRes.validationError, null);
+  assert.ok(evalRes.acceptanceProbability >= 60);
+
+  const tradeRes = proposeUserTrade({
+    franchises,
+    userFranchiseId: user.id,
+    targetFranchiseId: rival.id,
+    targetPlayerId: target.id,
+    offerType: 'PLAYER_SWAP',
+    offeredUserPlayerIds: offerIds,
+    cashOfferCr: 4.5,
+    mode: GAME_MODES.BLITZ,
+  });
+  assert.equal(tradeRes.accepted, true);
+  assert.ok(tradeRes.franchises[0].squad.some((s) => s.player.id === target.id));
+  assert.ok(tradeRes.franchises[1].squad.some((s) => s.player.id === offerIds[0]));
+  assert.ok(tradeRes.franchises[1].squad.some((s) => s.player.id === offerIds[1]));
+
+  const blockOffers = generateTransferBlockCounterOffers(
+    franchises,
+    user.id,
+    [user.squad[1].player.id],
+    GAME_MODES.BLITZ,
+    () => 0.35,
+  );
+  assert.ok(blockOffers.length >= 1);
+  assert.ok(blockOffers.every((o) => Boolean(o.fairnessBadge)));
+});
+
+test('v2.0 Home pitches assign cleanly, playoffs enforce Neutral Championship Pitch, and Standard mode expands +2 teams (6 -> 8)', () => {
+  const cfgStd: RoomConfig = {
+    ...makeBlitzTestConfig(),
+    mode: 'STANDARD',
+    totalTeams: 6,
+    botAllowance: 5,
+    matchesPerTeam: 4,
+    difficulty: 'PRO',
+  };
+  let franchises = createInitialFranchises(cfgStd);
+  franchises = assignHomePitchesToFranchises(franchises, franchises[0].id, 'chepauk');
+  assert.equal(franchises[0].homePitchId, 'chepauk');
+  assert.ok(franchises.every((f) => Boolean(f.homePitchId)));
+
+  const all = getBasePlayers().filter((p) => !p.isOverseas);
+  const wkPool = all.filter((p) => p.role === 'WK');
+  const batPool = all.filter((p) => p.role === 'BAT');
+  const bowlPool = all.filter((p) => p.role === 'BOWL' || p.role === 'AR');
+  franchises.forEach((f, idx) => {
+    f.squad = [
+      { player: wkPool[idx], boughtPriceCr: 3 },
+      { player: batPool[idx * 3], boughtPriceCr: 3 },
+      { player: batPool[idx * 3 + 1], boughtPriceCr: 2 },
+      { player: bowlPool[idx * 4], boughtPriceCr: 2 },
+      { player: bowlPool[idx * 4 + 1], boughtPriceCr: 2 },
+      { player: bowlPool[idx * 4 + 2], boughtPriceCr: 2 },
+      { player: bowlPool[idx * 4 + 3], boughtPriceCr: 2 },
+      { player: batPool[idx * 3 + 2], boughtPriceCr: 1.5 },
+      { player: bowlPool[(idx * 4 + 4) % bowlPool.length], boughtPriceCr: 1 },
+      { player: bowlPool[(idx * 4 + 5) % bowlPool.length], boughtPriceCr: 1 },
+      { player: batPool[(idx * 3 + 3) % batPool.length], boughtPriceCr: 1 },
+    ];
+    f.captainId = f.squad[0].player.id;
+  });
+
+  // League matches use home pitch, Playoffs enforce Neutral Championship Pitch
+  const leagueFixtures = generateLeagueSchedule(franchises, 4).map((fx) =>
+    simulateFixtureInstant(fx, franchises, GAME_MODES.STANDARD, () => 0.45),
+  );
+  assert.equal(leagueFixtures[0].pitch?.id, getPitchById(franchises[0].homePitchId).id);
+  const table = calculatePointsTable(franchises, leagueFixtures);
+  const withPlayoffs = advancePlayoffBracket(leagueFixtures, table, GAME_MODES.STANDARD);
+  const q1 = withPlayoffs.find((f) => f.stage === 'QUALIFIER_1');
+  assert.equal(q1?.pitch?.id, NEUTRAL_CHAMPIONSHIP_PITCH.id);
+  assert.equal(q1?.pitch?.isNeutralChampionship, true);
+
+  // Standard Mega Auction retention expands 6 -> 8 franchises
+  const retainedId = franchises[0].squad[0].player.id;
+  const megaRes = buildMegaAuctionRetentionState({
+    franchises,
+    userFranchiseId: franchises[0].id,
+    retainedUserPlayerIds: [retainedId],
+    config: cfgStd,
+    currentYear: 3,
+    rng: () => 0.5,
+  });
+  assert.equal(megaRes.error, null);
+  assert.equal(megaRes.franchises.length, 8);
+  assert.equal(megaRes.expandedConfig?.totalTeams, 8);
+  assert.equal(megaRes.expansionAddedNames?.length, 2);
+});
+
+test('v2.1 Exclusive official ability tags return null for non-tagged/rookie players and strip generic placeholder tags', () => {
+  const all = getBasePlayers();
+  const virat = all.find((p) => p.name.toLowerCase().includes('virat kohli'));
+  assert.ok(virat, 'Virat Kohli should exist in base pool');
+  const viratTag = getOfficialAbilityTag(virat);
+  assert.ok(viratTag && (viratTag.tier === 'S' || viratTag.tier === 'A'));
+  assert.deepEqual(sanitizeDisplayAbilities(virat.abilities, virat), [viratTag.title]);
+
+  const rookie = generateDomesticRookiePlayer({ index: 0, roleHint: 'BAT', rng: () => 0.25 });
+  assert.equal(getOfficialAbilityTag(rookie), null);
+  assert.deepEqual(sanitizeDisplayAbilities(['Underrated Artist', 'Lineup Striker'], rookie), []);
+
+  const genericPlayer = {
+    ...rookie,
+    id: 'generic_non_tagged',
+    name: 'Local Domestic Uncapped',
+    isRookie: false,
+    rankTitle: '',
+    abilities: ['Underrated Artist', 'Strike Specialist', 'Lineup Striker'],
+  };
+  assert.equal(getOfficialAbilityTag(genericPlayer), null);
+  assert.deepEqual(sanitizeDisplayAbilities(genericPlayer.abilities, genericPlayer), []);
+});
+
+test('Simplified auction & lineup rules allow unlimited Ability-Tagged stars while enforcing WK >= 1 and Overseas cap', () => {
+  const all = getBasePlayers();
+  const taggedStars = all.filter((p) => getOfficialAbilityTag(p) !== null && !p.isOverseas);
+  const wk = taggedStars.find((p) => p.role === 'WK') ?? all.find((p) => p.role === 'WK')!;
+  const batStars = taggedStars.filter((p) => p.role === 'BAT').slice(0, 3);
+  const bowlStars = taggedStars.filter((p) => p.role === 'BOWL' || p.role === 'AR').slice(0, 4);
+
+  const cfgHard: RoomConfig = { ...makeBlitzTestConfig(), difficulty: 'HARD' };
+  const franchises = createInitialFranchises(cfgHard);
+  const user = franchises[0];
+  user.purseRemainingCr = 50;
+  // Seed 5 official ability-tagged players in squad (previously blocked at Hard cap = 5)
+  const fiveTagged = [wk, batStars[0], batStars[1], bowlStars[0], bowlStars[1]];
+  user.squad = fiveTagged.map((p) => ({ player: p, boughtPriceCr: 1 }));
+  assert.equal(countAbilityTaggedPlayers(user.squad.map((s) => s.player)), 5);
+
+  // Attempting to bid on a 6th tagged star on HARD must NOW be allowed!
+  const sixthTagged = bowlStars[2];
+  const bidCheck = validateBid(user, sixthTagged, sixthTagged.basePriceCr, null, GAME_MODES.BLITZ, 'HARD');
+  assert.equal(bidCheck.allowed, true);
+  assert.ok(getSafeMaxBidCr(user, sixthTagged, GAME_MODES.BLITZ, 'HARD') > 0);
+
+  // Lineup validation ALLOWS >5 ability-tagged stars as long as WK >= 1 and OVS <= cap
+  const stdMode = GAME_MODES.STANDARD;
+  const stdPool = [
+    wk,
+    ...batStars,
+    ...taggedStars.filter((p) => (p.role === 'BOWL' || p.role === 'AR') && !bowlStars.includes(p)).slice(0, 7),
+  ].slice(0, 11);
+  assert.ok(countAbilityTaggedPlayers(stdPool) >= 6);
+  const validLineupRes = validateLineupSelection(stdPool, stdMode, wk.id, wk.id, 'HARD');
+  assert.equal(validLineupRes.valid, true);
+
+  // Overseas cap is STILL enforced strictly
+  const ovsPlayers = all.filter((p) => p.isOverseas && p.role !== 'WK').slice(0, 4);
+  const overOvsLineup = [wk, ...ovsPlayers, ...batStars.slice(0, 3), ...bowlStars.slice(0, 3)].slice(0, 11);
+  const ovsBlocked = validateLineupSelection(overOvsLineup, stdMode, wk.id, wk.id, 'HARD');
+  assert.equal(ovsBlocked.valid, false);
+  assert.match(ovsBlocked.error ?? '', /overseas/i);
+
+  // autoSelectLineup picks best stars freely without artificial ability-tag cap
+  user.squad = [
+    wk,
+    ...batStars,
+    ...bowlStars,
+    generateDomesticRookiePlayer({ index: 4, roleHint: 'BAT', rng: () => 0.2 }),
+    generateDomesticRookiePlayer({ index: 5, roleHint: 'BOWL', rng: () => 0.5 }),
+    generateDomesticRookiePlayer({ index: 6, roleHint: 'BOWL', rng: () => 0.7 }),
+    generateDomesticRookiePlayer({ index: 7, roleHint: 'AR', rng: () => 0.8 }),
+  ].map((p) => ({ player: p, boughtPriceCr: 1 }));
+  const autoLineup = autoSelectLineup(user, GAME_MODES.STANDARD, getPitchById('wankhede'), 'HARD');
+  const selectedPlayers = autoLineup.playingIds
+    .map((id) => user.squad.find((s) => s.player.id === id)?.player)
+    .filter((p): p is NonNullable<typeof p> => Boolean(p));
+  assert.equal(selectedPlayers.length, 11);
+  assert.ok(countAbilityTaggedPlayers(selectedPlayers) >= 6);
+});
+
+test('v2.1 Bowler tactical profile grays out WK and pure BAT as NO (0/0/NO) and assigns valid RF/RMF/LB/OB/SLA codes to bowlers', () => {
+  const all = getBasePlayers();
+  const wk = all.find((p) => p.role === 'WK')!;
+  const pureBat = all.find((p) => p.role === 'BAT' && (p.publicStats.wickets ?? 0) === 0 && !p.bowlingStyle)!;
+  const bumrah = all.find((p) => p.name.toLowerCase().includes('bumrah'))!;
+  const rashid = all.find((p) => p.name.toLowerCase().includes('rashid khan'))!;
+  const jadeja = all.find((p) => p.name.toLowerCase().includes('ravindra jadeja'))!;
+
+  const wkTac = getBowlerTacticalProfile(wk);
+  assert.equal(wkTac.isValidBowler, false);
+  assert.equal(wkTac.accuracy, 0);
+  assert.equal(wkTac.movementOrTurn, 0);
+  assert.equal(wkTac.bowlingCode, 'NO');
+
+  const batTac = getBowlerTacticalProfile(pureBat);
+  assert.equal(batTac.isValidBowler, false);
+  assert.equal(batTac.bowlingCode, 'NO');
+
+  const bumrahTac = getBowlerTacticalProfile(bumrah);
+  assert.equal(bumrahTac.isValidBowler, true);
+  assert.equal(bumrahTac.bowlingCode, 'RF');
+  assert.ok(bumrahTac.accuracy >= 60);
+
+  const rashidTac = getBowlerTacticalProfile(rashid);
+  assert.equal(rashidTac.isValidBowler, true);
+  assert.equal(rashidTac.bowlingCode, 'LB');
+
+  const jadejaTac = getBowlerTacticalProfile(jadeja);
+  assert.equal(jadejaTac.isValidBowler, true);
+  assert.equal(jadejaTac.bowlingCode, 'SLA');
+});
+
+test('v2.1 Live delivery execution % stays bounded 18-96 and shot hit probabilities reflect batter rank S vs tailender', () => {
+  const all = getBasePlayers();
+  const kohli = all.find((p) => p.name.toLowerCase().includes('virat kohli'))!;
+  const bumrah = all.find((p) => p.name.toLowerCase().includes('bumrah'))!;
+  const chahal = all.find((p) => p.name.toLowerCase().includes('chahal'))!;
+  const pitch = getPitchById('wankhede');
+
+  const execPct = computeDeliveryExecutionProbability(bumrah, kohli, 'YORKER', {
+    overNumber: 19,
+    maxOvers: 20,
+    inningsNumber: 2,
+    requiredRunRate: 13.2,
+    teamWickets: 4,
+    pitch,
+  });
+  assert.ok(execPct >= 18 && execPct <= 96);
+
+  const kohliShots = computeShotIntentHitProbabilities(kohli, chahal, {
+    overNumber: 10,
+    maxOvers: 20,
+    inningsNumber: 1,
+    pitch,
+  });
+  const tailenderShots = computeShotIntentHitProbabilities(chahal, bumrah, {
+    overNumber: 10,
+    maxOvers: 20,
+    inningsNumber: 1,
+    pitch,
+  });
+
+  const kohliSix = kohliShots.find((s) => s.intent === 'SIX')!;
+  const tailSix = tailenderShots.find((s) => s.intent === 'SIX')!;
+  assert.equal(kohliShots.length, 6);
+  assert.ok(kohliSix.hitProbabilityPct > tailSix.hitProbabilityPct);
+  assert.ok(kohliSix.wicketRiskPct < tailSix.wicketRiskPct);
+});
+
+test('v2.1 autoSaveToSlot1 writes Slot 1 session snapshot and save_slot_1 metadata synchronously', () => {
+  const store = new Map<string, string>();
+  const mockStorage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      store.set(k, v);
+    },
+  };
+
+  const cfg = makeBlitzTestConfig();
+  const franchises = createInitialFranchises(cfg);
+  const session: SessionState = {
+    seasonId: 'test_season_v21',
+    route: 'TOURNAMENT_HUB',
+    career: createInitialCareerState(),
+    config: cfg,
+    franchises,
+    userFranchiseId: franchises[0].id,
+    auction: null,
+    fixtures: [],
+    releasedPlayers: [],
+    incomingOffers: [],
+    activeFixtureId: null,
+    activeHomeLineup: null,
+    activeAwayLineup: null,
+    restoredMatchSnapshot: null,
+  };
+
+  const { savedRecord } = autoSaveToSlot1(session, null, mockStorage);
+  assert.equal(savedRecord.slotNumber, 1);
+  assert.equal(savedRecord.franchiseName, 'Chennai Super Kings');
+  const slots = loadSaveSlots(mockStorage);
+  assert.ok(slots[0] && slots[0].session.seasonId === 'test_season_v21');
+  const metaRaw = mockStorage.getItem(AUTO_SAVE_META_KEY);
+  assert.ok(metaRaw);
+  const meta = JSON.parse(metaRaw!);
+  assert.equal(meta.slotNumber, 1);
+  assert.equal(meta.franchiseName, 'Chennai Super Kings');
+  assert.equal(meta.phaseLabel, 'Tournament Complete');
+  assert.ok(mockStorage.getItem(SAVE_SLOTS_STORAGE_KEY));
+});
+
+test('unified players.json OVR & stat-bar attributes conform to calibrated ranges across all 371 curated icons', () => {
+  const players = getBasePlayers();
+  assert.ok(players.length >= 370);
+  const rankCounts = { S: 0, A: 0, B: 0, C: 0 };
+
+  for (const p of players) {
+    assert.ok(p.shortName && p.shortName.length >= 2, `Missing shortName on ${p.name}`);
+    assert.ok(
+      p.battingStyle === 'RHB' || p.battingStyle === 'LHB',
+      `Invalid battingStyle on ${p.name}`,
+    );
+    assert.ok(p.rank === 'S' || p.rank === 'A' || p.rank === 'B' || p.rank === 'C');
+    rankCounts[p.rank]++;
+
+    assert.ok(typeof p.ovr === 'number' && p.ovr >= 64 && p.ovr <= 99, `Out of range OVR on ${p.name}`);
+    if (p.rank === 'S') {
+      assert.ok(p.ovr >= 92 && p.ovr <= 99, `Rank S ${p.name} OVR ${p.ovr} must be 92-99`);
+    } else if (p.rank === 'A') {
+      assert.ok(p.ovr >= 85 && p.ovr <= 91, `Rank A ${p.name} OVR ${p.ovr} must be 85-91`);
+    } else if (p.rank === 'B') {
+      assert.ok(p.ovr >= 78 && p.ovr <= 84, `Rank B ${p.name} OVR ${p.ovr} must be 78-84`);
+    } else {
+      assert.ok(p.ovr >= 64 && p.ovr <= 77, `Rank C ${p.name} OVR ${p.ovr} must be 64-77`);
+    }
+
+    assert.ok(p.attributes, `Missing attributes on ${p.name}`);
+    for (const metric of [
+      p.attributes.consistency,
+      p.attributes.strikeTempo,
+      p.attributes.boundaryHit,
+    ]) {
+      assert.ok(metric >= 10 && metric <= 100, `Attribute out of bounds on ${p.name}`);
+    }
+    assert.ok(
+      typeof p.base2026Stats?.average === 'number' && p.base2026Stats.average > 0,
+      `Missing base2026Stats.average on ${p.name}`,
+    );
+  }
+
+  assert.ok(rankCounts.S >= 10 && rankCounts.S <= 20, `Unexpected S-Rank count: ${rankCounts.S}`);
+});
+
+test('S-Rank frenzy AI boosts valuation share cap and triggers legal jump-bids when purse allows', () => {
+  const players = getBasePlayers();
+  const kohli = players.find((p) => p.name === 'Virat Kohli')!;
+  const rankC = players.find((p) => p.rank === 'C' && p.role === 'BAT')!;
+  assert.equal(isRankSLegend(kohli), true);
+  assert.equal(isRankSLegend(rankC), false);
+
+  const cfg: RoomConfig = {
+    roomId: '9911',
+    roomPin: '1234',
+    hostFranchiseName: 'Chennai Super Kings',
+    totalTeams: 6,
+    botAllowance: 5,
+    mode: 'STANDARD',
+    selectedEras: ALL_ERAS,
+    matchesPerTeam: 4,
+    leagueRounds: 1,
+    rtmEnabled: false,
+    difficulty: 'HARD',
+  };
+  const franchises = createInitialFranchises(cfg);
+  const bot = franchises[1];
+  const mode = GAME_MODES.STANDARD;
+
+  const sEval = evaluatePlayerForBot(bot, kohli, mode, 1.0, { difficulty: 'HARD' });
+  const cEval = evaluatePlayerForBot(bot, rankC, mode, 1.0, { difficulty: 'HARD' });
+  assert.ok(sEval.maxWillingCr > cEval.maxWillingCr);
+  assert.ok(sEval.maxWillingCr >= 8.0, `Expected high S-Rank cap, got ${sEval.maxWillingCr}`);
+
+  const capLookup: Record<string, number> = {};
+  for (const f of franchises) {
+    if (f.isBot) capLookup[f.id] = 16.0;
+  }
+
+  const frenzyDecision = pickBotBidder(
+    franchises,
+    kohli,
+    3.0,
+    franchises[0].id,
+    mode,
+    capLookup,
+    () => 0.1,
+    { difficulty: 'HARD' },
+  );
+  assert.ok(frenzyDecision);
+  assert.equal(frenzyDecision.isFrenzyJump, true);
+  assert.equal(frenzyDecision.bidAmountCr, 4.0);
+});
+
+test('interactiveMatchEngine field presets maintain 11 fielders (9 outfielders + WK + Bowler) inside oval', () => {
+  assert.equal(FIELD_PRESETS.length, 6);
+  for (const preset of FIELD_PRESETS) {
+    assert.equal(preset.outfielders.length, 9, `${preset.id} must have 9 outfielders`);
+    const overField = getFieldPlacements(preset.id, 'OVER');
+    const roundField = getFieldPlacements(preset.id, 'ROUND');
+    assert.equal(overField.length, 11);
+    assert.equal(roundField.length, 11);
+
+    const overBowler = overField.find((f) => f.role === 'BOWLER')!;
+    const roundBowler = roundField.find((f) => f.role === 'BOWLER')!;
+    assert.ok(overBowler.x < 0 && roundBowler.x > 0, 'Over vs Round bowler sides must mirror');
+
+    for (const f of overField) {
+      assert.ok(f.x >= -1 && f.x <= 1 && f.y >= -1 && f.y <= 1, `${f.id} out of normalized oval`);
+    }
+  }
+  assert.equal(cycleFieldPreset('AGGRESSIVE_4', 1).id, 'BALANCED');
+  assert.equal(cycleFieldPreset('AGGRESSIVE_4', -1).id, 'POWERPLAY_SPIN');
+});
+
+test('interactiveMatchEngine 8-way shot wheel, timing zone, and loft scaling work cleanly', () => {
+  assert.equal(SHOT_DIRECTION_SECTORS.length, 8);
+  assert.equal(resolveShotSector(angleFromVector(0, -1)).label, 'Straight');
+  assert.equal(resolveShotSector(angleFromVector(1, 0)).label, 'Point');
+  assert.equal(resolveShotSector(angleFromVector(-1, 0)).label, 'Mid-Wicket');
+  assert.equal(resolveShotSector(angleFromVector(0.7, -0.7)).label, 'Cover');
+
+  assert.equal(evaluateTimingZone(0.5).zone, 'PERFECT');
+  assert.equal(evaluateTimingZone(0.15).zone, 'EARLY');
+  assert.equal(evaluateTimingZone(0.88).zone, 'LATE');
+
+  const players = getBasePlayers();
+  const powerHitter = players.find((p) => p.name === 'Andre Russell') ?? players[0];
+
+  const defendMap = mapBattingControlsToEngine({
+    powerMode: 'DEFENSIVE',
+    timingPos01: 0.5,
+    shotAngleDeg: 0,
+    creaseOffset: 0,
+    batter: powerHitter,
+  });
+  assert.equal(defendMap.shotIntent, 'DEFEND');
+
+  const loftMap = mapBattingControlsToEngine({
+    powerMode: 'LOFT',
+    timingPos01: 0.5,
+    shotAngleDeg: 315,
+    creaseOffset: -0.4,
+    batter: powerHitter,
+    fieldPresetId: 'AGGRESSIVE_4',
+  });
+  assert.equal(loftMap.shotIntent, 'SIX');
+  assert.equal(loftMap.timingZone, 'PERFECT');
+  assert.ok(loftMap.loftScale > 1.0, 'Power hitter loftScale should exceed 1.0');
+  assert.ok(computeFieldGapScore(315, 'AGGRESSIVE_4') > 0.4);
+});
+
+test('interactiveMatchEngine bowling target zones, speedometer KM/H, and running-between-wickets resolve accurately', () => {
+  assert.equal(resolvePitchTargetZone(0.1), 'YORKER');
+  assert.equal(resolvePitchTargetZone(0.35), 'FULL');
+  assert.equal(resolvePitchTargetZone(0.62), 'GOOD');
+  assert.equal(resolvePitchTargetZone(0.9), 'SHORT');
+
+  const optimalPace = computeBowlingSpeedometerReading({
+    needlePos01: 0.62,
+    style: 'PACE',
+  });
+  assert.equal(optimalPace.zone, 'OPTIMAL');
+  assert.ok(optimalPace.speedKmh >= 125 && optimalPace.speedKmh <= 155);
+
+  const mappedYorker = mapBowlingControlsToEngine({
+    bowler: { name: 'Jasprit Bumrah', bowlingStyle: 'PACE', abilities: ['Yorker'] },
+    targetX: 0.35,
+    targetY01: 0.12,
+    swingAngleDeg: 45,
+    needlePos01: 0.6,
+  });
+  assert.equal(mappedYorker.deliveryType, 'YORKER');
+  assert.equal(mappedYorker.targetZone, 'YORKER');
+
+  const physics2 = simulateBallTrajectoryAndFielding({
+    outcome: '2',
+    shotAngleDeg: 45,
+    powerMode: 'STROKE',
+    timingQuality: 0.85,
+    presetId: 'AGGRESSIVE_4',
+    rng: () => 0.5,
+  });
+  assert.equal(physics2.kind, 'OUTFIELD');
+  assert.equal(physics2.allowsRunningHud, true);
+
+  assert.deepEqual(
+    resolveRunningOutcomeAtThrowImpact({
+      runsCompleted: 1,
+      shuttleProgress: 0.92,
+      direction: 1,
+      requestedRuns: 2,
+      isCancelled: false,
+    }),
+    { outcome: '2', isRunOut: false, runsAwarded: 2 },
+  );
+
+  assert.deepEqual(
+    resolveRunningOutcomeAtThrowImpact({
+      runsCompleted: 1,
+      shuttleProgress: 0.48,
+      direction: 1,
+      requestedRuns: 2,
+      isCancelled: false,
+    }),
+    { outcome: 'W', isRunOut: true, runsAwarded: 1 },
+  );
+
+  assert.deepEqual(
+    resolveRunningOutcomeAtThrowImpact({
+      runsCompleted: 1,
+      shuttleProgress: 0.08,
+      direction: -1,
+      requestedRuns: 1,
+      isCancelled: true,
+    }),
+    { outcome: '1', isRunOut: false, runsAwarded: 1 },
+  );
+});
+
+test('Indian-first auction pool balances ~70-75% IND / ~25-30% OVS and orders by tier and country', () => {
+  const srConfig: RoomConfig = {
+    roomId: '7777',
+    roomPin: '1234',
+    hostFranchiseName: 'Mumbai Indians',
+    totalTeams: 10,
+    botAllowance: 9,
+    mode: 'SUPER_REALISTIC',
+    selectedEras: ALL_ERAS,
+    matchesPerTeam: 7,
+    leagueRounds: 1,
+    rtmEnabled: false,
+  };
+
+  const setWise = buildSetWiseAuctionPool(srConfig, () => 0.41);
+  const swInd = setWise.filter((p) => !p.isOverseas).length;
+  const swRatio = swInd / setWise.length;
+  assert.ok(swRatio >= 0.7 && swRatio <= 0.76, `SET_WISE Indian ratio out of range: ${swRatio}`);
+
+  // Inside Tier 2 of BAT set, Indian players must precede Overseas, and Overseas must follow country priority order
+  const batTier2 = setWise.filter(
+    (p) => p.auctionSet === 'BAT' && !p.isRookie && (p.rank ?? p.rankTier) !== 'S',
+  );
+  let lastCountryOrder = -1;
+  for (const p of batTier2) {
+    const code = normalizeCountryCode(p.nationality, p.isOverseas);
+    const idx = COUNTRY_PRIORITY_ORDER.indexOf(
+      code as (typeof COUNTRY_PRIORITY_ORDER)[number],
+    );
+    assert.ok(
+      idx >= lastCountryOrder,
+      `Country ordering regressed at ${p.name} (${code})`,
+    );
+    lastCountryOrder = idx;
+  }
+
+  // Tier 3 domestic rookies must appear after capped players in their set
+  const batRookies = setWise
+    .filter((p) => p.auctionSet === 'BAT')
+    .map((p, idx) => ({ isRookie: Boolean(p.isRookie), idx }));
+  const firstRookieIdx = batRookies.find((x) => x.isRookie)?.idx ?? -1;
+  if (firstRookieIdx >= 0) {
+    assert.ok(
+      batRookies.slice(firstRookieIdx).every((x) => x.isRookie),
+      'Domestic rookies (Tier 3) must follow capped players inside a set',
+    );
+  }
+
+  // Balanced Shuffle deck also follows ~70-75% IND / ~25-30% OVS ratio
+  const blitzBal = buildDynamicBalancedDeck(makeBlitzTestConfig(), undefined, () => 0.29);
+  const balInd = blitzBal.deck.filter((p) => !p.isOverseas).length;
+  const balRatio = balInd / blitzBal.deck.length;
+  assert.ok(
+    balRatio >= 0.7 && balRatio <= 0.77,
+    `BALANCED_SHUFFLE Indian ratio out of range: ${balRatio}`,
+  );
+});
+
+test('adaptive bot fielding & bowling AI rotates variations, progresses phases, targets rough, and scales heatmap defense by difficulty', () => {
+  const paceBowler = { name: 'Jasprit Bumrah', bowlingStyle: 'PACE' as const, abilities: ['YORKER_KING'] };
+  const spinBowler = { name: 'Ravichandran Ashwin', bowlingStyle: 'SPIN' as const, abilities: ['SPIN_WIZARD'] };
+  const dustyPitch = getPitchById('chepauk');
+  const flatPitch = getPitchById('chinnaswamy');
+
+  // Pace variation rotation across consecutive balls
+  const paceBalls = [0, 1, 2, 3, 4].map((idx) =>
+    selectAdaptiveBotFieldAndPlan({
+      bowler: paceBowler,
+      oversBowled: 2,
+      maxOvers: 20,
+      pitch: flatPitch,
+      difficulty: 'PRO',
+      ballIndex: idx,
+    }),
+  );
+  const paceDeliveries = new Set(paceBalls.map((b) => b.deliveryType));
+  assert.ok(paceDeliveries.size >= 4, 'Pace bot should rotate through distinct delivery variations');
+  assert.equal(paceBalls[0].presetId, 'AGGRESSIVE_4');
+
+  // Over-by-over field progression (Powerplay -> Middle -> Death)
+  const spinPP = selectAdaptiveBotFieldAndPlan({
+    bowler: spinBowler,
+    oversBowled: 2,
+    maxOvers: 20,
+    pitch: dustyPitch,
+    difficulty: 'PRO',
+    ballIndex: 0,
+  });
+  const spinMid = selectAdaptiveBotFieldAndPlan({
+    bowler: spinBowler,
+    oversBowled: 10,
+    maxOvers: 20,
+    pitch: dustyPitch,
+    difficulty: 'PRO',
+    ballIndex: 1,
+  });
+  const paceDeath = selectAdaptiveBotFieldAndPlan({
+    bowler: paceBowler,
+    oversBowled: 18,
+    maxOvers: 20,
+    pitch: flatPitch,
+    difficulty: 'HARD',
+    ballIndex: 2,
+  });
+  assert.equal(spinPP.presetId, 'POWERPLAY_SPIN');
+  assert.equal(spinMid.presetId, 'SPIN_CHOKE');
+  assert.equal(paceDeath.presetId, 'DEATH_OVERS');
+  assert.equal(spinMid.targetingRough, true, 'Spinner must target rough on turning pitches (spinTurn >= 70)');
+
+  // Batter wagon-wheel heatmap adaptation: CASUAL ignores it, PRO/HARD shift fielders & bowl away from arc
+  let heatmap = {};
+  heatmap = recordShotIntoHeatmap(heatmap, 'bat_1', 270, 6, false, true); // Mid-Wicket 6
+  heatmap = recordShotIntoHeatmap(heatmap, 'bat_1', 270, 4, true, false); // Mid-Wicket 4
+
+  const casualPlan = selectAdaptiveBotFieldAndPlan({
+    bowler: paceBowler,
+    oversBowled: 10,
+    maxOvers: 20,
+    pitch: flatPitch,
+    difficulty: 'CASUAL',
+    batterHeatmap: heatmap,
+    batterId: 'bat_1',
+    ballIndex: 0,
+  });
+  const hardPlan = selectAdaptiveBotFieldAndPlan({
+    bowler: paceBowler,
+    oversBowled: 10,
+    maxOvers: 20,
+    pitch: flatPitch,
+    difficulty: 'HARD',
+    batterHeatmap: heatmap,
+    batterId: 'bat_1',
+    ballIndex: 0,
+  });
+  assert.equal(casualPlan.adaptedToHotSectorId, null, 'CASUAL should not adapt to batter heatmap');
+  assert.equal(hardPlan.adaptedToHotSectorId, 'MID_WICKET', 'HARD should lock onto batter hot zone');
+  assert.ok(hardPlan.targetX > 0.4, 'HARD bowler should bowl wide outside off away from Mid-Wicket pulls');
+  assert.equal(hardPlan.placements.length, 11);
+});
+
+test('IPL performance-driven trade engine prioritizes breakout rookies, supports all 3 deal types, and enforces WK + overseas caps on both teams', () => {
+  const mode = resolveModeSpec(makeBlitzTestConfig());
+  const baseFranchises = createInitialFranchises(makeBlitzTestConfig());
+  const pool = getBasePlayers();
+
+  // Build clean 2-team fixture with a low-price breakout rookie vs expensive flop
+  const findByRole = (role: 'BAT' | 'BOWL' | 'AR' | 'WK', isOverseas: boolean, skip = 0) =>
+    pool.filter((p) => p.role === role && p.isOverseas === isOverseas)[skip] ?? pool[skip];
+
+  const breakoutRookie = { ...findByRole('BAT', false, 0), id: 'rookie_breakout', name: 'Breakout Kid', age: 21 };
+  const expensiveFlop = { ...findByRole('BAT', false, 1), id: 'star_flop', name: 'Expensive Star', age: 31 };
+  const userWk = { ...findByRole('WK', false, 0), id: 'user_wk_only', name: 'User WK' };
+  const rivalWk = { ...findByRole('WK', false, 1), id: 'rival_wk_only', name: 'Rival WK' };
+  const ovs1 = { ...findByRole('BOWL', true, 0), id: 'ovs_1' };
+  const ovs2 = { ...findByRole('AR', true, 0), id: 'ovs_2' };
+  const ovs3 = { ...findByRole('BAT', true, 0), id: 'ovs_3' };
+  const ovs4 = { ...findByRole('BOWL', true, 1), id: 'ovs_4' };
+  const indFill = (id: string) => ({ ...findByRole('BOWL', false, 0), id, name: `Ind ${id}`, isOverseas: false });
+
+  const userTeam = {
+    ...baseFranchises[0],
+    id: 'team_host',
+    shortCode: 'CSK',
+    isBot: false,
+    purseRemainingCr: 25,
+    captainId: userWk.id,
+    squad: [
+      { player: userWk, boughtPriceCr: 2.0 },
+      { player: breakoutRookie, boughtPriceCr: 0.5 },
+      { player: expensiveFlop, boughtPriceCr: 12.0 },
+      { player: indFill('u_b1'), boughtPriceCr: 1.0 },
+      { player: ovs1, boughtPriceCr: 3.0 },
+      { player: ovs2, boughtPriceCr: 3.0 },
+    ],
+  };
+
+  const rivalTeamA = {
+    ...baseFranchises[1],
+    id: 'team_bot_1',
+    shortCode: 'MI',
+    isBot: true,
+    purseRemainingCr: 35,
+    captainId: rivalWk.id,
+    squad: [
+      { player: rivalWk, boughtPriceCr: 3.0 },
+      { player: indFill('r1_b1'), boughtPriceCr: 2.0 },
+      { player: indFill('r1_b2'), boughtPriceCr: 2.0 },
+      { player: indFill('r1_b3'), boughtPriceCr: 2.0 },
+      { player: ovs3, boughtPriceCr: 4.0 },
+      { player: ovs4, boughtPriceCr: 4.0 },
+    ],
+  };
+
+  const rivalTeamB = {
+    ...baseFranchises[2],
+    id: 'team_bot_2',
+    shortCode: 'RCB',
+    isBot: true,
+    purseRemainingCr: 30,
+    captainId: null,
+    squad: [
+      { player: { ...findByRole('WK', false, 2), id: 'rcb_wk' }, boughtPriceCr: 2.0 },
+      { player: indFill('r2_b1'), boughtPriceCr: 2.0 },
+      { player: indFill('r2_b2'), boughtPriceCr: 2.0 },
+      { player: indFill('r2_b3'), boughtPriceCr: 2.0 },
+      { player: indFill('r2_b4'), boughtPriceCr: 2.0 },
+    ],
+  };
+
+  const teams = [userTeam, rivalTeamA, rivalTeamB];
+
+  // Fake completed match where 0.5 Cr rookie dominates & 12 Cr star flops
+  const perfFixtures = [1, 2, 3].map((n) => ({
+    id: `fx_${n}`,
+    stage: 'LEAGUE' as const,
+    label: `Match ${n}`,
+    homeFranchiseId: userTeam.id,
+    awayFranchiseId: rivalTeamA.id,
+    completed: true,
+    winnerId: userTeam.id,
+    resultSummary: 'Won',
+    manOfTheMatch: {
+      playerId: breakoutRookie.id,
+      playerName: breakoutRookie.name,
+      franchiseId: userTeam.id,
+      franchiseName: userTeam.name,
+      franchiseShortCode: 'CSK',
+      franchiseAccentHex: userTeam.accentHex,
+      impactPoints: 90,
+      rawImpactPoints: 90,
+      isWinningTeam: true,
+      primaryFigures: '82* (38)',
+      battingFigures: '82* (38)',
+      bowlingFigures: null,
+      fieldingFigures: null,
+    },
+    innings1: {
+      battingTeamId: userTeam.id,
+      bowlingTeamId: rivalTeamA.id,
+      runs: 180,
+      wickets: 2,
+      ballsBowled: 72,
+      maxOvers: 12,
+      battingCard: [
+        { playerId: breakoutRookie.id, name: breakoutRookie.name, role: 'BAT' as const, isOverseas: false, runs: 82, balls: 38, fours: 8, sixes: 5, out: false, dismissalText: 'not out' },
+        { playerId: expensiveFlop.id, name: expensiveFlop.name, role: 'BAT' as const, isOverseas: false, runs: 4, balls: 10, fours: 0, sixes: 0, out: true, dismissalText: 'b Bowler' },
+      ],
+      bowlingCard: [],
+      fallOfWickets: [],
+      strikerIndex: 0,
+      nonStrikerIndex: 1,
+      currentBowlerIndex: 0,
+      events: [],
+      commentary: [],
+    },
+    innings2: null,
+  }));
+
+  const perfs = computeSeasonPerformanceScores(
+    teams,
+    perfFixtures as unknown as Parameters<typeof computeSeasonPerformanceScores>[1],
+  );
+  assert.ok(perfs[breakoutRookie.id].seasonScore > perfs[expensiveFlop.id].seasonScore + 40);
+  assert.ok(perfs[breakoutRookie.id].marketValueCr > perfs[expensiveFlop.id].marketValueCr * 3);
+  assert.equal(perfs[breakoutRookie.id].isBreakout, true);
+  assert.ok(perfs[breakoutRookie.id].breakoutTag);
+
+  // Incoming offers target the breakout rookie with premium > boughtPriceCr & multiple deal types
+  const offers = generateIncomingTradeOffers(teams, userTeam.id, mode, () => 0.1, perfs);
+  assert.ok(offers.length >= 2);
+  const rookieOffers = offers.filter((o) => o.requestedPlayerId === breakoutRookie.id);
+  assert.ok(rookieOffers.length >= 1, 'Breakout rookie must attract rival trade offers');
+  const rookieCashOffer = rookieOffers.find((o) => o.offerType === 'ALL_CASH');
+  if (rookieCashOffer) {
+    assert.ok(rookieCashOffer.cashAmountCr > 0.5 * 2, 'Cash bid for breakout rookie must exceed cheap auction price');
+  }
+
+  // Strict WK >= 1 validation on BOTH teams
+  const wkErr = validateTradeRosters(userTeam, rivalTeamA, [userWk.id], [], mode);
+  assert.ok(wkErr && wkErr.includes('WK'), 'Must block trading away a team\'s only WK');
+
+  // Strict PLAYER_SWAP locks cash to 0 even if nonzero passed
+  const swapRes = proposeUserTrade({
+    franchises: teams,
+    userFranchiseId: userTeam.id,
+    targetFranchiseId: rivalTeamB.id,
+    targetPlayerId: 'r2_b1',
+    offerType: 'PLAYER_SWAP',
+    offeredUserPlayerIds: ['u_b1'],
+    cashOfferCr: 5.0, // Must be ignored in straight PLAYER_SWAP!
+    mode,
+    seasonPerformances: perfs,
+  });
+  assert.equal(swapRes.accepted, true);
+  assert.equal(
+    swapRes.franchises.find((f) => f.id === userTeam.id)!.purseRemainingCr,
+    userTeam.purseRemainingCr,
+    'Straight PLAYER_SWAP must never transfer cash',
+  );
+
+  // Hybrid SWAP + CASH balances fairness and transfers cash
+  const hybridRes = proposeUserTrade({
+    franchises: teams,
+    userFranchiseId: userTeam.id,
+    targetFranchiseId: rivalTeamA.id,
+    targetPlayerId: 'r1_b1',
+    offerType: 'HYBRID_SWAP_CASH',
+    offeredUserPlayerIds: ['u_b1'],
+    cashOfferCr: 1.5,
+    mode,
+    seasonPerformances: perfs,
+  });
+  assert.equal(hybridRes.accepted, true);
+  assert.equal(
+    hybridRes.franchises.find((f) => f.id === userTeam.id)!.purseRemainingCr,
+    userTeam.purseRemainingCr - 1.5,
+  );
+
+  // Proactive SELL offer for breakout rookie at fair cash works
+  const sellEval = evaluateUserSellProposal({
+    franchises: teams,
+    userFranchiseId: userTeam.id,
+    buyerFranchiseId: rivalTeamA.id,
+    sellPlayerId: breakoutRookie.id,
+    offerType: 'ALL_CASH',
+    cashAskCr: perfs[breakoutRookie.id].marketValueCr,
+    mode,
+    seasonPerformances: perfs,
+  });
+  assert.equal(sellEval.validationError, null);
+  const sellRes = proposeUserSellOffer({
+    franchises: teams,
+    userFranchiseId: userTeam.id,
+    buyerFranchiseId: rivalTeamA.id,
+    sellPlayerId: breakoutRookie.id,
+    offerType: 'ALL_CASH',
+    cashAskCr: perfs[breakoutRookie.id].marketValueCr,
+    mode,
+    seasonPerformances: perfs,
+  });
+  assert.equal(sellRes.accepted, true);
+  assert.ok(
+    sellRes.franchises.find((f) => f.id === userTeam.id)!.purseRemainingCr >
+      userTeam.purseRemainingCr,
+  );
+});
+
+test('resolveTournamentXI reuses valid saved XI, enforces OVR fallback on invalid/missing XI', () => {
+  const mode = GAME_MODES.BLITZ;
+  const basePool = getBasePlayers().filter((p) => !p.isOverseas);
+  const ovsPool = getBasePlayers().filter((p) => p.isOverseas);
+  const wkInd = basePool.find((p) => p.role === 'WK')!;
+  const batInd = basePool.filter((p) => p.role === 'BAT').slice(0, 3);
+  const arInd = basePool.filter((p) => p.role === 'AR').slice(0, 2);
+  const bowlInd = basePool.filter((p) => p.role === 'BOWL').slice(0, 4);
+  const extraOvs = ovsPool.slice(0, 3);
+
+  const squadPlayers = [wkInd, ...batInd, ...arInd, ...bowlInd, ...extraOvs]
+    .filter((p, i, arr) => p && arr.findIndex((x) => x.id === p.id) === i)
+    .slice(0, Math.max(mode.playingCount + 3, 10));
+
+  const franchise = {
+    id: 'mi',
+    name: 'Mumbai Indians',
+    shortCode: 'MI',
+    accentHex: '#004BA0',
+    isBot: false,
+    isHost: true,
+    purseRemainingCr: 20,
+    captainId: squadPlayers[0].id,
+    savedTournamentXI: null as any,
+    squad: squadPlayers.map((p) => ({ player: p, boughtPriceCr: p.basePriceCr })),
+  };
+
+  // 1. Missing savedTournamentXI => smart auto-select fallback (WK >= 1, OVS cap, exact count)
+  const fallback1 = resolveTournamentXI(franchise, mode);
+  assert.equal(fallback1.source, 'AUTO_FALLBACK');
+  assert.equal(fallback1.lineup.playingIds.length, mode.playingCount);
+  assert.ok(fallback1.lineup.playingIds.includes(franchise.captainId!));
+  const picked1 = fallback1.lineup.playingIds.map(
+    (id) => squadPlayers.find((p) => p.id === id)!,
+  );
+  assert.ok(picked1.some((p) => p.role === 'WK'));
+  assert.ok(picked1.filter((p) => p.isOverseas).length <= mode.maxOverseasPlaying);
+
+  // 2. Valid savedTournamentXI => reused verbatim with exact batting order preserved
+  const reversedIds = [...fallback1.lineup.playingIds].reverse();
+  const withSaved = {
+    ...franchise,
+    savedTournamentXI: {
+      ...fallback1.lineup,
+      playingIds: reversedIds,
+    },
+  };
+  const reused = resolveTournamentXI(withSaved, mode);
+  assert.equal(reused.source, 'SAVED');
+  assert.deepEqual(reused.lineup.playingIds, reversedIds);
+
+  // 3. Stale savedTournamentXI referencing a released player => falls back cleanly
+  const stale = {
+    ...withSaved,
+    savedTournamentXI: {
+      ...withSaved.savedTournamentXI,
+      playingIds: ['released-ghost-id', ...reversedIds.slice(1)],
+    },
+  };
+  const repaired = resolveTournamentXI(stale, mode);
+  assert.equal(repaired.source, 'AUTO_FALLBACK');
+  assert.ok(!repaired.lineup.playingIds.includes('released-ghost-id'));
+  assert.equal(repaired.lineup.playingIds.length, mode.playingCount);
+
+  // 4. Highest OVR player is prioritized inside autoSelectLineup when competing for role slot
+  const lowOvrBowl = { ...bowlInd[0], id: 'low_ovr_bowl', ovr: 58, isOverseas: false, role: 'BOWL' as const };
+  const highOvrBowl = { ...bowlInd[1], id: 'high_ovr_bowl', ovr: 97, isOverseas: false, role: 'BOWL' as const };
+  const ovrSquad = [
+    wkInd,
+    lowOvrBowl,
+    ...bowlInd.slice(2, Math.max(mode.playingCount, 6)),
+    highOvrBowl,
+    ...batInd.slice(0, 2),
+  ];
+  const ovrTeam = {
+    ...franchise,
+    captainId: wkInd.id,
+    savedTournamentXI: null,
+    squad: ovrSquad.map((p) => ({ player: p, boughtPriceCr: p.basePriceCr })),
+  };
+  const ovrAuto = autoSelectLineup(ovrTeam, mode);
+  assert.ok(ovrAuto.playingIds.includes('high_ovr_bowl'));
+});
+
+test('reorderBattingOrderByIndex and reorderUnbattedBatterToSlot move items cleanly without disturbing locked crease batters', () => {
+  assert.deepEqual(reorderBattingOrderByIndex(['a', 'b', 'c', 'd'], 3, 1), [
+    'a',
+    'd',
+    'b',
+    'c',
+  ]);
+  assert.deepEqual(reorderBattingOrderByIndex(['a', 'b', 'c'], 0, 0), ['a', 'b', 'c']);
+
+  const mode = GAME_MODES.BLITZ;
+  const basePool = getBasePlayers().filter((p) => !p.isOverseas);
+  const batSquad = basePool.slice(0, mode.playingCount);
+  const bowlSquad = basePool.slice(mode.playingCount, mode.playingCount * 2);
+  const makeTeam = (id: string, players: typeof batSquad) => ({
+    id,
+    name: id.toUpperCase(),
+    shortCode: id.toUpperCase(),
+    accentHex: '#004BA0',
+    isBot: false,
+    isHost: true,
+    purseRemainingCr: 20,
+    captainId: players[0].id,
+    squad: players.map((p) => ({ player: p, boughtPriceCr: p.basePriceCr })),
+  });
+  const t1 = makeTeam('mi', batSquad);
+  const t2 = makeTeam('csk', bowlSquad);
+  const l1 = {
+    franchiseId: 'mi',
+    playingIds: t1.squad.map((s) => s.player.id),
+    designatedWkId: t1.squad[0].player.id,
+    namedSubIds: [],
+    primaryImpactId: null,
+  };
+  const l2 = {
+    franchiseId: 'csk',
+    playingIds: t2.squad.map((s) => s.player.id),
+    designatedWkId: t2.squad[0].player.id,
+    namedSubIds: [],
+    primaryImpactId: null,
+  };
+  const inn = createInitialInnings(t1, t2, l1, l2, mode);
+
+  // Crease pair is indices 0 & 1; eligible unbatted start at index 2
+  const crease0 = inn.battingCard[0].playerId;
+  const crease1 = inn.battingCard[1].playerId;
+  const lastEligibleId = inn.battingCard[inn.battingCard.length - 1].playerId;
+
+  const moved = reorderUnbattedBatterToSlot(inn, lastEligibleId, 0);
+  assert.equal(moved.battingCard[0].playerId, crease0);
+  assert.equal(moved.battingCard[1].playerId, crease1);
+  assert.equal(moved.battingCard[2].playerId, lastEligibleId);
+});
+
+test('savedTournamentXI round-trips cleanly inside saveSessionToSlot / loadSaveSlots', () => {
+  const store = new Map<string, string>();
+  const mockStorage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      store.set(k, v);
+    },
+    removeItem: (k: string) => {
+      store.delete(k);
+    },
+  };
+
+  const savedLineup = {
+    franchiseId: 'mi',
+    playingIds: ['p1', 'p2', 'p3', 'p4', 'p5'],
+    designatedWkId: 'p1',
+    namedSubIds: ['p6'],
+    primaryImpactId: 'p6',
+  };
+  const fakeSession: any = {
+    route: 'TOURNAMENT_HUB',
+    seasonId: 's-1',
+    userFranchiseId: 'mi',
+    config: makeBlitzTestConfig(),
+    franchises: [
+      {
+        id: 'mi',
+        name: 'Mumbai Indians',
+        shortCode: 'MI',
+        accentHex: '#004BA0',
+        isBot: false,
+        isHost: true,
+        purseRemainingCr: 12,
+        captainId: 'p1',
+        savedTournamentXI: savedLineup,
+        squad: [],
+      },
+    ],
+    fixtures: [],
+    career: { currentYear: 1, phase: 'SEASON', history: [] },
+  };
+
+  const res = saveSessionToSlot(1, fakeSession, null, mockStorage);
+  assert.equal(res.savedRecord.slotNumber, 1);
+  const loaded = loadSaveSlots(mockStorage);
+  const slot1 = loaded[0];
+  assert.ok(slot1);
+  assert.deepEqual(slot1.session.franchises[0].savedTournamentXI, savedLineup);
+});
+
+test('pre-v3.0 patch: season era presets, HARDCORE/CASUAL tuning, and 3-year retention caps', () => {
+  // 1. Season / Era presets return valid non-empty pools with clean mapping
+  assert.deepEqual(
+    SEASON_ERA_PRESETS.map((p) => p.id),
+    ['2008', '2010', '2016', '2020', '2026', 'ALL_TIME_MIX'],
+  );
+  for (const preset of SEASON_ERA_PRESETS) {
+    const pool = filterAndDeduplicatePool(preset.eras);
+    assert.ok(pool.length >= 50, `Era preset ${preset.id} should have rich pool (${pool.length})`);
+    assert.ok(pool.every((p) => typeof p.ovr === 'number' && p.ovr >= 50));
+    assert.equal(resolveSeasonEraPresetId(preset.eras), preset.id);
+  }
+
+  // 2. HARDCORE normalization replaces legacy LEGEND / INDIAN_LEVEL labels
+  assert.equal(normalizeDifficulty('HARDCORE'), 'HARDCORE');
+  assert.equal(normalizeDifficulty('LEGEND'), 'HARDCORE');
+  assert.equal(normalizeDifficulty('INDIAN_LEVEL'), 'HARDCORE');
+  assert.equal(normalizeDifficulty('CASUAL'), 'CASUAL');
+  assert.equal(normalizeDifficulty('PRO'), 'PRO');
+  assert.equal(normalizeDifficulty('HARD'), 'HARD');
+
+  // 3. CASUAL sweet spot is exactly +25% wider than PRO and strictly tighter on HARDCORE
+  const casualHalf = getTimingSweetSpotHalfWidth('CASUAL');
+  const proHalf = getTimingSweetSpotHalfWidth('PRO');
+  const hardHalf = getTimingSweetSpotHalfWidth('HARD');
+  const hardcoreHalf = getTimingSweetSpotHalfWidth('HARDCORE');
+  assert.ok(Math.abs(casualHalf / proHalf - 1.25) < 0.001);
+  assert.ok(proHalf > hardHalf && hardHalf > hardcoreHalf);
+  // Position 0.34 is PERFECT on CASUAL (|0.34 - 0.5| = 0.16 <= 0.175), EARLY on PRO (> 0.14)
+  assert.equal(evaluateTimingZone(0.34, 'CASUAL').zone, 'PERFECT');
+  assert.equal(evaluateTimingZone(0.34, 'PRO').zone, 'EARLY');
+
+  // 4. CASUAL AI bowling gives user batter more runs & fewer wickets than PRO / HARDCORE
+  const players = getBasePlayers();
+  const batter = players.find((p) => p.role === 'BAT' && (p.ovr ?? 0) >= 85) ?? players[0];
+  const bowler = players.find((p) => p.role === 'BOWL' && (p.ovr ?? 0) >= 85) ?? players[1];
+  const simDifficulty = (diff: 'CASUAL' | 'PRO' | 'HARDCORE') => {
+    let seed = 4242;
+    const rng = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 0x100000000;
+    };
+    let runs = 0;
+    let wickets = 0;
+    for (let i = 0; i < 400; i++) {
+      const res = resolveDelivery(
+        batter,
+        bowler,
+        {
+          overNumber: 4,
+          maxOvers: 20,
+          inningsNumber: 1,
+          teamWickets: 1,
+          ballsFaced: 8,
+          pitch: getPitchById('wankhede'),
+          difficulty: diff,
+          aiAdvantageSide: 'BOWL',
+        },
+        rng,
+      );
+      if (res.outcome === 'W') wickets++;
+      else runs += Number(res.outcome) || 0;
+    }
+    return { runs, wickets };
+  };
+  const casualSim = simDifficulty('CASUAL');
+  const hardcoreSim = simDifficulty('HARDCORE');
+  assert.ok(casualSim.runs > hardcoreSim.runs, `CASUAL runs (${casualSim.runs}) should exceed HARDCORE (${hardcoreSim.runs})`);
+  assert.ok(casualSim.wickets <= hardcoreSim.wickets, `CASUAL wickets (${casualSim.wickets}) should be <= HARDCORE (${hardcoreSim.wickets})`);
+
+  // 5. 3-Year Mega Retention caps: Blitz=2, Standard=4, Super Realistic=6
+  assert.equal(getMaxRetentionSlots(GAME_MODES.BLITZ), 2);
+  assert.equal(getMaxRetentionSlots(GAME_MODES.STANDARD), 4);
+  assert.equal(getMaxRetentionSlots(GAME_MODES.SUPER_REALISTIC), 6);
+});
+
+test('buildMegaAuctionRetentionState caps BALANCED_SHUFFLE pool to (squadSize * totalTeams) + 10 and excludes retained players', () => {
+  const players = getBasePlayers();
+  const makeSeededRng = (seedStart: number) => {
+    let seed = seedStart;
+    return () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 0x100000000;
+    };
+  };
+
+  // 1. Blitz (4 teams, 7/team) => (7 * 4) + 10 = 38
+  const blitzCfg: RoomConfig = {
+    roomId: 'm-blitz',
+    roomPin: '1234',
+    hostFranchiseName: 'Mumbai Indians',
+    totalTeams: 4,
+    botAllowance: 3,
+    mode: 'BLITZ',
+    selectedEras: ALL_ERAS,
+    matchesPerTeam: 2,
+    leagueRounds: 1,
+    rtmEnabled: false,
+  };
+  let pCursor = 0;
+  const blitzFranchises = createInitialFranchises(blitzCfg).map((f) => {
+    const sq = players.slice(pCursor, pCursor + 7).map((player) => ({
+      player,
+      boughtPriceCr: 2,
+    }));
+    pCursor += 7;
+    return { ...f, squad: sq, captainId: sq[0].player.id };
+  });
+  const blitzUser = blitzFranchises[0];
+  const blitzRetainedIds = blitzUser.squad.slice(0, 2).map((s) => s.player.id);
+  const blitzMega = buildMegaAuctionRetentionState({
+    franchises: blitzFranchises,
+    userFranchiseId: blitzUser.id,
+    retainedUserPlayerIds: blitzRetainedIds,
+    config: blitzCfg,
+    currentYear: 3,
+    deckMode: 'BALANCED_SHUFFLE',
+    rng: makeSeededRng(101),
+  });
+  assert.equal(blitzMega.error, null);
+  assert.equal(blitzMega.auctionState.deckMode, 'BALANCED_SHUFFLE');
+  assert.equal(blitzMega.auctionState.pool.length, 38);
+  assert.equal(blitzMega.auctionState.balancedDeckSpec?.deckSize, 38);
+  const allBlitzRetained = new Set(
+    blitzMega.franchises.flatMap((f) => f.squad.map((s) => s.player.id)),
+  );
+  assert.equal(
+    blitzMega.auctionState.pool.some((p) => allBlitzRetained.has(p.id)),
+    false,
+    'Retained players must be excluded from Blitz Mega Auction pool',
+  );
+
+  // 2. Standard (6 teams -> expands to 8 teams, 15/team) => (15 * 8) + 10 = 130
+  const stdCfg: RoomConfig = {
+    roomId: 'm-std',
+    roomPin: '1234',
+    hostFranchiseName: 'Chennai Super Kings',
+    totalTeams: 6,
+    botAllowance: 5,
+    mode: 'STANDARD',
+    selectedEras: ALL_ERAS,
+    matchesPerTeam: 4,
+    leagueRounds: 1,
+    rtmEnabled: false,
+  };
+  pCursor = 0;
+  const stdFranchises = createInitialFranchises(stdCfg).map((f) => {
+    const sq = players.slice(pCursor, pCursor + 15).map((player) => ({
+      player,
+      boughtPriceCr: 3,
+    }));
+    pCursor += 15;
+    return { ...f, squad: sq, captainId: sq[0].player.id };
+  });
+  const stdUser = stdFranchises[0];
+  const stdMega = buildMegaAuctionRetentionState({
+    franchises: stdFranchises,
+    userFranchiseId: stdUser.id,
+    retainedUserPlayerIds: stdUser.squad.slice(0, 4).map((s) => s.player.id),
+    config: stdCfg,
+    currentYear: 3,
+    deckMode: 'BALANCED_SHUFFLE',
+    rng: makeSeededRng(202),
+  });
+  assert.equal(stdMega.error, null);
+  assert.equal(stdMega.franchises.length, 8);
+  assert.equal(stdMega.expandedConfig?.totalTeams, 8);
+  assert.equal(stdMega.auctionState.pool.length, 130);
+  assert.equal(stdMega.auctionState.balancedDeckSpec?.deckSize, 130);
+
+  // 3. Super Realistic (10 teams, 18/team) => (18 * 10) + 10 = 190
+  const srCfg: RoomConfig = {
+    roomId: 'm-sr',
+    roomPin: '1234',
+    hostFranchiseName: 'Royal Challengers Bengaluru',
+    totalTeams: 10,
+    botAllowance: 9,
+    mode: 'SUPER_REALISTIC',
+    selectedEras: ALL_ERAS,
+    matchesPerTeam: 4,
+    leagueRounds: 1,
+    rtmEnabled: false,
+  };
+  pCursor = 0;
+  const srFranchises = createInitialFranchises(srCfg).map((f) => {
+    const sq = players.slice(pCursor, pCursor + 18).map((player) => ({
+      player,
+      boughtPriceCr: 4,
+    }));
+    pCursor += 18;
+    return { ...f, squad: sq, captainId: sq[0].player.id };
+  });
+  const srUser = srFranchises[0];
+  const srMega = buildMegaAuctionRetentionState({
+    franchises: srFranchises,
+    userFranchiseId: srUser.id,
+    retainedUserPlayerIds: srUser.squad.slice(0, 6).map((s) => s.player.id),
+    config: srCfg,
+    currentYear: 3,
+    deckMode: 'BALANCED_SHUFFLE',
+    rng: makeSeededRng(303),
+  });
+  assert.equal(srMega.error, null);
+  assert.equal(srMega.auctionState.pool.length, 190);
+  assert.equal(srMega.auctionState.balancedDeckSpec?.deckSize, 190);
+  const allSrRetained = new Set(
+    srMega.franchises.flatMap((f) => f.squad.map((s) => s.player.id)),
+  );
+  assert.equal(
+    srMega.auctionState.pool.some((p) => allSrRetained.has(p.id)),
+    false,
+    'Retained players must be excluded from Super Realistic Mega Auction pool',
+  );
+});
 

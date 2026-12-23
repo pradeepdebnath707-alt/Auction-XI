@@ -1,19 +1,29 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowLeftRight,
+  Crown,
   Database,
+  Flame,
+  Gavel,
   Layers,
+  Newspaper,
   Play,
   ShieldAlert,
   Shuffle,
   Sliders,
+  Trophy,
+  Users,
   X,
+  Zap,
 } from 'lucide-react';
+import stadiumTitleBg from '../assets/images/stadium_title_bg_1796498721671.jpg';
+import trophyCrestArt from '../assets/images/trophy_crest_art_1796498720655.jpg';
 import { filterAndDeduplicatePool } from '../engine/auctionEngine';
-import { computeBalancedDeckSpec } from '../engine/playerLoader';
 import {
   CareerSnapshot,
   loadCareerSnapshot,
 } from '../engine/careerEngine';
+import { computeBalancedDeckSpec } from '../engine/playerLoader';
 import {
   ALL_ERAS,
   AuctionDeckMode,
@@ -31,7 +41,12 @@ import {
   getPresetTeamCount,
   resolveModeSpec,
 } from '../engine/types';
-import { subscribeWipeAllData } from '../utils/leagueHistory';
+import {
+  loadLeagueHistory,
+  SavedLeagueSeason,
+  subscribeLeagueHistory,
+  subscribeWipeAllData,
+} from '../utils/leagueHistory';
 import { useSaveSystem } from '../utils/SaveSlotsContext';
 import { soundEngine } from '../utils/soundEngine';
 import { FranchiseCoverflowPicker } from './FranchiseCoverflowPicker';
@@ -43,6 +58,16 @@ interface HomeScreenProps {
   onResumeCareer?: (snapshot: CareerSnapshot) => void;
 }
 
+type HomeNavTab = 'HOME' | 'MODES' | 'TRADE_HUB' | 'SQUADS' | 'CUSTOMIZE';
+
+const HOME_TABS: Array<{ id: HomeNavTab; label: string }> = [
+  { id: 'HOME', label: 'HOME' },
+  { id: 'MODES', label: 'MODES' },
+  { id: 'TRADE_HUB', label: 'TRADE HUB' },
+  { id: 'SQUADS', label: 'SQUADS' },
+  { id: 'CUSTOMIZE', label: 'CUSTOMIZE' },
+];
+
 const ERA_CHIP_LABELS: Record<EraPool, string> = {
   '2008-2010': "'08–10",
   '2011-2015': "'11–15",
@@ -53,7 +78,7 @@ const ERA_CHIP_LABELS: Record<EraPool, string> = {
 const MODE_SHORT_LABELS: Record<GameModeId, string> = {
   BLITZ: 'Blitz',
   STANDARD: 'Standard',
-  SUPER_REALISTIC: 'Super',
+  SUPER_REALISTIC: 'Super Realistic',
   FREESTYLE: 'Freestyle',
 };
 
@@ -61,17 +86,15 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   onStartOfflineAuction,
   onResumeCareer,
 }) => {
-  const [franchiseName, setFranchiseName] = useState<string>(
-    OFFICIAL_IPL_FRANCHISES.find((f) => f.shortCode === 'MI')?.name ??
-      'Mumbai Indians',
-  );
+  const [activeTab, setActiveTab] = useState<HomeNavTab>('HOME');
+  const [franchiseName, setFranchiseName] = useState<string>('');
   const [totalTeams, setTotalTeams] = useState<4 | 6 | 8 | 10>(4);
   const [mode, setMode] = useState<GameModeId>('BLITZ');
   const [blitzMatches, setBlitzMatches] = useState<2 | 3>(2);
   const [standardMatches, setStandardMatches] = useState<number>(4);
   const [leagueRounds, setLeagueRounds] = useState<1 | 2>(1);
   const [deckMode, setDeckMode] = useState<AuctionDeckMode>('BALANCED_SHUFFLE');
-  const [difficulty, setDifficulty] = useState<DifficultyLevel>('NORMAL');
+  const [difficulty, setDifficulty] = useState<DifficultyLevel>('PRO');
   const [freestyle, setFreestyle] = useState<FreestyleRules>(
     DEFAULT_FREESTYLE_RULES,
   );
@@ -84,12 +107,23 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const [savedCareer, setSavedCareer] = useState<CareerSnapshot | null>(() =>
     loadCareerSnapshot(),
   );
-  const { openSaveLoadModal, slots } = useSaveSystem();
+  const [historySeasons, setHistorySeasons] = useState<SavedLeagueSeason[]>(() =>
+    loadLeagueHistory(),
+  );
+  const { openSaveLoadModal, slots, loadFromSlot } = useSaveSystem();
   const savedSlotsCount = slots.filter(Boolean).length;
+  const autoSlot1 = slots[0];
 
   useEffect(() => {
     return subscribeWipeAllData(() => {
       setSavedCareer(null);
+      setHistorySeasons([]);
+    });
+  }, []);
+
+  useEffect(() => {
+    return subscribeLeagueHistory((updated) => {
+      setHistorySeasons(updated);
     });
   }, []);
 
@@ -102,9 +136,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
   const selectedOfficial = useMemo(
     () =>
-      OFFICIAL_IPL_FRANCHISES.find(
-        (f) => f.name.toLowerCase() === franchiseName.trim().toLowerCase(),
-      ) ?? OFFICIAL_IPL_FRANCHISES[5],
+      franchiseName.trim()
+        ? (OFFICIAL_IPL_FRANCHISES.find(
+            (f) => f.name.toLowerCase() === franchiseName.trim().toLowerCase(),
+          ) ?? null)
+        : null,
     [franchiseName],
   );
 
@@ -248,26 +284,41 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const minPlayersNeededForLeague = totalTeams * selectedSpec.minSquadSize;
   const poolTooSmallForLeague = deduplicatedPoolCount < minPlayersNeededForLeague;
 
-  const launchOfflineAuction = () => {
-    if (selectedEras.length === 0) {
+  const launchOfflineAuction = (overrideConfig?: RoomConfig, overrideDeck?: AuctionDeckMode) => {
+    const cfg = overrideConfig ?? builtConfig;
+    const dMode = overrideDeck ?? deckMode;
+    if (cfg.selectedEras.length === 0) {
       setError('Select at least one Era.');
       return;
     }
-    if (bowlerCoverageInvalid) {
+    if (!overrideConfig && bowlerCoverageInvalid) {
       setError(
         `${selectedSpec.oversPerInnings} Ov at ${selectedSpec.maxOversPerBowler}/bwl needs ${requiredBowlers} non-WK slots.`,
       );
       setShowFreestyleModal(true);
       return;
     }
-    if (poolTooSmallForLeague) {
+    if (!overrideConfig && poolTooSmallForLeague) {
       setError(
         `Pool (${deduplicatedPoolCount}) < ${minPlayersNeededForLeague} slots needed. Select more Eras.`,
       );
       return;
     }
     soundEngine.playScreenSlide();
-    onStartOfflineAuction(builtConfig, deckMode);
+    onStartOfflineAuction(cfg, dMode);
+  };
+
+  const launchQuickMatch = () => {
+    const quickCfg: RoomConfig = {
+      ...builtConfig,
+      mode: 'BLITZ',
+      totalTeams: 4,
+      botAllowance: 3,
+      matchesPerTeam: 2,
+      leagueRounds: 1,
+      selectedEras: selectedEras.length > 0 ? selectedEras : ALL_ERAS,
+    };
+    launchOfflineAuction(quickCfg, 'BALANCED_SHUFFLE');
   };
 
   useEffect(() => {
@@ -289,447 +340,784 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     return () => window.removeEventListener('keydown', handleKey);
   });
 
+  const latestSeason = historySeasons[0] ?? null;
+
   return (
     <main className="relative h-[100dvh] w-full overflow-hidden stadium-canvas text-slate-100 flex flex-col justify-between">
-      {/* Subtle Stadium Backdrop */}
+      {/* Broadcast Stadium Backdrop */}
       <div className="pointer-events-none absolute inset-0 z-0">
         <img
-          src="/src/assets/images/stadium_title_bg_1796498721671.jpg"
+          src={stadiumTitleBg}
           alt="Midnight floodlit cricket stadium bowl"
-          referrerPolicy="no-referrer"
-          className="h-full w-full object-cover object-center opacity-45"
+          className="h-full w-full object-cover object-center opacity-40"
         />
         <div
           className="absolute inset-0"
           style={{
             background:
-              'radial-gradient(circle at 50% 0%, rgba(0,229,255,0.12), rgba(10,15,30,0.94) 68%)',
+              'radial-gradient(circle at 52% -8%, rgba(29,78,216,0.34), rgba(7,8,18,0.95) 68%)',
           }}
         />
       </div>
 
-      {/* Minimal Top Bar */}
+      {/* Top 44px Broadcast Resource Bar */}
       <TopHudBar
-        roomBadge="Offline Career"
-        franchiseShortCode={selectedOfficial.shortCode}
-        franchiseAccentHex={selectedOfficial.primaryHex}
+        roomBadge={`YR ${savedCareer?.career.currentYear ?? 1}/${savedCareer?.career.maxYears ?? 50} · ${MODE_SHORT_LABELS[mode].toUpperCase()} · ${autoSlot1 ? `SLOT 1 (${autoSlot1.franchiseShortCode})` : 'AUTO-SAVE READY'}`}
+        franchiseShortCode={selectedOfficial?.shortCode ?? 'PICK'}
+        franchiseAccentHex={selectedOfficial?.primaryHex ?? '#1D4ED8'}
+        purseRemainingCr={selectedSpec.startingPurseCr}
       />
 
-      {/* Scroll-Bounded Center Stage */}
-      <section className="relative z-10 flex-1 min-h-0 overflow-y-auto neu-scroll px-3 py-3 sm:px-8 flex flex-col justify-center">
-        <div className="mx-auto w-full max-w-[1060px] space-y-3 sm:space-y-4">
-          {/* Compact Control Deck */}
-          <div className="neu-card p-3 sm:p-4 space-y-2.5">
-            {/* Row 1: Mode + Teams + Matches + Deck */}
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              {/* 4 Modes */}
-              <div
-                role="group"
-                aria-label="Game Mode"
-                className="neu-inset flex items-center gap-1 p-1"
-              >
-                {(Object.keys(GAME_MODES) as GameModeId[]).map((mId) => {
-                  const active = mode === mId;
-                  return (
-                    <button
-                      key={mId}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => {
-                        soundEngine.playButtonTouch();
-                        setError(null);
-                        setMode(mId);
-                        const lockedTeams = getPresetTeamCount(mId);
-                        if (lockedTeams !== null) {
-                          setTotalTeams(lockedTeams);
-                        }
-                        if (mId === 'FREESTYLE') {
-                          setShowFreestyleModal(true);
-                        }
-                      }}
-                      className={`neu-press rounded-lg px-2 sm:px-3 py-1.5 text-[11px] sm:text-xs font-extrabold whitespace-nowrap ${
-                        active
-                          ? 'gold-metallic-btn'
-                          : 'text-slate-300 hover:text-white'
-                      }`}
-                    >
-                      {MODE_SHORT_LABELS[mId]}
-                    </button>
-                  );
-                })}
-                {mode === 'FREESTYLE' && (
-                  <button
-                    type="button"
-                    aria-label="Edit Freestyle Rules"
-                    onClick={() => {
-                      soundEngine.playButtonTouch();
-                      setShowFreestyleModal(true);
-                    }}
-                    className="neu-press inline-flex items-center gap-1 rounded-lg border border-[#00E5FF]/50 bg-[#00E5FF]/15 px-2.5 py-1.5 text-[11px] font-bold text-[#00E5FF] whitespace-nowrap"
-                  >
-                    <Sliders className="h-3 w-3" />
-                    <span>Rules</span>
-                  </button>
-                )}
-              </div>
-
-              {/* Total Teams (Customizable ONLY in Freestyle Mode; locked in Blitz/Standard/Super) */}
-              {mode === 'FREESTYLE' && (
-                <div
-                  role="group"
-                  aria-label="Total Teams"
-                  className="neu-inset flex items-center gap-1 p-1"
-                >
-                  {([4, 6, 8, 10] as const).map((cnt) => (
-                    <button
-                      key={cnt}
-                      type="button"
-                      aria-pressed={totalTeams === cnt}
-                      onClick={() => {
-                        soundEngine.playButtonTouch();
-                        setError(null);
-                        setTotalTeams(cnt);
-                      }}
-                      className={`neu-press rounded-lg px-2.5 py-1.5 font-mono-num text-[11px] sm:text-xs font-extrabold whitespace-nowrap ${
-                        totalTeams === cnt
-                          ? 'bg-[#00E5FF] text-[#090D1A]'
-                          : 'text-slate-300 hover:text-white'
-                      }`}
-                    >
-                      {cnt}T
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              {/* Matches / Rounds Pill */}
-              {mode === 'BLITZ' && (
-                <div
-                  role="group"
-                  aria-label="Matches per Team"
-                  className="neu-inset flex items-center gap-1 p-1"
-                >
-                  {([2, 3] as const).map((m) => (
-                    <button
-                      key={m}
-                      type="button"
-                      aria-pressed={blitzMatches === m}
-                      onClick={() => {
-                        soundEngine.playButtonTouch();
-                        setBlitzMatches(m);
-                      }}
-                      className={`neu-press rounded-lg px-2.5 py-1.5 font-mono-num text-[11px] font-extrabold whitespace-nowrap ${
-                        blitzMatches === m
-                          ? 'bg-[#F5B82E] text-[#090D1A]'
-                          : 'text-slate-300 hover:text-white'
-                      }`}
-                    >
-                      {m}M
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              {mode === 'STANDARD' && (
-                <div className="neu-inset flex items-center gap-1.5 px-2 py-1 text-xs">
-                  <button
-                    type="button"
-                    aria-label="Decrease matches per team"
-                    onClick={() => {
-                      soundEngine.playButtonTouch();
-                      setStandardMatches((v) => Math.max(4, v - 1));
-                    }}
-                    className="neu-card h-6 w-6 rounded text-xs font-bold text-white"
-                  >
-                    -
-                  </button>
-                  <span className="font-mono-num text-[11px] font-extrabold text-[#F5B82E] px-1">
-                    {standardMatches}M
-                  </span>
-                  <button
-                    type="button"
-                    aria-label="Increase matches per team"
-                    onClick={() => {
-                      soundEngine.playButtonTouch();
-                      setStandardMatches((v) =>
-                        Math.min(Math.max(4, (totalTeams - 1) * 2), v + 1),
-                      );
-                    }}
-                    className="neu-card h-6 w-6 rounded text-xs font-bold text-white"
-                  >
-                    +
-                  </button>
-                </div>
-              )}
-
-              {mode === 'SUPER_REALISTIC' && (
-                <div
-                  role="group"
-                  aria-label="League Rounds"
-                  className="neu-inset flex items-center gap-1 p-1"
-                >
-                  {([1, 2] as const).map((r) => (
-                    <button
-                      key={r}
-                      type="button"
-                      aria-pressed={leagueRounds === r}
-                      onClick={() => {
-                        soundEngine.playButtonTouch();
-                        setLeagueRounds(r);
-                      }}
-                      className={`neu-press rounded-lg px-2.5 py-1.5 text-[11px] font-extrabold whitespace-nowrap ${
-                        leagueRounds === r
-                          ? 'bg-[#F5B82E] text-[#090D1A]'
-                          : 'text-slate-300 hover:text-white'
-                      }`}
-                    >
-                      {r === 1 ? '1R' : '2R'}
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              {/* Deck Mode Toggle */}
-              <div
-                role="group"
-                aria-label="Auction Deck Mode"
-                className="neu-inset flex items-center gap-1 p-1"
-              >
+      {/* Compact 36px Navigation Pill Strip */}
+      <nav
+        aria-label="Main Broadcast Sections"
+        className="relative z-20 shrink-0 h-[36px] border-b border-blue-400/15 bg-[#090F22]/88 px-2.5 sm:px-5 flex items-center"
+      >
+        <div className="mx-auto flex w-full max-w-[1280px] items-center justify-between gap-2 min-w-0">
+          <div className="flex items-center gap-2 overflow-x-auto neu-scroll flex-nowrap py-0.5">
+            {HOME_TABS.map((t) => {
+              const active = activeTab === t.id;
+              return (
                 <button
+                  key={t.id}
                   type="button"
-                  aria-pressed={deckMode === 'SET_WISE'}
+                  aria-current={active ? 'page' : undefined}
                   onClick={() => {
-                    soundEngine.playButtonTouch();
-                    setDeckMode('SET_WISE');
+                    soundEngine.playCardSlide();
+                    setActiveTab(t.id);
                   }}
-                  className={`neu-press inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-extrabold whitespace-nowrap ${
-                    deckMode === 'SET_WISE'
-                      ? 'bg-[#00E5FF] text-[#090D1A]'
-                      : 'text-slate-300 hover:text-white'
+                  className={`neu-press rounded-full px-3.5 py-1 text-[12px] font-extrabold tracking-[0.08em] uppercase whitespace-nowrap shrink-0 transition ${
+                    active
+                      ? 'gold-metallic-btn text-[#070812] shadow-[0_0_14px_rgba(245,184,46,0.38)]'
+                      : 'border border-blue-400/20 bg-[#0F295C]/50 text-slate-200 hover:border-[#F5B82E]/50 hover:text-white'
                   }`}
                 >
-                  <Layers className="h-3 w-3 shrink-0" />
-                  <span>Classic Sets</span>
+                  {t.label}
                 </button>
-                <button
-                  type="button"
-                  aria-pressed={deckMode === 'BALANCED_SHUFFLE'}
-                  onClick={() => {
-                    soundEngine.playButtonTouch();
-                    setDeckMode('BALANCED_SHUFFLE');
-                  }}
-                  className={`neu-press inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-extrabold whitespace-nowrap ${
-                    deckMode === 'BALANCED_SHUFFLE'
-                      ? 'gold-metallic-btn'
-                      : 'text-slate-300 hover:text-white'
-                  }`}
-                >
-                  <Shuffle className="h-3 w-3 shrink-0" />
-                  <span>Balanced ({balancedSpec.deckSize})</span>
-                </button>
-                {deckMode === 'BALANCED_SHUFFLE' && (
-                  <button
-                    type="button"
-                    aria-label="Customize Balanced Shuffle Ratios"
-                    onClick={() => {
-                      soundEngine.playButtonTouch();
-                      setShowRatiosModal(true);
-                    }}
-                    className="neu-press rounded-lg border border-[#F5B82E]/50 bg-[#F5B82E]/15 px-2 py-1.5 text-[11px] font-bold text-[#F5B82E] hover:bg-[#F5B82E] hover:text-[#090D1A]"
-                  >
-                    Ratios
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {/* Row 2: Era Chips + Difficulty + Pool Count */}
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] pt-2.5">
-              <div
-                role="group"
-                aria-label="IPL Era Filter"
-                className="flex flex-wrap items-center gap-1.5"
-              >
-                <button
-                  type="button"
-                  aria-pressed={allSelected}
-                  onClick={toggleAllTime}
-                  className={`neu-press rounded-full px-3 py-1 text-[11px] font-extrabold whitespace-nowrap ${
-                    allSelected
-                      ? 'gold-metallic-btn'
-                      : 'neu-inset text-slate-300 hover:text-white'
-                  }`}
-                >
-                  ALL-TIME
-                </button>
-                {ALL_ERAS.map((era) => {
-                  const active = selectedEras.includes(era);
-                  return (
-                    <button
-                      key={era}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => toggleEra(era)}
-                      className={`neu-press rounded-full px-2.5 py-1 font-mono-num text-[11px] font-bold whitespace-nowrap ${
-                        active
-                          ? 'bg-[#00E5FF]/20 border border-[#00E5FF] text-[#00E5FF]'
-                          : 'neu-inset text-slate-400 hover:text-white'
-                      }`}
-                    >
-                      {ERA_CHIP_LABELS[era]}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono-num">
-                {/* 3-Tier Match Difficulty Selector */}
-                <div
-                  role="group"
-                  aria-label="Match Difficulty"
-                  className="neu-inset inline-flex items-center gap-1 p-1 font-sans"
-                >
-                  {(
-                    [
-                      { id: 'NORMAL', label: 'Normal' },
-                      { id: 'HARD', label: 'Hard' },
-                      { id: 'INDIAN_LEVEL', label: 'Indian Level' },
-                    ] as const
-                  ).map((tier) => {
-                    const active = difficulty === tier.id;
-                    return (
-                      <button
-                        key={tier.id}
-                        type="button"
-                        aria-pressed={active}
-                        onClick={() => {
-                          soundEngine.playButtonTouch();
-                          setDifficulty(tier.id);
-                        }}
-                        className={`neu-press rounded-lg px-2 py-1 text-[10px] sm:text-[11px] font-extrabold whitespace-nowrap ${
-                          active
-                            ? tier.id === 'INDIAN_LEVEL'
-                              ? 'bg-rose-500 text-white'
-                              : tier.id === 'HARD'
-                                ? 'bg-[#F5B82E] text-[#090D1A]'
-                                : 'bg-[#00E5FF] text-[#090D1A]'
-                            : 'text-slate-400 hover:text-white'
-                        }`}
-                      >
-                        {tier.label}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <span
-                  className={`neu-pill px-2.5 py-1 font-bold ${
-                    poolTooSmallForLeague
-                      ? 'text-amber-300 border-amber-500/40'
-                      : 'text-[#00E5FF]'
-                  }`}
-                >
-                  {deduplicatedPoolCount} Stars
-                </span>
-                <span className="neu-pill px-2.5 py-1 font-bold text-[#F5B82E]">
-                  ₹{selectedSpec.startingPurseCr}Cr · {selectedSpec.minSquadSize === selectedSpec.maxSquadSize ? selectedSpec.minSquadSize : `${selectedSpec.minSquadSize}-${selectedSpec.maxSquadSize}`} Squad · {selectedSpec.oversPerInnings}Ov
-                </span>
-              </div>
-            </div>
+              );
+            })}
           </div>
 
+          <div className="hidden lg:flex items-center gap-2 font-mono-num text-[10px] shrink-0">
+            <span className="rounded-full border border-blue-400/25 bg-[#0A1430]/90 px-2.5 py-0.5 text-sky-300">
+              WK≥1 · OVS≤{selectedSpec.maxOverseasSquad}/{selectedSpec.maxOverseasPlaying}
+            </span>
+            <span className="rounded-full border border-[#F5B82E]/35 bg-[#1C160C]/85 px-2.5 py-0.5 text-[#FDE047]">
+              {deckMode === 'BALANCED_SHUFFLE'
+                ? `BALANCED (${balancedSpec.deckSize})`
+                : 'CLASSIC SETS'}
+            </span>
+          </div>
+        </div>
+      </nav>
+
+      {/* Main 16:9 Broadcast Viewport */}
+      <section
+        className={`relative z-10 flex-1 min-h-0 px-3 py-1.5 sm:px-4 sm:py-2 lg:px-6 lg:py-3 ${
+          activeTab === 'HOME'
+            ? 'overflow-hidden flex items-center justify-center'
+            : 'overflow-y-auto neu-scroll'
+        }`}
+      >
+        <div
+          className={`mx-auto w-full max-w-[1260px] flex flex-col ${
+            activeTab === 'HOME' ? 'h-full justify-center gap-2' : 'gap-2.5'
+          }`}
+        >
           {error && (
             <div
               role="alert"
-              className="flex items-center gap-2 rounded-xl border border-rose-500/45 bg-rose-950/45 px-4 py-2.5 text-xs font-semibold text-rose-200"
+              className="shrink-0 flex items-center gap-2 rounded-xl border border-rose-500/50 bg-rose-950/60 px-4 py-1.5 text-xs font-semibold text-rose-200"
             >
               <ShieldAlert className="h-4 w-4 text-rose-400 shrink-0" />
               <span>{error}</span>
             </div>
           )}
 
-          {/* Hero 3D Sliding Franchise Carousel */}
-          <FranchiseCoverflowPicker
-            selectedName={franchiseName}
-            onSelect={(team) => {
-              setError(null);
-              setFranchiseName(team.name);
-            }}
-          />
+          {/* TAB 1: OPTION 1B — 3D HORIZONTAL CAROUSEL CARDS */}
+          {activeTab === 'HOME' && (
+            <div className="carousel-stage w-full flex-1 min-h-0 flex items-center justify-center">
+              <div className="w-full h-full max-h-[470px] grid grid-cols-1 gap-2.5 sm:grid-cols-[minmax(0,0.85fr)_minmax(0,1.95fr)_minmax(0,0.85fr)] sm:gap-2.5 lg:grid-cols-[minmax(0,0.92fr)_minmax(0,1.72fr)_minmax(0,0.92fr)] lg:gap-4 items-stretch">
+                {/* LEFT WING CARD: QUICK MATCH (-4deg Perspective Tilt) */}
+                <article
+                  aria-label="Quick Match Card"
+                  className="carousel-wing-left relative overflow-hidden rounded-2xl border border-sky-400/35 bg-gradient-to-br from-[#0F295C]/85 via-[#091229]/92 to-[#070812]/96 backdrop-blur-md p-2.5 sm:p-3 lg:p-5 flex flex-col justify-between shadow-[0_18px_40px_rgba(2,4,14,0.82),inset_0_1px_0_rgba(147,197,253,0.18)]"
+                >
+                  <div className="space-y-1 sm:space-y-1.5 min-w-0">
+                    <div className="inline-flex items-center gap-1 rounded-full border border-sky-400/35 bg-sky-500/15 px-2 py-0.5 text-[9.5px] sm:text-[10px] font-extrabold uppercase tracking-[0.12em] text-sky-300 whitespace-nowrap">
+                      <Zap className="h-3 w-3 text-[#F5B82E]" />
+                      <span>INSTANT BLITZ</span>
+                    </div>
+                    <h2 className="font-display text-xl sm:text-[clamp(1.2rem,2.15vw,1.95rem)] font-extrabold uppercase tracking-wide text-white leading-none">
+                      QUICK MATCH
+                    </h2>
+                    <p className="text-[10px] lg:text-xs text-slate-300 leading-snug">
+                      Instant Exhibition &bull; Custom Pitch &amp; Overs
+                    </p>
+                  </div>
+
+                  <div className="space-y-1.5 sm:space-y-2 pt-1.5">
+                    <div className="neu-inset px-2 py-1 lg:px-2.5 lg:py-1.5 text-[9px] lg:text-[10px] font-mono-num tracking-tight text-sky-200 flex items-center justify-between gap-1">
+                      <span className="whitespace-nowrap">4 Teams · 7-Sqd</span>
+                      <span className="text-[#FDE047] font-bold shrink-0">{computeBalancedDeckSpec({ ...builtConfig, mode: 'BLITZ', totalTeams: 4 }).deckSize}-Star</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={launchQuickMatch}
+                      className="rcpl-crimson-btn neu-press w-full min-h-[34px] sm:min-h-[38px] rounded-xl px-3 py-1.5 font-display text-sm sm:text-base font-extrabold uppercase tracking-wider flex items-center justify-center gap-1.5"
+                    >
+                      <Play className="h-3.5 w-3.5 fill-current" />
+                      <span>PLAY NOW</span>
+                    </button>
+                  </div>
+                </article>
+
+                {/* CENTER HERO CARD: PREMIER LEAGUE AUCTION (Elevated + Gold Border Glow) */}
+                <article
+                  aria-label="Premier League Auction Hero Card"
+                  className="carousel-hero-center relative overflow-hidden rounded-2xl border-2 border-[#F5B82E]/75 bg-[#0A132C]/92 p-3 sm:p-3.5 lg:p-5 flex flex-col justify-between shadow-[0_22px_50px_rgba(2,4,14,0.9),0_0_32px_rgba(245,184,46,0.22),inset_0_1px_0_rgba(253,224,71,0.22)]"
+                >
+                  <img
+                    src={trophyCrestArt}
+                    alt=""
+                    aria-hidden="true"
+                    className="pointer-events-none absolute right-0 top-0 h-full w-3/5 object-cover opacity-20 mix-blend-screen"
+                  />
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0"
+                    style={{
+                      background:
+                        'linear-gradient(115deg, rgba(8,14,34,0.96) 36%, rgba(15,41,92,0.74) 76%, rgba(220,38,38,0.20) 100%)',
+                    }}
+                  />
+
+                  {/* Top Row: Title + Franchise Shield */}
+                  <div className="relative z-10 flex items-start justify-between gap-2 min-w-0">
+                    <div className="min-w-0">
+                      <div className="inline-flex items-center gap-1 rounded bg-[#DC2626]/90 px-2 py-0.5 text-[9px] sm:text-[10px] font-extrabold uppercase tracking-[0.12em] text-white whitespace-nowrap">
+                        <Flame className="h-2.5 w-2.5 shrink-0" />
+                        <span>MAIN FRANCHISE CAREER</span>
+                      </div>
+                      <h1 className="mt-1 font-display text-[clamp(1.18rem,2.35vw,2.2rem)] font-extrabold uppercase tracking-wide text-white leading-none whitespace-nowrap">
+                        PREMIER LEAGUE AUCTION
+                      </h1>
+                      <p className="mt-0.5 text-[10.5px] sm:text-xs font-medium text-sky-200 whitespace-nowrap">
+                        {selectedOfficial
+                          ? selectedOfficial.name
+                          : 'Pick Franchise at Start'}{' '}
+                        &bull; Season Year {savedCareer?.career.currentYear ?? 1}/
+                        {savedCareer?.career.maxYears ?? 50}
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundEngine.playButtonTouch();
+                        setActiveTab('SQUADS');
+                      }}
+                      title="Pick Team"
+                      className="neu-press shrink-0 flex items-center gap-2 rounded-xl border border-white/15 bg-[#070B18]/85 px-2 py-1 sm:px-2.5 sm:py-1.5 text-left hover:border-[#F5B82E]/65"
+                    >
+                      <span
+                        className="flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center rounded-lg font-display text-[11px] font-extrabold text-white"
+                        style={{
+                          background: selectedOfficial
+                            ? `linear-gradient(145deg, ${selectedOfficial.primaryHex}, #070812 130%)`
+                            : 'linear-gradient(145deg, #1E3A8A, #070812 130%)',
+                          border: `1.5px solid ${selectedOfficial?.secondaryHex ?? '#F5B82E'}`,
+                        }}
+                      >
+                        {selectedOfficial?.shortCode ?? 'CLUB'}
+                      </span>
+                      <div className="hidden lg:block">
+                        <div className="text-[9px] font-bold uppercase tracking-wider text-slate-400">
+                          {selectedOfficial ? 'Selected' : 'Pick Team'}
+                        </div>
+                        <div className="font-display text-xs font-extrabold text-white leading-tight">
+                          {selectedOfficial?.shortCode ?? 'MANUAL'}
+                        </div>
+                      </div>
+                    </button>
+                  </div>
+
+                  {/* Middle Row: Compact Mode + Deck + Difficulty Strip */}
+                  <div className="relative z-10 flex flex-wrap items-center justify-between gap-1 my-0.5">
+                    <div className="neu-inset inline-flex items-center gap-0.5 p-0.5">
+                      {(Object.keys(GAME_MODES) as GameModeId[]).map((mId) => (
+                        <button
+                          key={mId}
+                          type="button"
+                          aria-pressed={mode === mId}
+                          onClick={() => {
+                            soundEngine.playButtonTouch();
+                            setError(null);
+                            setMode(mId);
+                            const locked = getPresetTeamCount(mId);
+                            if (locked !== null) setTotalTeams(locked);
+                            if (mId === 'FREESTYLE') setShowFreestyleModal(true);
+                          }}
+                          className={`neu-press rounded-md px-1.5 sm:px-2 py-0.5 sm:py-1 text-[9.5px] sm:text-[10px] font-extrabold whitespace-nowrap ${
+                            mode === mId
+                              ? 'gold-metallic-btn'
+                              : 'text-slate-300 hover:text-white'
+                          }`}
+                        >
+                          {MODE_SHORT_LABELS[mId]}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="neu-inset inline-flex items-center gap-0.5 p-0.5">
+                      <button
+                        type="button"
+                        aria-pressed={deckMode === 'BALANCED_SHUFFLE'}
+                        onClick={() => {
+                          soundEngine.playButtonTouch();
+                          setDeckMode('BALANCED_SHUFFLE');
+                        }}
+                        className={`neu-press inline-flex items-center gap-1 rounded-md px-1.5 sm:px-2 py-0.5 sm:py-1 text-[9.5px] sm:text-[10px] font-extrabold whitespace-nowrap ${
+                          deckMode === 'BALANCED_SHUFFLE'
+                            ? 'gold-metallic-btn'
+                            : 'text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        <Shuffle className="h-2.5 w-2.5" />
+                        <span>Balanced ({balancedSpec.deckSize})</span>
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={deckMode === 'SET_WISE'}
+                        onClick={() => {
+                          soundEngine.playButtonTouch();
+                          setDeckMode('SET_WISE');
+                        }}
+                        className={`neu-press inline-flex items-center gap-1 rounded-md px-1.5 sm:px-2 py-0.5 sm:py-1 text-[9.5px] sm:text-[10px] font-extrabold whitespace-nowrap ${
+                          deckMode === 'SET_WISE'
+                            ? 'bg-sky-400 text-[#070812]'
+                            : 'text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        <Layers className="h-2.5 w-2.5" />
+                        <span>Classic</span>
+                      </button>
+                      {deckMode === 'BALANCED_SHUFFLE' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            soundEngine.playButtonTouch();
+                            setShowRatiosModal(true);
+                          }}
+                          className="rounded-md border border-[#F5B82E]/50 bg-[#F5B82E]/15 px-1.5 py-0.5 sm:py-1 text-[9px] font-bold text-[#FDE047]"
+                        >
+                          Ratios
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Bottom Row: Difficulty + Compact Single-Line CTAs */}
+                  <div className="relative z-10 flex flex-col gap-1.5 pt-0.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1">
+                        {(['CASUAL', 'PRO', 'HARD', 'HARDCORE'] as const).map((tier) => (
+                          <button
+                            key={tier}
+                            type="button"
+                            aria-pressed={difficulty === tier}
+                            onClick={() => {
+                              soundEngine.playButtonTouch();
+                              setDifficulty(tier);
+                            }}
+                            className={`rounded px-1.5 py-0.5 font-mono-num text-[9px] font-extrabold uppercase ${
+                              difficulty === tier
+                                ? tier === 'HARDCORE'
+                                  ? 'bg-[#DC2626] text-white'
+                                  : tier === 'HARD'
+                                    ? 'bg-[#F5B82E] text-[#070812]'
+                                    : tier === 'PRO'
+                                      ? 'bg-sky-400 text-[#070812]'
+                                      : 'bg-emerald-400 text-[#070812]'
+                                : 'border border-white/10 bg-[#070B18]/75 text-slate-400 hover:text-white'
+                            }`}
+                          >
+                            {tier}
+                          </button>
+                        ))}
+                      </div>
+
+                      <span className="hidden sm:inline font-mono-num text-[9.5px] text-slate-400">
+                        WK≥1 · Max {selectedSpec.maxOverseasPlaying} OVS XI
+                      </span>
+                    </div>
+
+                    <div className="flex flex-nowrap items-center justify-between gap-1.5 min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          soundEngine.playButtonTouch();
+                          openSaveLoadModal('LOAD');
+                        }}
+                        className="rcpl-sapphire-btn neu-press inline-flex min-h-[34px] lg:min-h-[38px] items-center justify-center gap-1 rounded-xl px-2 sm:px-2.5 lg:px-3.5 py-1.5 text-[9px] sm:text-[9.5px] lg:text-[11px] font-extrabold uppercase tracking-wide whitespace-nowrap shrink-0"
+                      >
+                        <Database className="h-3 w-3 lg:h-3.5 lg:w-3.5 shrink-0" />
+                        <span>SAVE &amp; LOAD ({savedSlotsCount}/6)</span>
+                      </button>
+
+                      <div className="flex flex-nowrap items-center gap-1.5 min-w-0">
+                        {savedCareer &&
+                          savedCareer.career.phase !== 'CAREER_COMPLETE' &&
+                          onResumeCareer && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                soundEngine.playButtonTouch();
+                                onResumeCareer(savedCareer);
+                              }}
+                              className="gold-metallic-btn neu-press inline-flex min-h-[34px] lg:min-h-[38px] items-center gap-1 rounded-xl px-2 sm:px-2.5 lg:px-3.5 py-1.5 font-display text-[11px] sm:text-xs lg:text-sm font-extrabold uppercase tracking-wider whitespace-nowrap shadow-[0_0_20px_rgba(245,184,46,0.38)]"
+                            >
+                              <Play className="h-3 w-3 fill-current shrink-0" />
+                              <span>RESUME YR {savedCareer.career.currentYear}</span>
+                            </button>
+                          )}
+
+                        <button
+                          type="button"
+                          data-start="true"
+                          onClick={() => launchOfflineAuction()}
+                          className="gold-metallic-btn neu-press inline-flex min-h-[34px] lg:min-h-[38px] items-center justify-center gap-1 rounded-xl px-2.5 sm:px-3 lg:px-4 py-1.5 font-display text-[11px] sm:text-xs lg:text-base font-extrabold uppercase tracking-wider whitespace-nowrap shadow-[0_0_24px_rgba(245,184,46,0.4)]"
+                        >
+                          <Gavel className="h-3 w-3 sm:h-3.5 sm:w-3.5 lg:h-4 lg:w-4 shrink-0" />
+                          <span>
+                            {savedCareer &&
+                            savedCareer.career.phase !== 'CAREER_COMPLETE'
+                              ? 'NEW AUCTION'
+                              : 'ENTER AUCTION ROOM'}
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </article>
+
+                {/* RIGHT WING CARD: 50-YR DYNASTY & FEEDS (+4deg Perspective Tilt) */}
+                <article
+                  aria-label="50-Year Dynasty and Live Feeds Card"
+                  className="carousel-wing-right relative overflow-hidden rounded-2xl border border-rose-400/35 bg-gradient-to-bl from-[#2B103A]/85 via-[#110D26]/92 to-[#070812]/96 backdrop-blur-md p-2.5 sm:p-3 lg:p-5 flex flex-col justify-between shadow-[0_18px_40px_rgba(2,4,14,0.82),inset_0_1px_0_rgba(244,114,182,0.16)]"
+                >
+                  <div className="space-y-1 sm:space-y-1.5 min-w-0">
+                    <div className="inline-flex items-center gap-1 rounded-full border border-rose-400/35 bg-rose-500/15 px-2 py-0.5 text-[9.5px] sm:text-[10px] font-extrabold uppercase tracking-[0.12em] text-rose-200 whitespace-nowrap">
+                      <Crown className="h-3 w-3 text-[#F5B82E]" />
+                      <span>DYNASTY &amp; WIRE</span>
+                    </div>
+                    <h2 className="font-display text-xl sm:text-[clamp(1.25rem,2.3vw,1.95rem)] font-extrabold uppercase tracking-wide text-white leading-none">
+                      50-YR DYNASTY &amp; FEEDS
+                    </h2>
+                    <p className="text-[10.5px] sm:text-xs text-slate-300 leading-snug">
+                      League Standings, Records &amp; Live Transfer News
+                    </p>
+                  </div>
+
+                  <div className="space-y-1.5 sm:space-y-2 pt-1.5">
+                    <div className="neu-inset px-2 py-1 sm:px-2.5 sm:py-1.5 text-[9.5px] sm:text-[10px] text-slate-300 space-y-0.5">
+                      <div className="flex items-center justify-between gap-1.5 font-mono-num">
+                        <span className="inline-flex items-center gap-1 text-[#FDE047] font-bold">
+                          <Trophy className="h-3 w-3" />
+                          <span>{historySeasons.length} Titles</span>
+                        </span>
+                        <span className="text-sky-300 font-bold">
+                          {deduplicatedPoolCount} Stars
+                        </span>
+                      </div>
+                      <div className="truncate text-slate-400 flex items-center gap-1">
+                        <Newspaper className="h-3 w-3 text-rose-300 shrink-0" />
+                        <span className="truncate">
+                          {latestSeason
+                            ? `Champ: ${latestSeason.champion.shortCode} (${latestSeason.orangeCap?.playerName ?? 'MVP'})`
+                            : `WK≥1 · Max ${selectedSpec.maxOverseasSquad} OVS`}
+                        </span>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundEngine.playCardSlide();
+                        setActiveTab('TRADE_HUB');
+                      }}
+                      className="rcpl-sapphire-btn neu-press w-full min-h-[34px] sm:min-h-[38px] rounded-xl px-3 py-1.5 font-display text-sm sm:text-base font-extrabold uppercase tracking-wider flex items-center justify-center gap-1.5 border-[#F5B82E]/45"
+                    >
+                      <span>EXPLORE</span>
+                    </button>
+                  </div>
+                </article>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 2: MODES & FORMAT RULES */}
+          {activeTab === 'MODES' && (
+            <div className="rcpl-bento-tile p-4 sm:p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
+                <div>
+                  <h2 className="font-display text-2xl font-extrabold uppercase tracking-wide text-white">
+                    Tournament Format &amp; Auction Deck
+                  </h2>
+                  <p className="text-xs text-slate-300">
+                    Balanced Shuffle is active by default for high-scarcity squad wars.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  data-start="true"
+                  onClick={() => launchOfflineAuction()}
+                  className="gold-metallic-btn neu-press inline-flex items-center gap-2 rounded-xl px-5 py-2 text-xs font-extrabold uppercase tracking-wider"
+                >
+                  <Gavel className="h-4 w-4" />
+                  <span>LAUNCH AUCTION</span>
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-4">
+                {(Object.keys(GAME_MODES) as GameModeId[]).map((mId) => {
+                  const spec = GAME_MODES[mId];
+                  const active = mode === mId;
+                  return (
+                    <button
+                      key={mId}
+                      type="button"
+                      onClick={() => {
+                        soundEngine.playButtonTouch();
+                        setMode(mId);
+                        const locked = getPresetTeamCount(mId);
+                        if (locked !== null) setTotalTeams(locked);
+                      }}
+                      className={`neu-press rounded-xl border p-4 text-left space-y-2 ${
+                        active
+                          ? 'border-[#F5B82E] bg-[#1A264A]/90 shadow-[0_0_20px_rgba(245,184,46,0.18)]'
+                          : 'border-white/10 bg-[#0A1124]/85 hover:border-sky-400/45'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="font-display text-xl font-extrabold uppercase text-white">
+                          {spec.label}
+                        </span>
+                        {active && (
+                          <span className="rounded bg-[#F5B82E] px-1.5 py-0.5 text-[10px] font-extrabold text-[#070812]">
+                            ACTIVE
+                          </span>
+                        )}
+                      </div>
+                      <div className="font-mono-num text-[11px] text-sky-300">
+                        ₹{spec.startingPurseCr}Cr · {spec.minSquadSize}-{spec.maxSquadSize} Squad · {spec.oversPerInnings} Ov
+                      </div>
+                      <p className="text-[11px] text-slate-400">
+                        Rules: WK≥1 · Max {spec.maxOverseasSquad} OVS Squad / {spec.maxOverseasPlaying} XI
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                {mode === 'FREESTYLE' && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowFreestyleModal(true)}
+                      className="rcpl-sapphire-btn neu-press inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-extrabold"
+                    >
+                      <Sliders className="h-3.5 w-3.5" />
+                      <span>Edit Freestyle Sandbox Rules</span>
+                    </button>
+                    {([4, 6, 8, 10] as const).map((cnt) => (
+                      <button
+                        key={cnt}
+                        type="button"
+                        onClick={() => setTotalTeams(cnt)}
+                        className={`rounded-lg px-3 py-1.5 font-mono-num text-xs font-extrabold ${
+                          totalTeams === cnt
+                            ? 'bg-sky-400 text-[#070812]'
+                            : 'neu-inset text-slate-300'
+                        }`}
+                      >
+                        {cnt} Teams
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {mode === 'BLITZ' && (
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-bold text-slate-300">League Matches:</span>
+                    {([2, 3] as const).map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => setBlitzMatches(m)}
+                        className={`rounded-lg px-3 py-1.5 font-mono-num text-xs font-extrabold ${
+                          blitzMatches === m
+                            ? 'bg-[#F5B82E] text-[#070812]'
+                            : 'neu-inset text-slate-300'
+                        }`}
+                      >
+                        {m} Matches/Team
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {mode === 'STANDARD' && (
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-bold text-slate-300">Matches / Team:</span>
+                    <button
+                      type="button"
+                      onClick={() => setStandardMatches((v) => Math.max(4, v - 1))}
+                      className="neu-inset h-8 w-8 text-sm font-bold text-white"
+                    >
+                      -
+                    </button>
+                    <span className="font-mono-num text-sm font-extrabold text-[#F5B82E] px-2">
+                      {standardMatches}M
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setStandardMatches((v) =>
+                          Math.min(Math.max(4, (totalTeams - 1) * 2), v + 1),
+                        )
+                      }
+                      className="neu-inset h-8 w-8 text-sm font-bold text-white"
+                    >
+                      +
+                    </button>
+                  </div>
+                )}
+
+                {mode === 'SUPER_REALISTIC' && (
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-bold text-slate-300">League Rounds:</span>
+                    {([1, 2] as const).map((r) => (
+                      <button
+                        key={r}
+                        type="button"
+                        onClick={() => setLeagueRounds(r)}
+                        className={`rounded-lg px-3 py-1.5 text-xs font-extrabold ${
+                          leagueRounds === r
+                            ? 'bg-[#F5B82E] text-[#070812]'
+                            : 'neu-inset text-slate-300'
+                        }`}
+                      >
+                        {r === 1 ? 'Single Round' : 'Home & Away (2R)'}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* TAB 3: TRADE HUB & AUTO-SAVE SLOTS */}
+          {activeTab === 'TRADE_HUB' && (
+            <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+              <div className="rcpl-bento-tile p-4 sm:p-5 space-y-3">
+                <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-sky-300">
+                  <ArrowLeftRight className="h-4 w-4 text-[#F5B82E]" />
+                  <span>OFF-SEASON TRADE &amp; RETENTION HUB</span>
+                </div>
+                <p className="text-xs text-slate-300 leading-relaxed">
+                  Complete Season Year 1 to unlock Bot AI Trade Windows, Player Swaps, Cash Deals, and the 3-Year Mega Retention Cycle across all 50 career years.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {savedCareer &&
+                  savedCareer.career.phase !== 'CAREER_COMPLETE' &&
+                  onResumeCareer ? (
+                    <button
+                      type="button"
+                      onClick={() => onResumeCareer(savedCareer)}
+                      className="gold-metallic-btn neu-press rounded-xl px-4 py-2 text-xs font-extrabold uppercase"
+                    >
+                      Open Active Career (Yr {savedCareer.career.currentYear})
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      data-start="true"
+                      onClick={() => launchOfflineAuction()}
+                      className="gold-metallic-btn neu-press rounded-xl px-4 py-2 text-xs font-extrabold uppercase"
+                    >
+                      Start New Career Auction
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="rcpl-bento-tile p-4 sm:p-5 space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-extrabold uppercase tracking-wider text-[#FDE047]">
+                    6-SLOT CLOUD/LOCAL VAULT (AUTO-SAVE SLOT 1)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => openSaveLoadModal('LOAD')}
+                    className="rcpl-sapphire-btn neu-press rounded-lg px-3 py-1.5 text-[11px] font-extrabold"
+                  >
+                    Manage All 6 Slots
+                  </button>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  {slots.slice(0, 4).map((slot, idx) => (
+                    <div
+                      key={idx}
+                      className="neu-inset p-2.5 flex items-center justify-between gap-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-[10px] font-bold text-slate-400">
+                          SLOT {idx + 1} {idx === 0 ? '· AUTO' : ''}
+                        </div>
+                        <div className="font-bold text-white truncate">
+                          {slot ? `${slot.franchiseShortCode} · Yr ${slot.currentYear}` : 'Empty'}
+                        </div>
+                      </div>
+                      {slot && (
+                        <button
+                          type="button"
+                          onClick={() => loadFromSlot((idx + 1) as 1 | 2 | 3 | 4)}
+                          className="rounded bg-[#F5B82E] px-2 py-1 text-[10px] font-extrabold text-[#070812]"
+                        >
+                          LOAD
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 4: SQUADS & FRANCHISE SELECTOR */}
+          {activeTab === 'SQUADS' && (
+            <div className="rcpl-bento-tile p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Users className="h-4 w-4 text-[#F5B82E]" />
+                  <h2 className="font-display text-xl font-extrabold uppercase text-white">
+                    Select Your IPL Franchise ({selectedOfficial ? selectedOfficial.name : 'Choose a Club'})
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  data-start="true"
+                  onClick={() => launchOfflineAuction()}
+                  className="gold-metallic-btn neu-press rounded-xl px-5 py-2 text-xs font-extrabold uppercase"
+                >
+                  {selectedOfficial ? 'Confirm & Enter Auction' : 'Open Franchise Slider'}
+                </button>
+              </div>
+              <FranchiseCoverflowPicker
+                selectedName={franchiseName || OFFICIAL_IPL_FRANCHISES[0].name}
+                onSelect={(team) => {
+                  setError(null);
+                  setFranchiseName(team.name);
+                }}
+              />
+            </div>
+          )}
+
+          {/* TAB 5: CUSTOMIZE ERAS, DIFFICULTY & BALANCED DECK RATIOS */}
+          {activeTab === 'CUSTOMIZE' && (
+            <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
+              <div className="lg:col-span-5 rcpl-bento-tile p-4 space-y-3">
+                <h2 className="font-display text-xl font-extrabold uppercase text-white">
+                  Eras &amp; AI Tactical Difficulty
+                </h2>
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    aria-pressed={allSelected}
+                    onClick={toggleAllTime}
+                    className={`rounded-full px-3 py-1 text-[11px] font-extrabold ${
+                      allSelected ? 'gold-metallic-btn' : 'neu-inset text-slate-300'
+                    }`}
+                  >
+                    ALL-TIME
+                  </button>
+                  {ALL_ERAS.map((era) => {
+                    const active = selectedEras.includes(era);
+                    return (
+                      <button
+                        key={era}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => toggleEra(era)}
+                        className={`rounded-full px-2.5 py-1 font-mono-num text-[11px] font-bold ${
+                          active
+                            ? 'border border-sky-400 bg-sky-400/20 text-sky-300'
+                            : 'neu-inset text-slate-400'
+                        }`}
+                      >
+                        {ERA_CHIP_LABELS[era]}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="space-y-1.5 pt-2 border-t border-white/10">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                    Difficulty &amp; Active Ability Tag Cap
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    {(
+                      [
+                        { id: 'CASUAL', label: 'Casual (Max 6 Tags)' },
+                        { id: 'PRO', label: 'Pro (Max 6 Tags)' },
+                        { id: 'HARD', label: 'Hard (Max 5 Tags)' },
+                        { id: 'HARDCORE', label: 'Hardcore (Max 5 Tags)' },
+                      ] as const
+                    ).map((tier) => (
+                      <button
+                        key={tier.id}
+                        type="button"
+                        onClick={() => {
+                          soundEngine.playButtonTouch();
+                          setDifficulty(tier.id);
+                        }}
+                        className={`rounded-xl border px-3 py-2 text-left text-xs font-extrabold ${
+                          difficulty === tier.id
+                            ? 'border-[#F5B82E] bg-[#F5B82E]/20 text-[#FDE047]'
+                            : 'border-white/10 bg-[#070B18]/75 text-slate-300'
+                        }`}
+                      >
+                        {tier.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  data-start="true"
+                  onClick={() => launchOfflineAuction()}
+                  className="gold-metallic-btn neu-press w-full rounded-xl py-2.5 text-xs font-extrabold uppercase tracking-wider"
+                >
+                  Apply &amp; Start Auction
+                </button>
+              </div>
+
+              <div className="lg:col-span-7 rcpl-bento-tile p-4 overflow-y-auto neu-scroll max-h-[64dvh]">
+                <ShuffleDeckRatioControl
+                  config={builtConfig}
+                  deckConfig={shuffleDeckConfig}
+                  onChange={setShuffleDeckConfig}
+                  compact
+                />
+              </div>
+            </div>
+          )}
         </div>
       </section>
 
-      {/* Pinned Thumb-Zone Start CTA */}
-      <footer className="relative z-10 shrink-0 border-t border-white/[0.07] bg-[#0A0F1E]/95 backdrop-blur-md px-2.5 py-2 sm:px-8 sm:py-2.5">
-        <div className="mx-auto flex max-w-[1060px] flex-wrap items-center justify-between gap-2 sm:gap-3">
-          <div className="hidden md:flex items-center gap-2.5 min-w-0">
-            <span
-              className="inline-flex h-8 w-10 shrink-0 items-center justify-center rounded-xl font-display text-sm font-extrabold text-white shadow"
-              style={{
-                background: `linear-gradient(145deg, ${selectedOfficial.primaryHex}, #0A0F1E 125%)`,
-                border: `1.5px solid ${selectedOfficial.secondaryHex}`,
-              }}
-            >
-              {selectedOfficial.shortCode}
-            </span>
-            <div className="min-w-0">
-              <div className="truncate text-xs sm:text-sm font-bold text-white">
-                {selectedOfficial.name}
-              </div>
-              <div className="truncate font-mono-num text-[10px] sm:text-[11px] text-slate-400">
-                {selectedSpec.label} · {totalTeams} Teams ·{' '}
-                {deckMode === 'BALANCED_SHUFFLE'
-                  ? `Balanced (${balancedSpec.deckSize})`
-                  : 'Classic Sets'}
-              </div>
-            </div>
-          </div>
-
-          <div className="flex flex-1 md:flex-initial flex-wrap items-center justify-end gap-1.5 sm:gap-2 min-w-0">
-            <button
-              type="button"
-              onClick={() => {
-                soundEngine.playButtonTouch();
-                openSaveLoadModal('LOAD');
-              }}
-              className="neu-pill neu-press inline-flex min-h-[44px] items-center justify-center gap-1.5 border-[#00E5FF]/40 px-3 py-2 text-[11px] sm:text-xs font-extrabold text-[#00E5FF] hover:border-[#00E5FF] whitespace-nowrap shrink-0"
-            >
-              <Database className="h-3.5 w-3.5 shrink-0" />
-              <span>
-                <span className="sm:hidden">Slots</span>
-                <span className="hidden sm:inline">Save &amp; Load</span>
-                {savedSlotsCount > 0 ? ` (${savedSlotsCount}/6)` : ''}
-              </span>
-            </button>
-
-            {savedCareer &&
-              savedCareer.career.phase !== 'CAREER_COMPLETE' &&
-              onResumeCareer && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    soundEngine.playButtonTouch();
-                    onResumeCareer(savedCareer);
-                  }}
-                  className="neu-press inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[#00E5FF]/50 bg-[#00E5FF]/15 px-3 sm:px-4 py-2 text-[11px] sm:text-xs font-extrabold text-[#00E5FF] hover:bg-[#00E5FF] hover:text-[#090D1A] whitespace-nowrap shrink-0"
-                >
-                  <span>Resume Yr {savedCareer.career.currentYear}/16</span>
-                </button>
-              )}
-
-            <button
-              type="button"
-              data-start="true"
-              onClick={launchOfflineAuction}
-              className="gold-metallic-btn neu-press inline-flex flex-1 sm:flex-initial min-h-[44px] items-center justify-center gap-1.5 sm:gap-2 rounded-xl px-3.5 sm:px-7 py-2 text-xs sm:text-sm font-extrabold tracking-wide whitespace-nowrap shrink-0"
-            >
-              <Play className="h-4 w-4 fill-current shrink-0" />
-              <span className="sm:hidden">START AUCTION</span>
-              <span className="hidden sm:inline">START OFFLINE AUCTION</span>
-            </button>
-          </div>
-        </div>
-      </footer>
+      {/* Bottom footer removed to preserve 100dvh Option 1B zero-scroll viewport */}
 
       {/* Freestyle Sandbox Rules Modal */}
       {showFreestyleModal && (
@@ -787,7 +1175,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             </header>
 
             <div className="flex-1 min-h-0 overflow-y-auto neu-scroll p-4 sm:p-5 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {/* Purse */}
               <div className="neu-inset p-3.5 space-y-2">
                 <div className="flex items-center justify-between text-xs font-bold">
                   <span className="text-slate-300">Purse (₹10–250 Cr)</span>
@@ -809,11 +1196,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 />
               </div>
 
-              {/* Squad Min / Max */}
               <div className="neu-inset p-3.5 space-y-2">
                 <div className="flex items-center justify-between text-xs font-bold">
                   <span className="text-slate-300">Squad Size (5–30)</span>
-                  <span className="font-mono-num text-[#00E5FF]">
+                  <span className="font-mono-num text-sky-300">
                     {freestyle.minSquadSize}–{freestyle.maxSquadSize}
                   </span>
                 </div>
@@ -848,11 +1234,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 </div>
               </div>
 
-              {/* Playing Lineup */}
               <div className="neu-inset p-3.5 space-y-2">
                 <div className="flex items-center justify-between text-xs font-bold">
                   <span className="text-slate-300">Playing Lineup (5–15)</span>
-                  <span className="font-mono-num text-[#00E5FF]">
+                  <span className="font-mono-num text-sky-300">
                     {freestyle.playingCount}
                   </span>
                 </div>
@@ -865,11 +1250,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   onChange={(e) =>
                     updateFreestyle({ playingCount: Number(e.target.value) })
                   }
-                  className="w-full accent-[#00E5FF]"
+                  className="w-full accent-[#38BDF8]"
                 />
               </div>
 
-              {/* Overseas Squad & XI */}
               <div className="neu-inset p-3.5 space-y-2">
                 <div className="flex items-center justify-between text-xs font-bold">
                   <span className="text-slate-300">Max Overseas</span>
@@ -916,11 +1300,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 </div>
               </div>
 
-              {/* Overs & Bowler Cap */}
               <div className="neu-inset p-3.5 space-y-2">
                 <div className="flex items-center justify-between text-xs font-bold">
                   <span className="text-slate-300">Overs / Bowler Cap</span>
-                  <span className="font-mono-num text-[#00E5FF]">
+                  <span className="font-mono-num text-sky-300">
                     {freestyle.oversPerInnings} Ov · {freestyle.maxOversPerBowler}/b
                   </span>
                 </div>
@@ -954,7 +1337,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 </div>
               </div>
 
-              {/* Matches & Test Format */}
               <div className="neu-inset p-3.5 space-y-2">
                 <div className="flex items-center justify-between text-xs font-bold">
                   <span className="text-slate-300">Matches / Format</span>
