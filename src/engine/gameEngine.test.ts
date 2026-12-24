@@ -30,12 +30,17 @@ import {
   buildSetWiseAuctionPool,
   computeBalancedDeckSpec,
   COUNTRY_PRIORITY_ORDER,
+  filterPlayersBySelectedYears,
   generateDomesticRookiePlayer,
   generateSeasonalRookieBatch,
+  getOvrModeForSelectedYears,
   getSeasonalRookieQuota,
   getSetPlayersPreview,
   groupPlayersByAuctionSet,
+  isPlayerActiveInYears,
+  loadCuratedPlayers,
   normalizeCountryCode,
+  resolvePlayerForSelectedYears,
   sanitizeDisplayAbilities,
 } from './playerLoader';
 import {
@@ -49,6 +54,8 @@ import {
   applyInteractiveBowlingImpactSub,
   calculateMatchImpactBreakdown,
   canBatterUseSuperHit,
+  computeBatterVsBowlerH2H,
+  computeFranchiseSeasonH2H,
   computeMatchManOfTheMatch,
   computeInningsWormPoints,
   computeTestMatchLiveStatus,
@@ -57,6 +64,7 @@ import {
   createSuperOverSetup,
   decideBotToss,
   getBowlerEligibility,
+  isKnockoutStage,
   isTestInnings3EndsMatch,
   isTiedWhiteBallMatch,
   pickAutoEligibleBowlerIndex,
@@ -141,6 +149,7 @@ import {
 } from './pitchDatabase';
 import {
   autoReleaseBotPlayersForOffseason,
+  buildMegaAuction60_40Pool,
   buildMegaAuctionRetentionState,
   buildMiniAuctionState,
   calculateRetentionCostCr,
@@ -4137,4 +4146,956 @@ test('buildMegaAuctionRetentionState caps BALANCED_SHUFFLE pool to (squadSize * 
     'Retained players must be excluded from Super Realistic Mega Auction pool',
   );
 });
+
+test('Multi-select era filtering excludes out-of-era players and computes YEAR/AVG/PEAK OVR accurately', () => {
+  const curated = loadCuratedPlayers();
+  assert.ok(curated.length > 0);
+
+  // Filter strictly to [2010, 2016] — no 2024/2026-only players may slip through
+  const filtered2010_2016 = filterPlayersBySelectedYears([2010, 2016], curated);
+  assert.ok(filtered2010_2016.length > 0);
+  for (const p of filtered2010_2016) {
+    assert.equal(
+      isPlayerActiveInYears(p, [2010, 2016]),
+      true,
+      `Player ${p.name} should be active in 2010 or 2016`,
+    );
+    assert.equal(p.ovrMode, 'AVG');
+    assert.equal(p.ovrModeLabel, 'AVG OVR');
+  }
+
+  // Ensure a modern-only player (only 2021-2027 era) is excluded from [2010, 2016]
+  const modernOnly = curated.find(
+    (p) =>
+      p.eras.length > 0 &&
+      p.eras.every((e) => e === '2021-2027') &&
+      !isPlayerActiveInYears(p, [2010, 2016]),
+  );
+  if (modernOnly) {
+    assert.equal(
+      filtered2010_2016.some((p) => p.id === modernOnly.id),
+      false,
+      `Modern-only debutant ${modernOnly.name} must NOT appear in [2010, 2016]`,
+    );
+  }
+
+  // Verify buildDynamicBalancedDeck never leaks out-of-era players when selectedYears is explicit
+  const narrowCfg: RoomConfig = {
+    roomId: 'era-strict',
+    roomPin: '0000',
+    hostFranchiseName: 'Mumbai Indians',
+    totalTeams: 4,
+    botAllowance: 3,
+    mode: 'BLITZ',
+    selectedEras: ['2008-2010'],
+    selectedYears: [2010],
+    matchesPerTeam: 2,
+    leagueRounds: 1,
+    rtmEnabled: false,
+  };
+  const localRng = (seed: number) => {
+    let s = seed >>> 0;
+    return () => {
+      s = (s * 1664525 + 1013904223) >>> 0;
+      return s / 0x100000000;
+    };
+  };
+  const narrowDeck = buildDynamicBalancedDeck(narrowCfg, undefined, localRng(42));
+  assert.ok(narrowDeck.deck.length > 0);
+  for (const p of narrowDeck.deck) {
+    assert.equal(
+      isPlayerActiveInYears(p, [2010]),
+      true,
+      `Deck player ${p.name} must be active in 2010`,
+    );
+    assert.equal(p.ovrMode, 'YEAR');
+    assert.equal(p.ovrModeLabel, '2010 OVR');
+  }
+
+  // Single-year, multi-year AVG, and ALL ERAS Peak-Year Boost
+  const modeSingle = getOvrModeForSelectedYears([2019]);
+  assert.deepEqual(modeSingle, { mode: 'YEAR', label: '2019 OVR' });
+  const modeMulti = getOvrModeForSelectedYears([2016, 2019]);
+  assert.deepEqual(modeMulti, { mode: 'AVG', label: 'AVG OVR' });
+  const modeAll = getOvrModeForSelectedYears([2008, 2010, 2016, 2019, 2020, 2024, 2026]);
+  assert.deepEqual(modeAll, { mode: 'PEAK', label: 'PEAK OVR' });
+
+  const kohli = curated.find((p) => p.name.toLowerCase().includes('virat kohli'));
+  if (kohli) {
+    const kPeak = resolvePlayerForSelectedYears(kohli, [2008, 2010, 2016, 2019, 2020, 2024, 2026]);
+    assert.equal(kPeak.ovrMode, 'PEAK');
+    assert.equal(kPeak.ovrModeLabel, 'PEAK OVR');
+    assert.equal(kPeak.ovr, 99, 'Virat Kohli Peak-Year Boost should hit 99 (2016)');
+
+    const k2016 = resolvePlayerForSelectedYears(kohli, [2016]);
+    assert.equal(k2016.ovrMode, 'YEAR');
+    assert.equal(k2016.ovrModeLabel, '2016 OVR');
+    assert.equal(k2016.ovr, 99);
+
+    const kAvg = resolvePlayerForSelectedYears(kohli, [2016, 2019]);
+    assert.equal(kAvg.ovrMode, 'AVG');
+    assert.equal(kAvg.ovrModeLabel, 'AVG OVR');
+    const y2016 = kohli.yearlyRatings?.[2016] ?? kAvg.ovr!;
+    const y2019 = kohli.yearlyRatings?.[2019] ?? kAvg.ovr!;
+    assert.equal(kAvg.ovr, Math.round((y2016 + y2019) / 2));
+  }
+
+  const russell = curated.find((p) => p.name.toLowerCase().includes('andre russell'));
+  if (russell) {
+    const rPeak = resolvePlayerForSelectedYears(russell, []);
+    assert.equal(rPeak.ovr, 97, 'Andre Russell Peak-Year Boost should hit 97 (2019)');
+  }
+});
+
+test('No-Ball awards +1 extra, does not consume a legal ball, activates Free Hit, and Free Hit blocks bowler wickets except run out', () => {
+  const cfg = makeBlitzTestConfig();
+  const basePlayers = getBasePlayers();
+  const franchises = createInitialFranchises(cfg);
+  const f1 = {
+    ...franchises[0],
+    squad: basePlayers.slice(0, 7).map((player) => ({ player, boughtPriceCr: 2 })),
+  };
+  const f2 = {
+    ...franchises[1],
+    squad: basePlayers.slice(7, 14).map((player) => ({ player, boughtPriceCr: 2 })),
+  };
+  const l1 = autoSelectLineup(f1, GAME_MODES.BLITZ);
+  const l2 = autoSelectLineup(f2, GAME_MODES.BLITZ);
+  const inn0 = createInitialInnings(f1, f2, l1, l2, GAME_MODES.BLITZ);
+
+  // 1. Force No-Ball
+  const afterNb = simulateNextBall(
+    inn0,
+    1,
+    f1,
+    f2,
+    l1,
+    null,
+    () => 0.5,
+    true,
+    undefined,
+    'PRO',
+    null,
+    { forceNoBall: true },
+  );
+  assert.equal(afterNb.runs, 1);
+  assert.equal(afterNb.ballsBowled, 0, 'No-Ball must NOT increment legal balls');
+  assert.equal(afterNb.freeHitActive, true);
+  assert.equal(afterNb.currentOverBalls[0], 'NB');
+  assert.equal(afterNb.events[0]?.isNoBall, true);
+
+  // 2. Wide during Free Hit preserves freeHitActive
+  const wideDuringFh = simulateNextBall(
+    afterNb,
+    1,
+    f1,
+    f2,
+    l1,
+    null,
+    () => 0.001,
+    true,
+    undefined,
+    'PRO',
+    null,
+    {},
+  );
+  if (wideDuringFh.currentOverBalls[wideDuringFh.currentOverBalls.length - 1] === 'WD') {
+    assert.equal(wideDuringFh.freeHitActive, true, 'Wide must preserve active Free Hit');
+  }
+
+  // 3. Forced bowler dismissal ('W' without run out) during Free Hit MUST be saved
+  const savedOnFh = simulateNextBall(
+    afterNb,
+    1,
+    f1,
+    f2,
+    l1,
+    null,
+    () => 0.5,
+    true,
+    undefined,
+    'PRO',
+    null,
+    { skipWideCheck: true, overrideOutcome: 'W' },
+  );
+  assert.equal(savedOnFh.wickets, 0, 'Bowler dismissal must be blocked on Free Hit');
+  assert.equal(savedOnFh.ballsBowled, 1, 'Legal delivery clears Free Hit');
+  assert.equal(savedOnFh.freeHitActive, false, 'Free Hit clears after legal ball');
+
+  // 4. Run-out during Free Hit IS still a valid wicket
+  const runOutOnFh = simulateNextBall(
+    afterNb,
+    1,
+    f1,
+    f2,
+    l1,
+    null,
+    () => 0.5,
+    true,
+    undefined,
+    'PRO',
+    null,
+    {
+      skipWideCheck: true,
+      overrideOutcome: 'W',
+      dismissalTextOverride: 'run out (Direct Hit)',
+    },
+  );
+  assert.equal(runOutOnFh.wickets, 1, 'Run out remains valid on a Free Hit');
+  assert.equal(runOutOnFh.freeHitActive, false);
+
+  // 5. Knockout stage helper
+  assert.equal(isKnockoutStage('LEAGUE'), false);
+  assert.equal(isKnockoutStage('QUALIFIER_1'), true);
+  assert.equal(isKnockoutStage('ELIMINATOR'), true);
+  assert.equal(isKnockoutStage('QUALIFIER_2'), true);
+  assert.equal(isKnockoutStage('FINAL'), true);
+});
+
+test('v1.2: 15 IPL franchises include 10 modern + 5 historic revived clubs with DCG preserved', () => {
+  assert.equal(OFFICIAL_IPL_FRANCHISES.length, 15);
+  const codes = new Set(OFFICIAL_IPL_FRANCHISES.map((f) => f.shortCode));
+  for (const active of ['MI', 'CSK', 'KKR', 'RCB', 'DC', 'SRH', 'RR', 'PBKS', 'GT', 'LSG']) {
+    assert.ok(codes.has(active), `Missing active franchise ${active}`);
+  }
+  for (const historic of ['DCG', 'PWI', 'RPS', 'GL', 'KTK']) {
+    assert.ok(codes.has(historic), `Missing historic franchise ${historic}`);
+  }
+});
+
+test('v1.2: buildMegaAuction60_40Pool enforces exact 60% returning / 40% new ratio and exact cap without retained leaks', () => {
+  const all = getBasePlayers();
+  const returningPool = all.slice(0, 60);
+  const newPool = all.slice(60, 140);
+  const res = buildMegaAuction60_40Pool({
+    returningPool,
+    newPool,
+    targetSize: 50,
+    rng: () => 0.42,
+  });
+  assert.equal(res.pool.length, 50);
+  assert.equal(res.returningCount, 30, '60% of 50 must be 30 returning players');
+  assert.equal(res.newCount, 20, '40% of 50 must be 20 new players');
+
+  const cfg = makeBlitzTestConfig(); // squadSize = 7, totalTeams = 4 => cap = 38
+  const franchises = createInitialFranchises(cfg);
+  const wkPool = all.filter((p) => p.role === 'WK');
+  const bats = all.filter((p) => p.role === 'BAT');
+  const bowls = all.filter((p) => p.role === 'BOWL' || p.role === 'AR');
+  franchises.forEach((f, idx) => {
+    f.squad = [
+      { player: wkPool[idx], boughtPriceCr: 2.0 },
+      { player: bats[idx * 2], boughtPriceCr: 2.5 },
+      { player: bats[idx * 2 + 1], boughtPriceCr: 1.5 },
+      { player: bowls[idx * 4], boughtPriceCr: 2.0 },
+      { player: bowls[idx * 4 + 1], boughtPriceCr: 1.5 },
+      { player: bowls[idx * 4 + 2], boughtPriceCr: 1.0 },
+      { player: bowls[idx * 4 + 3], boughtPriceCr: 1.0 },
+    ];
+    f.captainId = f.squad[0].player.id;
+  });
+  const retainedId = franchises[0].squad[0].player.id;
+  const retainRes = buildMegaAuctionRetentionState({
+    franchises,
+    userFranchiseId: franchises[0].id,
+    retainedUserPlayerIds: [retainedId],
+    config: cfg,
+    rng: () => 0.45,
+  });
+  assert.equal(retainRes.error, null);
+  const expectedCap = cfg.totalTeams * GAME_MODES.BLITZ.maxSquadSize + 10;
+  assert.equal(
+    retainRes.auctionState.pool.length,
+    expectedCap,
+    'Mega auction pool must equal (squadSize * totalTeams) + 10',
+  );
+  const retainedIds = new Set(retainRes.franchises.flatMap((f) => f.squad.map((s) => s.player.id)));
+  for (const p of retainRes.auctionState.pool) {
+    assert.ok(!retainedIds.has(p.id), `Retained/captain player ${p.name} must never leak into mega auction pool`);
+  }
+  assert.ok(retainRes.megaPoolBreakdown, 'megaPoolBreakdown must be populated');
+  assert.equal(
+    retainRes.megaPoolBreakdown!.returningCount + retainRes.megaPoolBreakdown!.newCount,
+    expectedCap,
+  );
+});
+
+test('v1.2: rare player trade requests and head-to-head calculations work accurately', () => {
+  const cfg = makeBlitzTestConfig();
+  const all = getBasePlayers();
+  const wkPool = all.filter((p) => p.role === 'WK');
+  const bats = all.filter((p) => p.role === 'BAT');
+  const bowls = all.filter((p) => p.role === 'BOWL' || p.role === 'AR');
+  const franchises = createInitialFranchises(cfg);
+  franchises.forEach((f, idx) => {
+    f.purseRemainingCr = 5;
+    f.squad = [
+      { player: wkPool[idx], boughtPriceCr: 2.0 },
+      { player: bats[idx * 2], boughtPriceCr: 3.0 },
+      { player: bats[idx * 2 + 1], boughtPriceCr: 1.5 },
+      { player: bowls[idx * 4], boughtPriceCr: 2.5 },
+      { player: bowls[idx * 4 + 1], boughtPriceCr: 2.0 },
+      { player: bowls[idx * 4 + 2], boughtPriceCr: 1.0 },
+      { player: bowls[idx * 4 + 3], boughtPriceCr: 1.0 },
+    ];
+    f.captainId = f.squad[0].player.id;
+  });
+
+  // Low constant RNG triggers rare player trade request (< 0.28)
+  const offers = generateIncomingTradeOffers(
+    franchises,
+    franchises[0].id,
+    GAME_MODES.BLITZ,
+    () => 0.12,
+  );
+  assert.ok(offers.length >= 1);
+  const reqOffer = offers.find((o) => o.isPlayerRequest);
+  assert.ok(reqOffer, 'Expected rare player trade request when rng < 0.28');
+  assert.ok(reqOffer!.appealText && reqOffer!.appealText.length > 10);
+
+  // Batter vs Bowler H2H
+  const l0 = autoSelectLineup(franchises[0], GAME_MODES.BLITZ);
+  const l1 = autoSelectLineup(franchises[1], GAME_MODES.BLITZ);
+  const inn = createInitialInnings(franchises[0], franchises[1], l0, l1, GAME_MODES.BLITZ);
+  const bId = inn.battingCard[0].playerId;
+  const bName = inn.battingCard[0].name;
+  const bwId = inn.bowlingCard[0].playerId;
+  const bwName = inn.bowlingCard[0].name;
+  inn.events.push(
+    {
+      innings: 1,
+      overNumber: 1,
+      ballInOver: 1,
+      batterName: bName,
+      bowlerName: bwName,
+      runs: 4,
+      isWicket: false,
+      isBoundaryFour: true,
+      isBoundarySix: false,
+      isExtra: false,
+      commentary: 'FOUR',
+    },
+    {
+      innings: 1,
+      overNumber: 1,
+      ballInOver: 2,
+      batterName: bName,
+      bowlerName: bwName,
+      runs: 0,
+      isWicket: true,
+      isBoundaryFour: false,
+      isBoundarySix: false,
+      isExtra: false,
+      commentary: 'OUT',
+    },
+  );
+  const bvh = computeBatterVsBowlerH2H([inn], bId, bwId);
+  assert.equal(bvh.runs, 4);
+  assert.equal(bvh.balls, 2);
+  assert.equal(bvh.wickets, 1);
+  assert.equal(bvh.label, 'H2H: 4(2) • 1 Wkt');
+
+  // Franchise Season H2H (only counts completed fixtures)
+  const fxList = [
+    {
+      id: 'fx1',
+      label: 'M1',
+      stage: 'LEAGUE' as const,
+      homeFranchiseId: franchises[0].id,
+      awayFranchiseId: franchises[1].id,
+      completed: true,
+      winnerId: franchises[0].id,
+      resultSummary: 'A won',
+      innings1: null,
+      innings2: null,
+    },
+    {
+      id: 'fx2',
+      label: 'M2',
+      stage: 'LEAGUE' as const,
+      homeFranchiseId: franchises[1].id,
+      awayFranchiseId: franchises[0].id,
+      completed: true,
+      winnerId: franchises[1].id,
+      resultSummary: 'B won',
+      innings1: null,
+      innings2: null,
+    },
+    {
+      id: 'fx3',
+      label: 'M3',
+      stage: 'LEAGUE' as const,
+      homeFranchiseId: franchises[0].id,
+      awayFranchiseId: franchises[1].id,
+      completed: false,
+      winnerId: franchises[0].id,
+      resultSummary: '',
+      innings1: null,
+      innings2: null,
+    },
+  ];
+  const fsh = computeFranchiseSeasonH2H(
+    fxList,
+    franchises[0].id,
+    franchises[0].shortCode,
+    franchises[1].id,
+    franchises[1].shortCode,
+  );
+  assert.equal(fsh.played, 2);
+  assert.equal(fsh.teamAWins, 1);
+  assert.equal(fsh.teamBWins, 1);
+  assert.equal(fsh.label, `${franchises[0].shortCode} 1–1 ${franchises[1].shortCode}`);
+});
+
+test('v1.2: Engine Disclaimer storage key persists dismissal cleanly', async () => {
+  const { DISCLAIMER_STORAGE_KEY, hasSeenEngineDisclaimer, markEngineDisclaimerSeen } =
+    await import('../components/EngineDisclaimerModal');
+  const store: Record<string, string> = {};
+  const mockStorage = {
+    getItem: (k: string) => store[k] ?? null,
+    setItem: (k: string, v: string) => {
+      store[k] = v;
+    },
+  };
+  assert.equal(DISCLAIMER_STORAGE_KEY, 'hasSeenDisclaimer_v12');
+  assert.equal(hasSeenEngineDisclaimer(mockStorage), false);
+  markEngineDisclaimerSeen(mockStorage);
+  assert.equal(hasSeenEngineDisclaimer(mockStorage), true);
+  assert.equal(store['hasSeenDisclaimer_v12'], 'true');
+});
+
+test('6-Systems #1: Decision Board calls & 55+ milestone compliments with signature nicknames', async () => {
+  const {
+    createDecisionBoardCall,
+    getPlayerSignatureNickname,
+    getTotalMilestoneComplimentCount,
+    pickMilestoneCompliment,
+  } = await import('./decisionBoardEngine');
+
+  assert.ok(
+    getTotalMilestoneComplimentCount() >= 55,
+    `Expected >=55 compliments, got ${getTotalMilestoneComplimentCount()}`,
+  );
+  assert.equal(getPlayerSignatureNickname('Rohit Sharma'), 'The Hitman');
+  assert.equal(getPlayerSignatureNickname('Virat Kohli'), 'King');
+
+  const hitmanLine = pickMilestoneCompliment('CENTURY', 'Rohit Sharma', () => 0.1);
+  assert.ok(hitmanLine.toLowerCase().includes('hitman'), `Expected Hitman line, got: ${hitmanLine}`);
+
+  const kingLine = pickMilestoneCompliment('HALF_CENTURY', 'Virat Kohli', () => 0.1);
+  assert.ok(kingLine.toLowerCase().includes('king'), `Expected King line, got: ${kingLine}`);
+
+  const callOut = createDecisionBoardCall(1, 'OUT', { subline: 'LBW given!' });
+  assert.equal(callOut.headline, 'OUT!');
+  assert.equal(callOut.accent, 'CRIMSON');
+  const callMaiden = createDecisionBoardCall(2, 'MAIDEN_OVER', { compliment: 'Pure control!' });
+  assert.equal(callMaiden.headline, 'MAIDEN OVER');
+  assert.equal(callMaiden.milestoneKind, 'MAIDEN_OVER');
+  const callFreeHit = createDecisionBoardCall(3, 'FREE_HIT');
+  assert.equal(callFreeHit.headline, 'FREE HIT');
+});
+
+test('6-Systems #2: DRS appeal filtering, live odds & review retention rules', async () => {
+  const {
+    DRS_TIMER_SECONDS,
+    MAX_DRS_REVIEWS_PER_INNINGS,
+    computeDrsAppealOdds,
+    maybeCreateCloseDrsAppeal,
+    resolveDrsReview,
+  } = await import('./decisionBoardEngine');
+
+  assert.equal(MAX_DRS_REVIEWS_PER_INNINGS, 2);
+  assert.equal(DRS_TIMER_SECONDS, 15);
+
+  // Never trigger on run-out or clean bowled
+  assert.equal(
+    maybeCreateCloseDrsAppeal({
+      id: 1,
+      commentary: 'Clean bowled! Timber!',
+      isWicket: true,
+      runs: 0,
+      isExtra: false,
+      batterName: 'A',
+      bowlerName: 'B',
+      userSide: 'BATTING',
+      reviewsRemaining: 2,
+      teamShortCode: 'MI',
+      rng: () => 0.01,
+    }),
+    null,
+  );
+  assert.equal(
+    maybeCreateCloseDrsAppeal({
+      id: 2,
+      commentary: 'Run out at the striker end!',
+      isWicket: true,
+      runs: 0,
+      isExtra: false,
+      batterName: 'A',
+      bowlerName: 'B',
+      userSide: 'BATTING',
+      reviewsRemaining: 2,
+      teamShortCode: 'MI',
+      rng: () => 0.01,
+    }),
+    null,
+  );
+
+  const appeal = maybeCreateCloseDrsAppeal({
+    id: 3,
+    commentary: 'Big appeal — LBW! Umpire raises the finger!',
+    isWicket: true,
+    runs: 0,
+    isExtra: false,
+    batterName: 'Rohit Sharma',
+    bowlerName: 'Jasprit Bumrah',
+    userSide: 'BATTING',
+    reviewsRemaining: 2,
+    teamShortCode: 'MI',
+    bowlerAccuracy: 92,
+    rng: () => 0.1,
+  });
+  assert.ok(appeal, 'Expected LBW appeal for batting side');
+  assert.equal(appeal!.appealType, 'LBW');
+  assert.equal(appeal!.secondsRemaining, 15);
+
+  const odds = computeDrsAppealOdds({
+    appealType: 'LBW',
+    onFieldOut: true,
+    bowlerAccuracy: 90,
+    timingQuality: 'MISS',
+  });
+  assert.ok(odds.outChancePct >= 4 && odds.outChancePct <= 92);
+  assert.ok(odds.umpiresCallPct >= 6 && odds.umpiresCallPct <= 38);
+
+  // When batting reviews OUT: low roll => OUT (unsuccessful, loses 1 review)
+  const lostRes = resolveDrsReview(
+    { ...appeal!, odds: { outChancePct: 60, edgeChancePct: 10, umpiresCallPct: 20 } },
+    () => 0.1,
+  );
+  assert.equal(lostRes.verdict, 'OUT');
+  assert.equal(lostRes.retainReview, false);
+
+  // Middle roll => UMPIRE'S CALL (retains review)
+  const umpRes = resolveDrsReview(
+    { ...appeal!, odds: { outChancePct: 50, edgeChancePct: 10, umpiresCallPct: 30 } },
+    () => 0.6,
+  );
+  assert.equal(umpRes.verdict, 'UMPIRES_CALL');
+  assert.equal(umpRes.retainReview, true);
+
+  // High roll => NOT OUT overturn (retains review)
+  const winRes = resolveDrsReview(
+    { ...appeal!, odds: { outChancePct: 40, edgeChancePct: 10, umpiresCallPct: 20 } },
+    () => 0.95,
+  );
+  assert.equal(winRes.verdict, 'NOT_OUT');
+  assert.equal(winRes.overturned, true);
+  assert.equal(winRes.retainReview, true);
+});
+
+test('6-Systems #3-#6: Legacy Vault, Living OVR ±7 clamp, Captaincy Chemistry & Squad Audit', async () => {
+  const {
+    MAX_LIVING_OVR_DELTA,
+    advanceCaptainTenureEndOfSeason,
+    applySeasonLivingOvrAndAudit,
+    buildOrUpdateLegacyVault,
+    computeLegacyVaultView,
+    getCaptainChemistryBonus,
+    syncCaptainTenure,
+  } = await import('./franchiseSystemsEngine');
+
+  assert.equal(MAX_LIVING_OVR_DELTA, 7);
+
+  // Captaincy Chemistry tenure rules
+  assert.equal(getCaptainChemistryBonus(1).clutchBonus, 0);
+  assert.equal(getCaptainChemistryBonus(1).badgeLabel, null);
+  assert.equal(getCaptainChemistryBonus(2).clutchBonus, 1);
+  assert.equal(getCaptainChemistryBonus(2).badgeLabel, 'CAPTAIN CHEMISTRY +1');
+  assert.equal(getCaptainChemistryBonus(3).clutchBonus, 2);
+  assert.equal(getCaptainChemistryBonus(5).badgeLabel, 'CAPTAIN CHEMISTRY +2');
+
+  const cfg: RoomConfig = {
+    roomId: 'TEST6',
+    roomPin: '0000',
+    hostFranchiseName: 'Mumbai Indians',
+    totalTeams: 4,
+    botAllowance: 3,
+    mode: 'BLITZ',
+    selectedEras: ALL_ERAS,
+    matchesPerTeam: 2,
+    leagueRounds: 1,
+    rtmEnabled: false,
+    difficulty: 'PRO',
+  };
+  const baseFranchises = createInitialFranchises(cfg);
+  const allPlayers = loadCuratedPlayers();
+  let fr: (typeof baseFranchises)[number] = {
+    ...baseFranchises[0],
+    squad: allPlayers.slice(0, 8).map((player) => ({
+      player,
+      boughtPriceCr: player.basePriceCr,
+    })),
+  };
+  const opp: (typeof baseFranchises)[number] = {
+    ...baseFranchises[1],
+    squad: allPlayers.slice(8, 16).map((player) => ({
+      player,
+      boughtPriceCr: player.basePriceCr,
+    })),
+  };
+  const capId = fr.squad[0].player.id;
+  const altCapId = fr.squad[1].player.id;
+
+  fr = syncCaptainTenure(fr, capId);
+  assert.equal(fr.captainTenureYears, 1);
+  fr = advanceCaptainTenureEndOfSeason(fr);
+  assert.equal(fr.captainTenureYears, 2);
+  fr = syncCaptainTenure(fr, capId);
+  assert.equal(fr.captainTenureYears, 2);
+  fr = syncCaptainTenure(fr, altCapId);
+  assert.equal(fr.captainTenureYears, 1);
+
+  // Verify base2026Stats & yearlyRatings stay immutable during Living OVR updates
+  const starOriginal = fr.squad[0].player;
+  const starBase2026 = starOriginal.base2026Stats
+    ? JSON.stringify(starOriginal.base2026Stats)
+    : undefined;
+  const starYearly = starOriginal.yearlyRatings
+    ? JSON.stringify(starOriginal.yearlyRatings)
+    : undefined;
+  const starBaseOvr = starOriginal.ovr ?? 80;
+
+  const coldPlayer = fr.squad[2].player;
+  const benchPlayer = fr.squad[fr.squad.length - 1].player;
+
+  const mockFixture: any = {
+    id: 'fx_legacy_1',
+    label: 'Match 1',
+    stage: 'LEAGUE',
+    homeFranchiseId: fr.id,
+    awayFranchiseId: opp.id,
+    completed: true,
+    winnerId: fr.id,
+    resultSummary: 'Won by 20 runs',
+    innings1: {
+      battingFranchiseId: fr.id,
+      bowlingFranchiseId: opp.id,
+      runs: 185,
+      wickets: 2,
+      legalBalls: 120,
+      battingCard: [
+        {
+          playerId: starOriginal.id,
+          name: starOriginal.name,
+          role: starOriginal.role,
+          runs: 112,
+          balls: 58,
+          fours: 12,
+          sixes: 5,
+          out: false,
+          dismissal: 'not out',
+        },
+        {
+          playerId: fr.squad[1].player.id,
+          name: fr.squad[1].player.name,
+          role: fr.squad[1].player.role,
+          runs: 60,
+          balls: 40,
+          fours: 6,
+          sixes: 2,
+          out: true,
+          dismissal: 'b Opp',
+        },
+        {
+          playerId: coldPlayer.id,
+          name: coldPlayer.name,
+          role: coldPlayer.role,
+          runs: 2,
+          balls: 12,
+          fours: 0,
+          sixes: 0,
+          out: true,
+          dismissal: 'c Opp',
+        },
+      ],
+      bowlingCard: [],
+    },
+    innings2: {
+      battingFranchiseId: opp.id,
+      bowlingFranchiseId: fr.id,
+      runs: 165,
+      wickets: 6,
+      legalBalls: 120,
+      battingCard: [],
+      bowlingCard: [
+        {
+          playerId: fr.squad[3].player.id,
+          name: fr.squad[3].player.name,
+          role: fr.squad[3].player.role,
+          oversBalls: 24,
+          runsConceded: 24,
+          wickets: 4,
+          maidens: 1,
+        },
+        {
+          playerId: fr.squad[4].player.id,
+          name: fr.squad[4].player.name,
+          role: fr.squad[4].player.role,
+          oversBalls: 24,
+          runsConceded: 32,
+          wickets: 2,
+          maidens: 0,
+        },
+      ],
+    },
+  };
+  const fixtures = [mockFixture, { ...mockFixture, id: 'fx_legacy_2' }];
+
+  const ovrResult = applySeasonLivingOvrAndAudit(
+    [fr, opp],
+    fixtures,
+    fr.id,
+    1,
+  );
+  const updatedUser = ovrResult.franchises[0];
+  const updatedStar = updatedUser.squad.find((s) => s.player.id === starOriginal.id)!.player;
+  assert.equal(updatedStar.baseEraOvr, starBaseOvr);
+  assert.ok((updatedStar.currentFranchiseOVR ?? 0) > starBaseOvr);
+  assert.ok(Math.abs((updatedStar.currentFranchiseOVR ?? 0) - starBaseOvr) <= 7);
+  if (starBase2026 !== undefined) {
+    assert.equal(JSON.stringify(updatedStar.base2026Stats), starBase2026);
+  }
+  if (starYearly !== undefined) {
+    assert.equal(JSON.stringify(updatedStar.yearlyRatings), starYearly);
+  }
+
+  assert.ok(ovrResult.userAudit.biggestRiser, 'Audit must report Biggest Riser');
+  assert.ok(ovrResult.userAudit.unusedBenchAlert, 'Audit must report Unused Bench Alert');
+  assert.ok(
+    ovrResult.userAudit.allChanges.some((c) => c.playerId === benchPlayer.id && c.reason === 'BENCH_RUST'),
+    'Bench player with 0 appearances should receive BENCH_RUST penalty',
+  );
+
+  // Legacy Vault accumulation & Current Season vs All-Time toggle
+  const vaultY1 = buildOrUpdateLegacyVault(null, updatedUser, fixtures, 1, true);
+  const vaultY2 = buildOrUpdateLegacyVault(vaultY1, updatedUser, [mockFixture], 2, true);
+  const seasonView = computeLegacyVaultView(vaultY2, 'SEASON');
+  const allTimeView = computeLegacyVaultView(vaultY2, 'ALL_TIME');
+
+  assert.equal(vaultY2.seasonsTracked.length, 2);
+  assert.equal(seasonView.mostRuns?.runs, 112);
+  assert.equal(allTimeView.mostRuns?.runs, 336);
+  assert.ok(allTimeView.bestBattingPair, 'Expected best batting pair tracked');
+});
+
+test('Rulebook & Meme Lords Engine: 77 players, pool modes, Microsoft King +12% toss luck, Bash Boost & Save Slot 1 persistence', async () => {
+  const {
+    getMemePlayers,
+    getMemePlayerByIdOrName,
+    getMemeClassByName,
+    resolveTossWinProbability,
+  } = await import('./memePlayers');
+  const {
+    DEFAULT_ACTIVE_RULES,
+    normalizeActiveRules,
+  } = await import('./types');
+  const {
+    autoSaveToSlot1,
+    loadSavedSlot1ActiveRules,
+    loadSavedSlot1PlayerRatings,
+  } = await import('../utils/saveSlots');
+  const {
+    applyPlayerRatingsMap,
+    resolveLiveOvr,
+  } = await import('./franchiseSystemsEngine');
+
+  // 1. Complete 77-player Meme Roster integrity + zero fake past career stats
+  const memes = getMemePlayers();
+  assert.equal(memes.length, 77, 'Expected exactly 77 meme players');
+  for (const p of memes) {
+    assert.equal(p.isMemePlayer, true);
+    assert.ok(p.quote && p.quote.length > 0, `Missing quote for ${p.name}`);
+    assert.ok(p.ovr && p.ovr >= 65 && p.ovr <= 95, `Unexpected OVR for ${p.name}: ${p.ovr}`);
+    assert.equal(p.base2026Stats, undefined, `Meme player ${p.name} must not have base2026Stats`);
+    assert.equal(p.publicStats.matches, undefined, `Meme player ${p.name} must not have fake matches`);
+    assert.equal(p.publicStats.runs, undefined, `Meme player ${p.name} must not have fake runs`);
+    assert.equal(p.publicStats.wickets, undefined, `Meme player ${p.name} must not have fake wickets`);
+    assert.equal(p.publicStats.economy, undefined, `Meme player ${p.name} must not have fake economy`);
+    assert.equal(p.publicStats.average, undefined, `Meme player ${p.name} must not have fake average`);
+    assert.equal(p.publicStats.strikeRate, undefined, `Meme player ${p.name} must not have fake strikeRate`);
+  }
+  assert.equal(getMemePlayerByIdOrName('GodModi')?.ovr, 93);
+  assert.equal(getMemePlayerByIdOrName('Technoblade')?.ovr, 94);
+  assert.equal(getMemePlayerByIdOrName('Jethalal Gada')?.ovr, 95);
+  assert.equal(getMemePlayerByIdOrName('Thanos')?.ovr, 94);
+  assert.equal(getMemeClassByName('Dolly Chaiwala'), 'D');
+  assert.equal(getMemeClassByName('Chunaid Khan'), 'D');
+
+  // 2. Impact Player Rule default ON + legacy save migration + explicit OFF preserved
+  assert.equal(DEFAULT_ACTIVE_RULES.impactPlayer, true);
+  assert.equal(normalizeActiveRules(undefined, 'STANDARD').impactPlayer, true);
+  assert.equal(
+    normalizeActiveRules({ impactPlayer: false }, 'STANDARD').impactPlayer,
+    false,
+  );
+
+  // 3. ALL-MEME BLITZ restricted strictly to BLITZ mode
+  const blitzNormalized = normalizeActiveRules(
+    { impactPlayer: true, bashBoost: true, blazeOver: true, memeLordsEnabled: true, memePoolType: 'ALL_MEME_BLITZ' },
+    'BLITZ',
+  );
+  assert.equal(blitzNormalized.memePoolType, 'ALL_MEME_BLITZ');
+  assert.equal(blitzNormalized.impactPlayer, true);
+
+  const stdNormalized = normalizeActiveRules(
+    { impactPlayer: true, bashBoost: true, blazeOver: true, memeLordsEnabled: true, memePoolType: 'ALL_MEME_BLITZ' },
+    'STANDARD',
+  );
+  assert.equal(stdNormalized.memePoolType, 'MIXED');
+
+  // 4. Auction Pool Enforcement: OFF => 0 memes, ALL_MEME_BLITZ => 77/77 memes, MIXED => blends both
+  const baseCfg: RoomConfig = {
+    roomId: 'MEMETEST',
+    roomPin: '0000',
+    hostFranchiseName: 'Mumbai Indians',
+    totalTeams: 4,
+    botAllowance: 3,
+    mode: 'BLITZ',
+    selectedEras: ALL_ERAS,
+    matchesPerTeam: 2,
+    leagueRounds: 1,
+    rtmEnabled: false,
+    difficulty: 'PRO',
+  };
+
+  const offPool = buildSetWiseAuctionPool({
+    ...baseCfg,
+    activeRules: { impactPlayer: true, bashBoost: false, blazeOver: false, memeLordsEnabled: false, memePoolType: 'MIXED' },
+  });
+  assert.equal(offPool.filter((p) => p.isMemePlayer).length, 0);
+
+  const allMemePool = buildSetWiseAuctionPool({
+    ...baseCfg,
+    activeRules: blitzNormalized,
+  });
+  assert.equal(allMemePool.length, 77);
+  assert.equal(allMemePool.every((p) => p.isMemePlayer), true);
+
+  const allMemeDeck = buildDynamicBalancedDeck({
+    ...baseCfg,
+    activeRules: blitzNormalized,
+  }).deck;
+  assert.equal(allMemeDeck.length, 77);
+  assert.equal(allMemeDeck.every((p) => p.isMemePlayer), true);
+
+  const mixedPool = buildSetWiseAuctionPool({
+    ...baseCfg,
+    activeRules: { impactPlayer: true, bashBoost: true, blazeOver: false, memeLordsEnabled: true, memePoolType: 'MIXED' },
+  });
+  assert.equal(mixedPool.filter((p) => p.isMemePlayer).length, 77);
+  assert.ok(mixedPool.some((p) => !p.isMemePlayer), 'MIXED pool must include real players');
+
+  // 5. Microsoft King +12% Toss Luck perk
+  const franchises = createInitialFranchises(baseCfg);
+  const msKing = getMemePlayerByIdOrName('Microsoft King')!;
+  const boostedFranchise = {
+    ...franchises[0],
+    squad: [{ player: msKing, boughtPriceCr: msKing.basePriceCr }],
+  };
+  assert.ok(Math.abs(resolveTossWinProbability(boostedFranchise, franchises[1]) - 0.62) < 0.001);
+  assert.ok(Math.abs(resolveTossWinProbability(franchises[1], boostedFranchise) - 0.38) < 0.001);
+  assert.ok(Math.abs(resolveTossWinProbability(franchises[0], franchises[1]) - 0.5) < 0.001);
+
+  // 6. Bash Boost +1 Bonus Point in Standings
+  const bbTable = calculatePointsTable(franchises, [
+    {
+      id: 'bb_fx',
+      label: 'BB Match',
+      stage: 'LEAGUE',
+      homeFranchiseId: franchises[0].id,
+      awayFranchiseId: franchises[1].id,
+      completed: true,
+      winnerId: franchises[0].id,
+      bashBoostWinnerId: franchises[1].id,
+      resultSummary: 'Home won, Away earned Bash Boost',
+      innings1: {
+        battingFranchiseId: franchises[0].id,
+        bowlingFranchiseId: franchises[1].id,
+        runs: 150,
+        wickets: 5,
+        maxWickets: 10,
+        maxOvers: 20,
+        ballsBowled: 120,
+        battingCard: [],
+        bowlingCard: [],
+        events: [],
+      } as any,
+      innings2: {
+        battingFranchiseId: franchises[1].id,
+        bowlingFranchiseId: franchises[0].id,
+        runs: 145,
+        wickets: 7,
+        maxWickets: 10,
+        maxOvers: 20,
+        ballsBowled: 120,
+        battingCard: [],
+        bowlingCard: [],
+        events: [],
+      } as any,
+    },
+  ]);
+  const awayRow = bbTable.find((r) => r.franchiseId === franchises[1].id)!;
+  assert.equal(awayRow.bonusPoints, 1);
+  assert.equal(awayRow.points, 1);
+
+  // 7. Save Slot 1 persists & restores exact activeRules AND central playerRatings (incl. OVR drops)
+  const store: Record<string, string> = {};
+  const mockStorage = {
+    getItem: (k: string) => store[k] ?? null,
+    setItem: (k: string, v: string) => {
+      store[k] = v;
+    },
+  };
+  const jethalal = getMemePlayerByIdOrName('Jethalal Gada')!;
+  const ratingsMap: Record<string, number> = { [jethalal.id]: 93 };
+  assert.equal(resolveLiveOvr(jethalal, ratingsMap), 93, 'Live OVR map must override base 95 -> 93');
+  const syncedFr = applyPlayerRatingsMap(
+    [{ ...franchises[0], squad: [{ player: jethalal, boughtPriceCr: 2 }] }],
+    ratingsMap,
+  );
+  assert.equal(syncedFr[0].squad[0].player.currentFranchiseOVR, 93);
+
+  autoSaveToSlot1(
+    {
+      seasonId: 's_rules',
+      route: 'AUCTION',
+      career: {
+        careerId: 'c1',
+        currentYear: 1,
+        maxYears: 50,
+        phase: 'SEASON',
+        completedCycles: [],
+      },
+      config: { ...baseCfg, activeRules: blitzNormalized },
+      franchises: syncedFr,
+      playerRatings: ratingsMap,
+      userFranchiseId: franchises[0].id,
+      auction: null,
+      fixtures: [],
+      releasedPlayers: [],
+      incomingOffers: [],
+      activeFixtureId: null,
+      activeHomeLineup: null,
+      activeAwayLineup: null,
+    },
+    null,
+    mockStorage,
+  );
+  const restored = loadSavedSlot1ActiveRules(mockStorage) as any;
+  assert.deepEqual(restored, blitzNormalized);
+  const restoredRatings = loadSavedSlot1PlayerRatings(mockStorage);
+  assert.deepEqual(restoredRatings, ratingsMap);
+});
+
 

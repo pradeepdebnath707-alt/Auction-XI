@@ -15,6 +15,7 @@ export interface SaveSystemContextValue {
   registerLiveMatchProvider: (
     provider: (() => LiveMatchSnapshot) | null,
   ) => void;
+  returnToMainMenu: () => void;
 }
 
 const noop = () => {};
@@ -30,6 +31,7 @@ const DEFAULT_CONTEXT: SaveSystemContextValue = {
   loadFromSlot: noop,
   deleteSlot: noop,
   registerLiveMatchProvider: noop,
+  returnToMainMenu: noop,
 };
 
 export const SaveSystemContext =

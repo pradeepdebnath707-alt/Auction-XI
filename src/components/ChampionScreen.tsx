@@ -36,6 +36,7 @@ interface ChampionScreenProps {
   pointsTable: PointsRow[];
   userFranchiseShortCode: string;
   career?: CareerState | null;
+  onOpenLegacyVault?: () => void;
   onProceedToOffseason?: () => void;
   onReturnToSetup: () => void;
 }
@@ -53,6 +54,7 @@ export const ChampionScreen: React.FC<ChampionScreenProps> = ({
   pointsTable,
   userFranchiseShortCode,
   career = null,
+  onOpenLegacyVault,
   onProceedToOffseason,
   onReturnToSetup,
 }) => {
@@ -305,6 +307,21 @@ export const ChampionScreen: React.FC<ChampionScreenProps> = ({
             <Trophy className="h-4 w-4" />
             <span>League History</span>
           </button>
+
+          {onOpenLegacyVault && (
+            <button
+              type="button"
+              data-open-legacy-vault="true"
+              onClick={() => {
+                soundEngine.playButtonTouch();
+                onOpenLegacyVault();
+              }}
+              className="neu-card neu-press inline-flex min-h-[48px] items-center gap-2 rounded-xl border border-[#F5B82E]/55 bg-[#F5B82E]/12 px-6 py-2.5 text-sm font-extrabold text-[#FDE047] hover:border-[#FDE047] focus-visible:outline-2 focus-visible:outline-[#00E5FF]"
+            >
+              <Trophy className="h-4 w-4" />
+              <span>Legacy &amp; Records</span>
+            </button>
+          )}
         </div>
       </footer>
 

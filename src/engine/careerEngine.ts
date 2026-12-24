@@ -958,6 +958,18 @@ export function generateIncomingTradeOffers(
     });
   }
 
+  // Rare Player Trade Request Appeal (~28% chance per off-season)
+  if (offers.length > 0 && rng() < 0.28) {
+    const pickIdx = Math.min(offers.length - 1, Math.floor(rng() * offers.length));
+    const target = offers[pickIdx];
+    offers[pickIdx] = {
+      ...target,
+      isPlayerRequest: true,
+      appealText: `${target.requestedPlayerName} wants a fresh challenge and has requested a transfer to ${target.fromFranchiseName}.`,
+      rationale: `${target.requestedPlayerName} wants a fresh challenge and has requested a transfer to ${target.fromFranchiseName}.`,
+    };
+  }
+
   return offers;
 }
 
@@ -2051,6 +2063,75 @@ export function buildMiniAuctionState(
  * resets purses to startingPurse - retainedCost, triggers Standard Mode +2 expansion (6 -> 8 -> 10),
  * injects fresh mode-scaled Rank C rookies, and generates a brand-new full Mega Auction pool.
  */
+/**
+ * Builds an exact Mega Auction candidate pool split 60% Returning / Released League Veterans
+ * and 40% Fresh New Additions (rookies + unretained alternate prospects), prioritizing Indian players.
+ */
+export function buildMegaAuction60_40Pool(params: {
+  returningPool: Player[];
+  newPool: Player[];
+  targetSize: number;
+  rng?: () => number;
+}): {
+  pool: Player[];
+  returningCount: number;
+  newCount: number;
+  targetSize: number;
+} {
+  const { returningPool, newPool, targetSize, rng = Math.random } = params;
+  const targetReturning = Math.round(targetSize * 0.6);
+  const targetNew = Math.max(0, targetSize - targetReturning);
+
+  const pickIndianFirst = (list: Player[], need: number, used: Set<string>): Player[] => {
+    const available = list.filter((p) => !used.has(p.id));
+    const ind = shuffleArr(available.filter((p) => !p.isOverseas), rng);
+    const ovs = shuffleArr(available.filter((p) => p.isOverseas), rng);
+    const wantInd = Math.min(ind.length, Math.round(need * 0.75));
+    const picked: Player[] = [];
+    for (const p of ind.slice(0, wantInd)) {
+      if (picked.length >= need) break;
+      used.add(p.id);
+      picked.push(p);
+    }
+    for (const p of ovs) {
+      if (picked.length >= need) break;
+      if (used.has(p.id)) continue;
+      used.add(p.id);
+      picked.push(p);
+    }
+    for (const p of ind.slice(wantInd)) {
+      if (picked.length >= need) break;
+      if (used.has(p.id)) continue;
+      used.add(p.id);
+      picked.push(p);
+    }
+    return picked;
+  };
+
+  const used = new Set<string>();
+  const retPicked = pickIndianFirst(returningPool, targetReturning, used);
+  const newPicked = pickIndianFirst(newPool, targetNew, used);
+
+  // Backfill if one bucket ran short so total stays exact
+  const deficit = targetSize - (retPicked.length + newPicked.length);
+  if (deficit > 0) {
+    const extraFromRet = pickIndianFirst(returningPool, deficit, used);
+    retPicked.push(...extraFromRet);
+  }
+  const deficit2 = targetSize - (retPicked.length + newPicked.length);
+  if (deficit2 > 0) {
+    const extraFromNew = pickIndianFirst(newPool, deficit2, used);
+    newPicked.push(...extraFromNew);
+  }
+
+  return {
+    pool: [...retPicked, ...newPicked],
+    returningCount: retPicked.length,
+    newCount: newPicked.length,
+    targetSize,
+  };
+}
+
 export function buildMegaAuctionRetentionState(params: {
   franchises: Franchise[];
   userFranchiseId: string;
@@ -2065,6 +2146,11 @@ export function buildMegaAuctionRetentionState(params: {
   error: string | null;
   expandedConfig?: RoomConfig;
   expansionAddedNames?: string[];
+  megaPoolBreakdown?: {
+    returningCount: number;
+    newCount: number;
+    targetSize: number;
+  };
 } {
   const {
     franchises,
@@ -2216,12 +2302,25 @@ export function buildMegaAuctionRetentionState(params: {
     }
   }
 
-  // Build fresh candidate pool excluding retained players + fresh seasonal Rank C rookie batch
-  const allCurated = loadCuratedPlayers().filter((p) => !allRetainedIds.has(p.id));
+  // Identify prior-season league players (for 60% Returning / 40% New split)
+  const priorLeagueIds = new Set<string>();
+  const protectedCaptainIds = new Set<string>();
+  for (const f of franchises) {
+    if (f.captainId && allRetainedIds.has(f.captainId)) {
+      protectedCaptainIds.add(f.captainId);
+    }
+    for (const s of f.squad) {
+      priorLeagueIds.add(s.player.id);
+    }
+  }
+  const excludedIds = new Set<string>([...allRetainedIds, ...protectedCaptainIds]);
+
+  // Build fresh candidate pool excluding retained/captains + fresh seasonal Rank C rookie batch
+  const allCurated = loadCuratedPlayers().filter((p) => !excludedIds.has(p.id));
   const eraFiltered = filterAndDeduplicatePlayers(config.selectedEras, allCurated);
   const freshRookies = generateSeasonalRookieBatch(
     config.mode,
-    allRetainedIds,
+    excludedIds,
     currentYear + 1,
     rng,
   );
@@ -2230,22 +2329,51 @@ export function buildMegaAuctionRetentionState(params: {
       ? eraFiltered
       : allCurated;
 
-  const candidatePool = [...basePool, ...freshRookies];
+  const returningCandidates = basePool.filter((p) => priorLeagueIds.has(p.id));
+  const newCandidates = [
+    ...freshRookies,
+    ...basePool.filter((p) => !priorLeagueIds.has(p.id)),
+  ];
 
-  // Strict cap for BALANCED_SHUFFLE Mega Auction: (squadSize * totalTeams) + 10 (never dump 374 players!)
+  // Strict cap for BALANCED_SHUFFLE Mega Auction: (squadSize * totalTeams) + 10 (60% Returning / 40% New preference)
+  const targetMegaSize =
+    mode.maxSquadSize * expandedConfig.totalTeams + 10;
+  const split60_40 = buildMegaAuction60_40Pool({
+    returningPool: returningCandidates,
+    newPool: newCandidates,
+    targetSize: Math.min(targetMegaSize, returningCandidates.length + newCandidates.length),
+    rng,
+  });
+
+  // Keep role-rich overflow candidates after the 60/40 slice so BALANCED_SHUFFLE never falls short of role quotas
+  const splitIds = new Set(split60_40.pool.map((p) => p.id));
+  const overflowPool = [
+    ...returningCandidates.filter((p) => !splitIds.has(p.id)),
+    ...newCandidates.filter((p) => !splitIds.has(p.id)),
+  ];
+  const fullRolePool = [...split60_40.pool, ...overflowPool];
+
   const balancedResult =
     deckMode === 'BALANCED_SHUFFLE'
       ? buildDynamicBalancedDeck(
           expandedConfig,
           expandedConfig.shuffleDeckConfig,
           rng,
-          candidatePool,
+          fullRolePool,
         )
       : null;
 
   const finalPool = balancedResult
     ? balancedResult.deck
-    : shuffleArr(candidatePool, rng);
+    : shuffleArr(
+        split60_40.pool.length >= mode.minSquadSize * nextFranchises.length
+          ? split60_40.pool
+          : fullRolePool,
+        rng,
+      );
+
+  const returningCountFinal = finalPool.filter((p) => priorLeagueIds.has(p.id)).length;
+  const newCountFinal = finalPool.length - returningCountFinal;
 
   const auctionState: AuctionState = {
     deckMode,
@@ -2271,6 +2399,11 @@ export function buildMegaAuctionRetentionState(params: {
     error: null,
     expandedConfig,
     expansionAddedNames,
+    megaPoolBreakdown: {
+      returningCount: returningCountFinal,
+      newCount: newCountFinal,
+      targetSize: targetMegaSize,
+    },
   };
 }
 

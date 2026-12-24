@@ -17,10 +17,12 @@ import {
   BowlingLine,
   DeliveryType,
   DifficultyLevel,
+  FixtureStage,
   Franchise,
   GameModeSpec,
   InningsState,
   ManOfTheMatchAward,
+  MatchFixture,
   MatchLineup,
   OverSummary,
   PitchProfile,
@@ -1152,6 +1154,44 @@ export interface InteractiveBallOptions {
   overrideOutcome?: DeliveryOutcome;
   dismissalTextOverride?: string;
   skipWideCheck?: boolean;
+  forceNoBall?: boolean;
+  speedZone?: 'SLOW' | 'OPTIMAL' | 'OVERCOOK';
+  fixtureStage?: FixtureStage;
+}
+
+export function isKnockoutStage(stage?: FixtureStage): boolean {
+  return (
+    stage === 'QUALIFIER_1' ||
+    stage === 'ELIMINATOR' ||
+    stage === 'QUALIFIER_2' ||
+    stage === 'FINAL'
+  );
+}
+
+export function computeNoBallProbability(
+  bowler: Player | undefined,
+  interactive?: InteractiveBallOptions,
+): number {
+  if (interactive?.forceNoBall) return 1;
+  if (interactive?.skipWideCheck || interactive?.overrideOutcome) return 0;
+  const isSpin = bowler?.bowlingStyle === 'SPIN';
+  if (isSpin) {
+    // Rare spinner front-foot fault (~0.9%)
+    return 0.009;
+  }
+  // Fast bowler overstepping / high full-toss risk
+  let prob = 0.022;
+  if (interactive?.speedZone === 'OVERCOOK') {
+    prob += 0.098; // Pushing speedometer into red zone strongly spikes overstepping!
+  }
+  if (
+    interactive?.deliveryType === 'YORKER' ||
+    interactive?.deliveryType === 'BOUNCER'
+  ) {
+    prob += 0.032; // High full-toss / waist-high bouncer risk
+  }
+  const eCtrl = bowler?.hiddenEngine.economyControl ?? 0.65;
+  return Math.max(0.008, Math.min(0.18, prob - (eCtrl - 0.65) * 0.018));
 }
 
 export function canBatterUseSuperHit(
@@ -1168,6 +1208,7 @@ export function canBatterUseSuperHit(
 
 export interface InteractiveDeliveryPreview {
   isWide: boolean;
+  isNoBall?: boolean;
   outcome: DeliveryOutcome;
 }
 
@@ -1189,13 +1230,17 @@ export function previewInteractiveDeliveryResolution(
   const bowler = getPlayerById(bowlingFranchise, bowlerLine.playerId);
 
   const eCtrl = bowler?.hiddenEngine.economyControl ?? 0.65;
-  const wideProb = interactive?.skipWideCheck
+  const wideProb = interactive?.skipWideCheck || interactive?.forceNoBall
     ? 0
     : Math.max(0.012, 0.036 - eCtrl * 0.02);
+  const noBallProb = computeNoBallProbability(bowler, interactive);
   const roll = rng();
 
+  if (interactive?.forceNoBall || (roll >= wideProb && roll < wideProb + noBallProb)) {
+    return { isWide: false, isNoBall: true, outcome: '1' };
+  }
   if (roll < wideProb) {
-    return { isWide: true, outcome: '1' };
+    return { isWide: true, isNoBall: false, outcome: '1' };
   }
 
   let partnershipRuns = 0;
@@ -1290,8 +1335,9 @@ export function previewInteractiveDeliveryResolution(
     publicStats: { matches: 20, wickets: 15, economy: 8.5 },
   };
 
+  const nonExtraBase = Math.min(0.95, wideProb + noBallProb);
   const adjRoll =
-    wideProb > 0 ? Math.max(0, (roll - wideProb) / (1 - wideProb)) : roll;
+    nonExtraBase > 0 ? Math.max(0, (roll - nonExtraBase) / (1 - nonExtraBase)) : roll;
   const resolution = resolveDelivery(
     resolvedStriker,
     resolvedBowler,
@@ -1299,9 +1345,16 @@ export function previewInteractiveDeliveryResolution(
     () => adjRoll,
   );
 
+  let finalOutcome = resolution.outcome;
+  // Lock out bowler dismissals on Free Hit deliveries (only run-out allowed later)
+  if (innings.freeHitActive && finalOutcome === 'W') {
+    finalOutcome = adjRoll > 0.55 ? '1' : '0';
+  }
+
   return {
     isWide: false,
-    outcome: resolution.outcome,
+    isNoBall: false,
+    outcome: finalOutcome,
   };
 }
 
@@ -1325,7 +1378,7 @@ export function simulateNextBall(
 
   const startingFreshOver =
     innings.ballsBowled % 6 === 0 &&
-    !innings.currentOverBalls.some((b) => b === 'WD');
+    !innings.currentOverBalls.some((b) => b === 'WD' || b === 'NB');
 
   let next: InningsState = {
     ...innings,
@@ -1429,22 +1482,33 @@ export function simulateNextBall(
       ? innings.partnershipBalls
       : inferredPartnershipBalls;
 
-  const wideProb = interactive?.skipWideCheck || interactive?.overrideOutcome
+  const wideProb = interactive?.skipWideCheck || interactive?.overrideOutcome || interactive?.forceNoBall
     ? 0
     : Math.max(0.012, 0.036 - eCtrl * 0.02);
+  const noBallProb = computeNoBallProbability(bowler, interactive);
   const roll = rng();
 
-  if (roll < wideProb) {
+  if (interactive?.forceNoBall || (roll >= wideProb && roll < wideProb + noBallProb)) {
+    const isPace = bowler?.bowlingStyle !== 'SPIN';
+    const nbReason =
+      interactive?.speedZone === 'OVERCOOK'
+        ? 'overstepped pushing max pace'
+        : isPace && interactive?.deliveryType === 'BOUNCER'
+          ? 'high full-toss / waist-height fault'
+          : isPace
+            ? 'front-foot overstep'
+            : 'rare spinner front-foot fault';
     next.runs += 1;
     bowlerLine.runsConceded += 1;
     next.currentOverRuns += 1;
-    next.currentOverBalls.push('WD');
+    next.currentOverBalls.push('NB');
     next.partnershipRuns = prevPartnershipRuns + 1;
     next.partnershipBalls = prevPartnershipBalls;
+    next.freeHitActive = true;
 
     const overDisplay = Math.floor(next.ballsBowled / 6);
     const ballInOver = (next.ballsBowled % 6) + 1;
-    const commentary = `WIDE! ${bowlerLine.name} strays down the leg side, 1 extra run.`;
+    const commentary = `NO BALL! ${bowlerLine.name} (${nbReason}) — +1 extra run & FREE HIT next ball!`;
 
     const event: BallOutcomeEvent = {
       innings: inningsNumber,
@@ -1455,6 +1519,42 @@ export function simulateNextBall(
       isBoundaryFour: false,
       isBoundarySix: false,
       isExtra: true,
+      isNoBall: true,
+      isFreeHit: true,
+      commentary: impactTriggeredText
+        ? `${impactTriggeredText} — ${commentary}`
+        : commentary,
+      batterName: strikerLine.name,
+      bowlerName: bowlerLine.name,
+      impactTriggeredText,
+    };
+    next.events = [event, ...next.events].slice(0, 120);
+    return next;
+  }
+
+  if (roll < wideProb) {
+    next.runs += 1;
+    bowlerLine.runsConceded += 1;
+    next.currentOverRuns += 1;
+    next.currentOverBalls.push('WD');
+    next.partnershipRuns = prevPartnershipRuns + 1;
+    next.partnershipBalls = prevPartnershipBalls;
+    // Note: freeHitActive stays true if the Free Hit ball itself was a Wide!
+
+    const overDisplay = Math.floor(next.ballsBowled / 6);
+    const ballInOver = (next.ballsBowled % 6) + 1;
+    const commentary = `WIDE! ${bowlerLine.name} strays down the leg side, 1 extra run.${next.freeHitActive ? ' FREE HIT remains!' : ''}`;
+
+    const event: BallOutcomeEvent = {
+      innings: inningsNumber,
+      overNumber: overDisplay,
+      ballInOver,
+      runs: 1,
+      isWicket: false,
+      isBoundaryFour: false,
+      isBoundarySix: false,
+      isExtra: true,
+      isFreeHit: Boolean(next.freeHitActive),
       commentary: impactTriggeredText
         ? `${impactTriggeredText} — ${commentary}`
         : commentary,
@@ -1556,7 +1656,10 @@ export function simulateNextBall(
     publicStats: { matches: 20, wickets: 15, economy: 8.5 },
   };
 
-  const adjRoll = Math.max(0, (roll - wideProb) / (1 - wideProb));
+  const wasFreeHit = Boolean(next.freeHitActive);
+  const nonExtraBase = Math.min(0.95, wideProb + noBallProb);
+  const adjRoll =
+    nonExtraBase > 0 ? Math.max(0, (roll - nonExtraBase) / (1 - nonExtraBase)) : roll;
   const resolution = resolveDelivery(
     resolvedStriker,
     resolvedBowler,
@@ -1564,8 +1667,44 @@ export function simulateNextBall(
     () => adjRoll,
   );
 
-  const effectiveOutcome: DeliveryOutcome =
+  let effectiveOutcome: DeliveryOutcome =
     interactive?.overrideOutcome ?? resolution.outcome;
+
+  // High-thrill Knockout & Final close-finish clutch tie tension:
+  // When within 2-4 runs entering the final 2 balls, clutch yorker/fielding variance
+  // increases dramatic Super Over ties relative to league matches.
+  if (
+    !interactive?.overrideOutcome &&
+    inningsNumber === 2 &&
+    targetRuns !== null &&
+    isKnockoutStage(interactive?.fixtureStage) &&
+    ballsRemaining <= 2
+  ) {
+    const runsNeededNow = targetRuns - next.runs; // runs needed to WIN (runsNeededNow - 1 to TIE)
+    const runsToTie = runsNeededNow - 1;
+    if (runsToTie >= 0 && runsToTie <= 4) {
+      const clutchRoll = rng();
+      if (ballsRemaining === 1 && runsToTie <= 4 && clutchRoll < 0.36) {
+        effectiveOutcome = String(runsToTie) as DeliveryOutcome;
+      } else if (ballsRemaining === 2 && runsToTie >= 1 && runsToTie <= 4 && clutchRoll < 0.24) {
+        const half = Math.max(0, Math.min(2, Math.floor(runsToTie / 2)));
+        effectiveOutcome = String(half) as DeliveryOutcome;
+      }
+    }
+  }
+
+  // Free Hit rule: lock out all bowler dismissals (only Run-Out remains valid!)
+  const customDismissalPre = interactive?.dismissalTextOverride;
+  const isCustomRunOut = Boolean(customDismissalPre?.toLowerCase().includes('run out'));
+  let savedByFreeHit = false;
+  if (wasFreeHit && effectiveOutcome === 'W' && !isCustomRunOut) {
+    savedByFreeHit = true;
+    effectiveOutcome = adjRoll > 0.45 ? '1' : '0';
+  }
+  // Free Hit loft/confidence bonus on non-override legal hits
+  if (wasFreeHit && !interactive?.overrideOutcome && effectiveOutcome === '0' && resolvedShotIntent === 'SIX' && adjRoll > 0.52) {
+    effectiveOutcome = '4';
+  }
 
   let runs = 0;
   let isWicket = false;
@@ -1658,6 +1797,11 @@ export function simulateNextBall(
     strikerLine.balls += 1;
     commentary = `${runs} run${runs > 1 ? 's' : ''}. ${strikerLine.name} rotates strike against ${bowlerLine.name}.`;
   }
+  if (savedByFreeHit) {
+    commentary = `SAVED BY FREE HIT! ${bowlerLine.name} cannot dismiss ${strikerLine.name} (only run-out valid). ${runs > 0 ? `+${runs} run.` : 'Dot ball.'}`;
+  }
+  // Consume Free Hit cleanly after a legal ball is bowled
+  next.freeHitActive = false;
 
   // Track striker Set / Confidence Meter & boundaries for Super Hit unlock
   if (!isWicket) {
@@ -1769,6 +1913,7 @@ export function simulateNextBall(
     isBoundaryFour: isFour,
     isBoundarySix: isSix,
     isExtra: false,
+    isFreeHit: wasFreeHit,
     commentary: impactTriggeredText
       ? `${impactTriggeredText} — ${commentary}`
       : commentary,
@@ -1792,6 +1937,7 @@ export function simulateFullInnings(
   pitch?: PitchProfile,
   difficulty: DifficultyLevel = 'NORMAL',
   userFranchiseId?: string | null,
+  fixtureStage?: FixtureStage,
 ): InningsState {
   let curr = innings;
   while (!isInningsComplete(curr, targetRuns)) {
@@ -1807,6 +1953,7 @@ export function simulateFullInnings(
       pitch,
       difficulty,
       userFranchiseId,
+      fixtureStage ? { fixtureStage } : undefined,
     );
   }
   return curr;
@@ -2718,5 +2865,91 @@ export function computeInningsWormPoints(
 
   return points;
 }
+
+export interface BatterVsBowlerH2H {
+  runs: number;
+  balls: number;
+  wickets: number;
+  fours: number;
+  sixes: number;
+  label: string;
+}
+
+export function computeBatterVsBowlerH2H(
+  inningsList: Array<InningsState | null | undefined>,
+  batterId?: string | null,
+  bowlerId?: string | null,
+): BatterVsBowlerH2H {
+  let runs = 0;
+  let balls = 0;
+  let wickets = 0;
+  let fours = 0;
+  let sixes = 0;
+
+  if (batterId && bowlerId) {
+    for (const inn of inningsList) {
+      if (!inn) continue;
+      const batterName = inn.battingCard.find((b) => b.playerId === batterId)?.name;
+      const bowlerName = inn.bowlingCard.find((bw) => bw.playerId === bowlerId)?.name;
+      if (!batterName || !bowlerName) continue;
+      for (const ev of inn.events) {
+        if (ev.batterName === batterName && ev.bowlerName === bowlerName) {
+          if (!ev.isExtra) balls += 1;
+          runs += ev.runs;
+          if (ev.isBoundaryFour) fours += 1;
+          if (ev.isBoundarySix) sixes += 1;
+          if (ev.isWicket) wickets += 1;
+        }
+      }
+    }
+  }
+
+  return {
+    runs,
+    balls,
+    wickets,
+    fours,
+    sixes,
+    label: `H2H: ${runs}(${balls}) • ${wickets} Wkt`,
+  };
+}
+
+export interface FranchiseSeasonH2H {
+  played: number;
+  teamAWins: number;
+  teamBWins: number;
+  label: string;
+}
+
+export function computeFranchiseSeasonH2H(
+  fixtures: MatchFixture[],
+  teamAId: string,
+  teamACode: string,
+  teamBId: string,
+  teamBCode: string,
+): FranchiseSeasonH2H {
+  let played = 0;
+  let teamAWins = 0;
+  let teamBWins = 0;
+
+  for (const fx of fixtures) {
+    if (!fx.completed) continue;
+    const matchPair =
+      (fx.homeFranchiseId === teamAId && fx.awayFranchiseId === teamBId) ||
+      (fx.homeFranchiseId === teamBId && fx.awayFranchiseId === teamAId);
+    if (!matchPair) continue;
+    played += 1;
+    if (fx.winnerId === teamAId) teamAWins += 1;
+    else if (fx.winnerId === teamBId) teamBWins += 1;
+  }
+
+  return {
+    played,
+    teamAWins,
+    teamBWins,
+    label: `${teamACode} ${teamAWins}–${teamBWins} ${teamBCode}`,
+  };
+}
+
 
 

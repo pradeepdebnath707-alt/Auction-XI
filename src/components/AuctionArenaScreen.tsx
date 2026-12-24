@@ -78,6 +78,14 @@ interface AuctionArenaScreenProps {
 
 type SetPreviewFilter = 'ALL' | 'UPCOMING' | 'SOLD' | 'UNSOLD';
 
+function formatCompactPurseCr(valueCr: number): string {
+  const safe = Number.isFinite(valueCr) ? Math.max(0, valueCr) : 0;
+  if (safe >= 10) return `₹${safe.toFixed(1)} Cr`;
+  if (safe % 1 === 0) return `₹${safe.toFixed(1)} Cr`;
+  if (Math.round(safe * 10) === safe * 10) return `₹${safe.toFixed(1)} Cr`;
+  return `₹${safe.toFixed(2)} Cr`;
+}
+
 interface LotOutcomeOverlay {
   id: number;
   sold: boolean;
@@ -697,17 +705,32 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
                   return (
                     <li
                       key={s.player.id}
-                      className="neu-inset flex items-center justify-between gap-2 px-3 py-2"
+                      className="neu-inset px-3 py-2 space-y-1"
                     >
-                      <span className="truncate text-slate-100 font-semibold">
-                        <span className="mr-1.5" aria-hidden="true">
-                          {country.flag}
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate text-slate-100 font-semibold">
+                          <span className="mr-1.5" aria-hidden="true">
+                            {country.flag}
+                          </span>
+                          {s.player.name}
                         </span>
-                        {s.player.name}
-                      </span>
-                      <span className="font-mono-num font-bold text-[#F5B82E] shrink-0">
-                        {formatCr(s.boughtPriceCr)}
-                      </span>
+                        <span className="font-mono-num font-bold text-[#F5B82E] shrink-0">
+                          {formatCr(s.boughtPriceCr)}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <RankOvrPill player={s.player} compact />
+                        {s.player.isMemePlayer && s.player.memeSpecialty && (
+                          <span className="text-[10px] font-semibold text-purple-200 truncate">
+                            {s.player.memeSpecialty}
+                          </span>
+                        )}
+                      </div>
+                      {s.player.isMemePlayer && s.player.quote && (
+                        <p className="text-[10px] italic text-purple-200/85 line-clamp-2 leading-snug">
+                          &ldquo;{s.player.quote}&rdquo;
+                        </p>
+                      )}
                     </li>
                   );
                 })}
@@ -1032,22 +1055,22 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
           }
         />
 
-        <div className="flex-1 min-h-0 overflow-y-auto neu-scroll px-4 py-4 sm:px-8">
+        <div className="flex-1 min-h-0 overflow-y-auto neu-scroll px-2.5 py-2 sm:px-6 lg:px-8 lg:py-4">
           {dockTab === 'SQUAD' ? (
             renderPrivateSquadPanel()
           ) : (
-            <div className="mx-auto max-w-[1240px] space-y-4">
+            <div className="mx-auto max-w-[1240px] space-y-2 lg:space-y-4">
               {/* Set Banner & Strategy Strip */}
-              <div className="neu-card p-4 sm:p-5 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <h1 className="font-display text-2xl sm:text-4xl font-extrabold tracking-wide gold-metallic-text">
+              <div className="neu-card p-2.5 sm:p-3 lg:p-5 space-y-1.5 lg:space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 lg:gap-3">
+                  <div className="min-w-0">
+                    <h1 className="font-display text-lg sm:text-2xl lg:text-4xl font-extrabold tracking-wide gold-metallic-text leading-tight">
                       {auction.activeSet === 'BALANCED_SHUFFLE'
                         ? `BALANCED SHUFFLE DECK (${auction.pool.length})`
                         : activeSetInfo.title}
                     </h1>
                     {auction.activeSet === 'BALANCED_SHUFFLE' && auction.balancedDeckSpec && (
-                      <p className="font-mono-num text-xs text-slate-300 mt-0.5">
+                      <p className="font-mono-num text-[10px] lg:text-xs text-slate-300 leading-tight mt-0.5">
                         {auction.balancedDeckSpec.wkCount} WK · {auction.balancedDeckSpec.batCount} BAT · {auction.balancedDeckSpec.allCount} ALL · {auction.balancedDeckSpec.paceCount} PACE · {auction.balancedDeckSpec.spinCount} SPIN
                       </p>
                     )}
@@ -1087,8 +1110,8 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
                 </div>
 
                 {/* Strategy Inset Strip */}
-                <div className="neu-inset flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 text-xs">
-                  <div className="flex flex-wrap items-center gap-4">
+                <div className="neu-inset flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-2.5 py-1.5 lg:px-4 lg:py-2.5 text-[10.5px] lg:text-xs">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 lg:gap-4">
                     <span>
                       Franchise:{' '}
                       <strong className="text-white">{userFranchise.name}</strong>
@@ -1130,71 +1153,106 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
                 </div>
               </div>
 
-              {/* Neumorphic Player Cards Grid */}
-              <section aria-label="Upcoming Auction Set Players">
+              {/* Compact Pre-Auction Horizontal Table (36px rows) */}
+              <section
+                aria-label="Upcoming Auction Set Players"
+                className="neu-card overflow-hidden pb-14"
+              >
                 {filteredCards.length === 0 ? (
-                  <div className="neu-card p-8 text-center text-sm text-slate-400">
+                  <div className="p-6 text-center text-sm text-slate-400">
                     No {setFilter.toLowerCase()} players in this set yet.
                   </div>
                 ) : (
-                  <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-3">
-                    {filteredCards.map((entry, idx) => {
-                      const p = entry.player;
-                      const roleTag = getDisplayRoleTag(p.role, p.bowlingStyle);
-                      return (
-                        <article
-                          key={`${entry.kind}-${p.id}-${idx}`}
-                          className={`p-4 space-y-2.5 ${
-                            entry.kind === 'SOLD'
-                              ? 'neu-card-gold'
-                              : entry.kind === 'UPCOMING'
-                                ? 'neu-card'
-                                : 'neu-card opacity-75'
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span
-                                className={`rounded-md border px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider ${roleTag.bgClass} ${roleTag.textClass} ${roleTag.borderClass}`}
-                              >
-                                {roleTag.label}
-                              </span>
-                              {entry.kind === 'SOLD' && (
-                                <span
-                                  className="rounded-md px-2 py-0.5 text-[10px] font-extrabold text-white"
-                                  style={{
-                                    backgroundColor:
-                                      entry.franchiseAccentHex ?? '#16A34A',
-                                  }}
-                                >
-                                  SOLD · {entry.franchiseShortCode}
-                                </span>
-                              )}
-                              {entry.kind === 'UNSOLD' && (
-                                <span className="rounded-md border border-rose-500/40 bg-rose-950/50 px-2 py-0.5 text-[10px] font-extrabold text-rose-300">
-                                  UNSOLD
-                                </span>
-                              )}
-                            </div>
-
-                            <span className="font-mono-num text-sm font-extrabold text-[#F5B82E] shrink-0">
-                              {formatCr(
+                  <div className="overflow-x-auto neu-scroll">
+                    <table
+                      data-pre-auction-table="true"
+                      className="w-full text-left border-collapse text-xs"
+                    >
+                      <thead>
+                        <tr className="border-b border-blue-400/20 bg-[#0D152B]/95 text-[10px] font-extrabold uppercase tracking-wider text-sky-200">
+                          <th className="py-2 pl-3 pr-2 w-8 text-slate-400">#</th>
+                          <th className="py-2 px-2.5">Name</th>
+                          <th className="py-2 px-2.5">Country</th>
+                          <th className="py-2 px-2.5">Role</th>
+                          <th className="py-2 px-2.5">Rank • OVR</th>
+                          <th className="py-2 pl-2.5 pr-3 text-right">Base Price</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-white/[0.06]">
+                        {filteredCards.map((entry, idx) => {
+                          const p = entry.player;
+                          const roleTag = getDisplayRoleTag(p.role, p.bowlingStyle);
+                          const country = getCountryDisplay(p.nationality);
+                          const tier = p.rank ?? p.rankTier ?? 'C';
+                          const ovr = p.ovr ?? 70;
+                          return (
+                            <tr
+                              key={`${entry.kind}-${p.id}-${idx}`}
+                              data-pre-auction-row="true"
+                              className={`h-[36px] transition-colors ${
                                 entry.kind === 'SOLD'
-                                  ? entry.priceCr
-                                  : p.basePriceCr,
-                              )}
-                            </span>
-                          </div>
-
-                          <div className="space-y-1">
-                            <RankOvrPill player={p} compact />
-                            <h3 className="font-display text-xl font-bold text-white leading-tight truncate">
-                              {p.name}
-                            </h3>
-                          </div>
-                        </article>
-                      );
-                    })}
+                                  ? 'bg-[#2B1D12]/55'
+                                  : entry.kind === 'UNSOLD'
+                                    ? 'opacity-65 bg-[#090D1A]/60'
+                                    : 'hover:bg-white/[0.04]'
+                              }`}
+                            >
+                              <td className="px-2.5 py-1 pl-3 font-mono-num text-[10px] text-slate-500">
+                                {idx + 1}
+                              </td>
+                              <td className="px-2.5 py-1 font-display text-[13px] font-bold text-white whitespace-nowrap">
+                                <div className="inline-flex items-center gap-2">
+                                  <span>{p.name}</span>
+                                  {entry.kind === 'SOLD' && (
+                                    <span
+                                      className="rounded px-1.5 py-0.5 font-sans text-[9px] font-extrabold text-white"
+                                      style={{
+                                        backgroundColor:
+                                          entry.franchiseAccentHex ?? '#16A34A',
+                                      }}
+                                    >
+                                      SOLD · {entry.franchiseShortCode}
+                                    </span>
+                                  )}
+                                  {entry.kind === 'UNSOLD' && (
+                                    <span className="rounded border border-rose-500/40 bg-rose-950/60 px-1.5 py-0.5 font-sans text-[9px] font-extrabold text-rose-300">
+                                      UNSOLD
+                                    </span>
+                                  )}
+                                </div>
+                              </td>
+                              <td className="px-2.5 py-1 font-mono-num text-[11px] font-semibold text-slate-200 whitespace-nowrap">
+                                {country.code}
+                                {p.isOverseas && (
+                                  <span className="ml-1 text-[9px] font-bold text-[#00E5FF]">
+                                    OVS
+                                  </span>
+                                )}
+                              </td>
+                              <td className="px-2.5 py-1 whitespace-nowrap">
+                                <span
+                                  className={`rounded border px-1.5 py-0.5 text-[9.5px] font-extrabold uppercase tracking-wider ${roleTag.bgClass} ${roleTag.textClass} ${roleTag.borderClass}`}
+                                >
+                                  {roleTag.label}
+                                </span>
+                              </td>
+                              <td className="px-2.5 py-1 whitespace-nowrap">
+                                <span className="font-mono-num text-[11px] font-extrabold text-[#FDE047]">
+                                  {tier} • {ovr}
+                                </span>
+                              </td>
+                              <td className="px-2.5 py-1 pr-3 text-right font-mono-num text-[12px] font-extrabold text-[#F5B82E] whitespace-nowrap">
+                                {formatCr(
+                                  entry.kind === 'SOLD'
+                                    ? entry.priceCr
+                                    : p.basePriceCr,
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
                   </div>
                 )}
               </section>
@@ -1202,19 +1260,18 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
           )}
         </div>
 
-        {/* Pinned Thumb-Zone Action Bar */}
-        <div className="shrink-0 border-t border-white/[0.08] bg-[#0B1020]/95 backdrop-blur-md px-4 py-2.5 sm:px-8">
-          <div className="mx-auto max-w-[1240px] flex items-center justify-end">
-            <button
-              type="button"
-              onClick={handleBeginSetBidding}
-              className="gold-metallic-btn neu-press w-full sm:w-auto sm:min-w-[280px] min-h-[46px] inline-flex items-center justify-center gap-2 rounded-xl px-6 py-2.5 text-sm font-extrabold whitespace-nowrap"
-            >
-              <Play className="h-4 w-4 fill-current" />
-              <span>Begin Set Bidding ({previewPlayers.length})</span>
-            </button>
-          </div>
-        </div>
+        {/* Floating Compact Pill Button (No full-width empty strip) */}
+        {dockTab !== 'SQUAD' && (
+          <button
+            type="button"
+            onClick={handleBeginSetBidding}
+            data-begin-set-bidding="true"
+            className="gold-metallic-btn neu-press fixed right-4 sm:right-6 bottom-[62px] z-30 w-fit inline-flex items-center justify-center gap-2 rounded-full px-5 py-2 text-xs sm:text-sm font-extrabold shadow-[0_8px_28px_rgba(245,184,46,0.48),0_2px_10px_rgba(0,0,0,0.85)] whitespace-nowrap"
+          >
+            <Play className="h-3.5 w-3.5 fill-current" />
+            <span>Begin Set Bidding ({previewPlayers.length})</span>
+          </button>
+        )}
 
         <BottomNavDock
           activeTab={dockTab}
@@ -1442,8 +1499,8 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
         </div>
       </div>
 
-      {/* MAIN STAGE: STRICT 3-COLUMN HORIZONTAL GRID (calc(100dvh - 118px)) */}
-      <div className="flex-1 min-h-0 overflow-hidden px-3 py-1">
+      {/* MAIN STAGE: STRICT 3-COLUMN HORIZONTAL GRID */}
+      <div className="flex-1 min-h-0 overflow-hidden px-[10px] py-1.5">
         {dockTab === 'SQUAD' || broadcastTab === 'SQUADS' ? (
           <div className="h-full min-h-0 overflow-y-auto neu-scroll">
             {renderPrivateSquadPanel()}
@@ -1566,27 +1623,30 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
         ) : (
           <div
             data-testid="auction-3col-grid"
-            className="grid grid-cols-[22%_minmax(0,1fr)_26%] gap-[10px] h-[calc(100dvh-118px)] min-h-0 items-stretch"
+            className="grid grid-cols-[minmax(195px,24%)_minmax(0,1fr)_minmax(175px,23%)] gap-2 h-full min-h-0 items-stretch"
           >
-            {/* COLUMN 1 (22%): MINI TEAMS WALLET & LIVE BID TABLE */}
+            {/* COLUMN 1 (24%, min 195px): MINI TEAMS WALLET & LIVE BID TABLE */}
             <aside
               aria-label="Teams Wallet and Bidding Status"
-              className="neu-card p-1.5 lg:p-3 flex flex-col min-h-0 h-full overflow-hidden"
+              className="neu-card p-2 lg:p-2.5 flex flex-col min-h-0 h-full overflow-hidden"
             >
-              <div className="flex items-center justify-between border-b border-blue-400/15 pb-1 mb-1 lg:mb-1.5 shrink-0">
-                <h2 className="font-display text-[11px] lg:text-sm font-extrabold uppercase tracking-wider text-white truncate">
+              <div className="flex items-center justify-between gap-1 border-b border-blue-400/15 pb-1 mb-1.5 shrink-0">
+                <h2
+                  className="font-display font-bold uppercase tracking-wider text-white truncate"
+                  style={{ fontSize: 'clamp(10px, 1.15vw, 13px)' }}
+                >
                   Teams Wallet
                 </h2>
-                <span className="text-[9px] lg:text-[10px] font-mono-num text-slate-400 shrink-0">
+                <span className="text-[9px] lg:text-[10px] font-mono-num text-slate-400 shrink-0 whitespace-nowrap">
                   {franchises.length} Clubs
                 </span>
               </div>
 
               <div className="flex-1 min-h-0 overflow-y-auto neu-scroll pr-0.5 space-y-1">
-                <div className="grid grid-cols-12 gap-1 px-1.5 text-[8.5px] lg:text-[9px] font-extrabold uppercase tracking-wider text-slate-400">
-                  <span className="col-span-4 whitespace-nowrap">Team</span>
-                  <span className="col-span-4 text-right whitespace-nowrap">Purse</span>
-                  <span className="col-span-4 text-right whitespace-nowrap">Bid</span>
+                <div className="grid grid-cols-[minmax(44px,1fr)_minmax(62px,1.15fr)_34px] gap-1 px-2 text-[9px] font-bold uppercase tracking-wider text-slate-400">
+                  <span className="whitespace-nowrap">Team</span>
+                  <span className="text-right whitespace-nowrap">Purse</span>
+                  <span className="text-right whitespace-nowrap">Sts</span>
                 </div>
                 {franchises.map((f) => {
                   const isUser = f.id === userFranchiseId;
@@ -1594,42 +1654,43 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
                   const passedLot = auction.skippedByFranchiseIds.includes(f.id);
                   const squadFull = f.squad.length >= mode.maxSquadSize;
                   const statusLabel = isLeader
-                    ? formatCr(auction.currentBidCr).replace(' Cr', 'C')
+                    ? 'LEAD'
                     : squadFull
                       ? 'FULL'
                       : passedLot
                         ? 'PASS'
-                        : 'BIDDING';
+                        : 'BID';
                   return (
                     <div
                       key={f.id}
                       data-team-leader={isLeader ? 'true' : 'false'}
-                      className={`grid grid-cols-12 items-center gap-1 rounded-lg px-1.5 py-1 lg:py-1.5 text-[10px] lg:text-[11px] ${
+                      className={`grid grid-cols-[minmax(44px,1fr)_minmax(62px,1.15fr)_34px] items-center gap-1 rounded-lg px-2 py-1 lg:py-1.5 ${
                         isLeader
-                          ? 'border border-[#F5B82E] bg-gradient-to-r from-[#3B2608]/90 via-[#2C1D12]/90 to-[#064E3B]/55 shadow-[0_0_12px_rgba(245,184,46,0.22)]'
+                          ? 'border border-[#F5B82E]/85 border-l-4 border-l-[#F5B82E] bg-gradient-to-r from-[#3B2608]/90 via-[#2C1D12]/85 to-[#064E3B]/45 shadow-[0_0_12px_rgba(245,184,46,0.28)]'
                           : isUser
-                            ? 'border border-[#00E5FF]/55 bg-[#0F295C]/65'
+                            ? 'border border-[#00E5FF]/55 border-l-2 border-l-[#00E5FF] bg-[#0F295C]/65'
                             : 'border border-white/10 bg-[#060916]/85'
                       }`}
+                      style={{ fontSize: 'clamp(10px, 1.05vw, 12px)' }}
                     >
-                      <div className="col-span-4 flex items-center gap-1 min-w-0">
+                      <div className="flex items-center gap-1 min-w-0">
                         <span
-                          className="inline-flex h-4 px-1 items-center rounded font-display text-[9px] lg:text-[10px] font-extrabold text-white shrink-0"
+                          className="inline-flex h-4 px-1 items-center rounded font-display text-[9px] lg:text-[10px] font-bold text-white shrink-0"
                           style={{ backgroundColor: f.accentHex }}
                         >
                           {f.shortCode}
                         </span>
                         {isUser && (
-                          <span className="text-[8px] font-extrabold text-[#00E5FF] truncate">
+                          <span className="text-[8px] font-extrabold text-[#00E5FF] whitespace-nowrap">
                             YOU
                           </span>
                         )}
                       </div>
-                      <span className="col-span-4 text-right font-mono-num font-bold text-[#F5B82E] truncate">
-                        {formatCr(f.purseRemainingCr).replace(' Cr', 'C')}
+                      <span className="text-right font-mono-num font-bold text-[#F5B82E] whitespace-nowrap text-[9.5px] lg:text-[11px]">
+                        {formatCompactPurseCr(f.purseRemainingCr)}
                       </span>
                       <span
-                        className={`col-span-4 text-right font-mono-num text-[9px] lg:text-[10px] font-extrabold uppercase truncate ${
+                        className={`text-right font-mono-num text-[9px] font-extrabold uppercase whitespace-nowrap ${
                           isLeader
                             ? 'text-emerald-300'
                             : squadFull || passedLot
@@ -1645,11 +1706,11 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
               </div>
             </aside>
 
-            {/* COLUMN 2 (52%): PLAYER SPOTLIGHT & DOWNSTAIRS BIDDING DOCK */}
+            {/* COLUMN 2 (53%, flex): PLAYER SPOTLIGHT & DOWNSTAIRS BIDDING DOCK */}
             <section
               aria-label="Current Player on Bid"
               data-rank-s={isRankS ? 'true' : 'false'}
-              className={`relative overflow-hidden rounded-2xl p-1.5 lg:p-5 flex flex-col justify-between min-h-0 h-full ${
+              className={`relative overflow-hidden rounded-2xl p-2 lg:p-4 flex flex-col justify-between min-h-0 h-full ${
                 isRankS ? 's-rank-golden-card' : 'neu-card-highlight'
               }`}
             >
@@ -1657,160 +1718,206 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
                 <div aria-hidden="true" className="s-rank-golden-rays" />
               )}
 
-              <div className="relative z-10 flex flex-col justify-between h-full min-h-0 gap-1 lg:gap-4">
-                {/* 1. TOP PLAYER IDENTITY STRIP */}
-                <div className="flex items-center justify-between gap-2 shrink-0 min-w-0">
-                  <div className="flex items-center gap-2 lg:gap-3.5 min-w-0 flex-1">
+              <div className="relative z-10 flex flex-col justify-between h-full min-h-0 gap-1.5 lg:gap-3">
+                {/* 1. 2-ROW PLAYER IDENTITY HEADER */}
+                <div className="shrink-0 space-y-1.5 min-w-0">
+                  {/* Row 1: Initials | Full-Width Name | BASE Price | Radial 8s Timer */}
+                  <div className="flex items-center gap-2 min-w-0">
                     <div
-                      className={`flex h-8 w-8 lg:h-16 lg:w-16 shrink-0 items-center justify-center rounded-xl border shadow-inner ${
+                      className={`flex h-9 w-9 lg:h-12 lg:w-12 shrink-0 items-center justify-center rounded-xl border shadow-inner ${
                         isRankS
                           ? 'border-[#FFD700] bg-gradient-to-br from-[#F59E0B]/35 to-[#070812]'
                           : 'border-[#F5B82E]/50 bg-gradient-to-br from-[#1D4ED8]/50 to-[#070812]'
                       }`}
                       aria-hidden="true"
                     >
-                      <span className="font-display text-xs lg:text-2xl font-extrabold text-white">
+                      <span className="font-display text-xs lg:text-lg font-bold text-white">
                         {playerInitials}
                       </span>
                     </div>
 
-                    <div className="min-w-0 flex-1 space-y-0.5 lg:space-y-1.5">
-                      <div className="flex flex-nowrap items-center gap-1 lg:gap-1.5 min-w-0 overflow-hidden">
-                        <span
-                          className={`rounded border px-1.5 py-0.5 text-[8.5px] lg:text-[10px] font-extrabold uppercase tracking-wider whitespace-nowrap shrink-0 ${roleTag.bgClass} ${roleTag.textClass} ${roleTag.borderClass}`}
-                        >
-                          {roleTag.label}
-                        </span>
-                        <span className="neu-inset px-1.5 py-0.5 text-[8.5px] lg:text-[10px] font-semibold text-slate-200 whitespace-nowrap shrink-0">
-                          {country.code} ({currentPlayer.isOverseas ? 'OVS' : 'DOM'})
-                        </span>
-                        <RankOvrPill player={currentPlayer} compact />
-                        {isRankS && (
-                          <span className="s-rank-marquee-badge rounded px-1.5 py-0.5 text-[8.5px] lg:text-[10px] font-extrabold uppercase tracking-wider whitespace-nowrap shrink-0">
-                            <span className="hidden lg:inline">★ S-RANK MARQUEE ICON ★</span>
-                            <span className="lg:hidden">★ S-RANK</span>
-                          </span>
-                        )}
+                    <h1
+                      className="font-sans font-bold tracking-tight text-white leading-tight min-w-0 flex-1 truncate"
+                      style={{ fontSize: 'clamp(14px, 2.2vw, 28px)' }}
+                      title={currentPlayer.name}
+                    >
+                      {currentPlayer.name}
+                    </h1>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <div className="rounded-lg border border-[#F5B82E]/55 bg-[#2C1D12]/85 px-2 py-0.5 lg:px-2.5 lg:py-1 text-right">
+                        <div className="text-[7.5px] lg:text-[9px] font-bold uppercase tracking-wider text-amber-200 whitespace-nowrap">
+                          BASE
+                        </div>
+                        <div className="font-mono-num text-[10.5px] lg:text-sm font-extrabold text-[#FDE047] whitespace-nowrap leading-tight">
+                          {formatCompactPurseCr(currentPlayer.basePriceCr)}
+                        </div>
                       </div>
 
-                      <h1 className="font-display text-base lg:text-4xl font-extrabold tracking-tight text-white leading-none truncate">
-                        {currentPlayer.name}
-                      </h1>
+                      <div
+                        className="relative inline-flex h-8 w-8 lg:h-11 lg:w-11 items-center justify-center shrink-0"
+                        aria-label={`Bid Timer ${auction.secondsRemaining}s`}
+                      >
+                        <svg className="h-8 w-8 lg:h-11 lg:w-11 -rotate-90" viewBox="0 0 56 56">
+                          <circle
+                            cx="28"
+                            cy="28"
+                            r="23"
+                            fill="none"
+                            stroke="#050811"
+                            strokeWidth="4.5"
+                          />
+                          <circle
+                            cx="28"
+                            cy="28"
+                            r="23"
+                            fill="none"
+                            stroke={
+                              auction.secondsRemaining <= 3
+                                ? '#F43F5E'
+                                : auction.secondsRemaining <= 5
+                                  ? '#F5B82E'
+                                  : '#00E5FF'
+                            }
+                            strokeWidth="4.5"
+                            strokeLinecap="round"
+                            strokeDasharray={2 * Math.PI * 23}
+                            strokeDashoffset={
+                              2 * Math.PI * 23 * (1 - timerPct / 100)
+                            }
+                            className="transition-[stroke-dashoffset,stroke] duration-300"
+                          />
+                        </svg>
+                        <span
+                          className={`absolute font-mono-num text-[9.5px] lg:text-xs font-extrabold ${
+                            auction.secondsRemaining <= 3
+                              ? 'text-rose-400'
+                              : auction.secondsRemaining <= 5
+                                ? 'text-[#F5B82E]'
+                                : 'text-[#00E5FF]'
+                          }`}
+                        >
+                          {auction.secondsRemaining}s
+                        </span>
+                      </div>
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-1.5 lg:gap-2.5 shrink-0">
-                    <div className="rounded-lg border border-[#F5B82E]/55 bg-[#2C1D12]/85 px-1.5 py-0.5 lg:px-3 lg:py-1.5 text-right">
-                      <div className="text-[7.5px] lg:text-[10px] font-extrabold uppercase tracking-wider text-amber-200">
-                        BASE PRICE
-                      </div>
-                      <div className="font-mono-num text-[11px] lg:text-base font-extrabold text-[#FDE047] whitespace-nowrap">
-                        {formatCr(currentPlayer.basePriceCr)}
-                      </div>
-                    </div>
-
-                    <div
-                      className="relative inline-flex h-8 w-8 lg:h-12 lg:w-12 items-center justify-center shrink-0"
-                      aria-label={`Bid Timer ${auction.secondsRemaining}s`}
+                  {/* Row 2: Compact Inline Tags */}
+                  <div className="flex flex-wrap items-center gap-1 min-w-0">
+                    <span
+                      className={`rounded border px-1.5 py-0.5 text-[8.5px] lg:text-[10px] font-extrabold uppercase tracking-wider whitespace-nowrap shrink-0 ${roleTag.bgClass} ${roleTag.textClass} ${roleTag.borderClass}`}
                     >
-                      <svg className="h-8 w-8 lg:h-12 lg:w-12 -rotate-90" viewBox="0 0 56 56">
-                        <circle
-                          cx="28"
-                          cy="28"
-                          r="23"
-                          fill="none"
-                          stroke="#050811"
-                          strokeWidth="4.5"
-                        />
-                        <circle
-                          cx="28"
-                          cy="28"
-                          r="23"
-                          fill="none"
-                          stroke={
-                            auction.secondsRemaining <= 3
-                              ? '#F43F5E'
-                              : auction.secondsRemaining <= 5
-                                ? '#F5B82E'
-                                : '#00E5FF'
-                          }
-                          strokeWidth="4.5"
-                          strokeLinecap="round"
-                          strokeDasharray={2 * Math.PI * 23}
-                          strokeDashoffset={
-                            2 * Math.PI * 23 * (1 - timerPct / 100)
-                          }
-                          className="transition-[stroke-dashoffset,stroke] duration-300"
-                        />
-                      </svg>
+                      {roleTag.label}
+                    </span>
+                    <span className="neu-inset px-1.5 py-0.5 text-[8.5px] lg:text-[10px] font-semibold text-slate-200 whitespace-nowrap shrink-0">
+                      {country.code} ({currentPlayer.isOverseas ? 'OVS' : 'DOM'})
+                    </span>
+                    <RankOvrPill player={currentPlayer} compact showOvrMode />
+                    {currentPlayer.isMemePlayer && (
                       <span
-                        className={`absolute font-mono-num text-[10px] lg:text-sm font-extrabold ${
-                          auction.secondsRemaining <= 3
-                            ? 'text-rose-400'
-                            : auction.secondsRemaining <= 5
-                              ? 'text-[#F5B82E]'
-                              : 'text-[#00E5FF]'
-                        }`}
+                        data-meme-player-badge="true"
+                        className="rounded border border-purple-400/80 bg-gradient-to-r from-purple-500/35 to-[#F5B82E]/25 px-1.5 py-0.5 text-[8.5px] lg:text-[10px] font-extrabold uppercase tracking-wider text-[#FDE047] whitespace-nowrap shrink-0"
                       >
-                        {auction.secondsRemaining}s
+                        MEME
                       </span>
-                    </div>
+                    )}
+                    {isRankS && (
+                      <span className="s-rank-marquee-badge rounded px-1.5 py-0.5 text-[8.5px] lg:text-[10px] font-extrabold uppercase tracking-wider whitespace-nowrap shrink-0">
+                        ★ S-RANK
+                      </span>
+                    )}
                   </div>
                 </div>
 
-                {/* 2. MIDDLE CAREER SUMMARY + 3 STAT BARS + EXCLUSIVE ABILITY TAG */}
-                <div className="flex flex-col justify-center flex-1 gap-1 lg:gap-3.5 min-h-0">
-                  <div className="flex items-center justify-between gap-2 rounded-lg border border-white/[0.08] bg-[#060916]/80 px-2 py-0.5 lg:px-3.5 lg:py-2 min-w-0">
+                {/* 2. MIDDLE: REAL STATS OR MEME DIALOGUE + 3 STAT BARS + SLIM ABILITY BANNER */}
+                <div className="flex flex-col justify-center flex-1 gap-1.5 lg:gap-2.5 min-h-0">
+                  {currentPlayer.isMemePlayer ? (
                     <div
-                      role="group"
-                      aria-label="Toggle 2026 Base vs Career Stats"
-                      className="inline-flex items-center gap-0.5 rounded-md bg-black/50 p-0.5 text-[8.5px] lg:text-[11px] shrink-0"
+                      data-meme-player-quote-box="true"
+                      className="rounded-lg border border-purple-400/35 bg-purple-950/35 px-2.5 py-1.5 lg:px-3.5 lg:py-2.5 min-w-0 space-y-0.5"
                     >
-                      {(['2026', 'CAREER'] as const).map((view) => (
-                        <button
-                          key={view}
-                          type="button"
-                          aria-pressed={statsView === view}
-                          onClick={() => {
-                            soundEngine.playButtonTouch();
-                            setStatsView(view);
-                          }}
-                          className={`rounded px-1.5 py-0.5 lg:px-2.5 lg:py-1 font-bold whitespace-nowrap ${
-                            statsView === view
-                              ? 'bg-[#1D4ED8] text-white'
-                              : 'text-slate-400 hover:text-white'
-                          }`}
-                        >
-                          {view === '2026' ? '2026 Base' : 'Career'}
-                        </button>
-                      ))}
-                    </div>
-
-                    <div className="flex items-center gap-2 lg:gap-4 overflow-x-auto no-scrollbar text-[9.5px] lg:text-sm">
-                      {statLines.map((stat) => (
+                      {currentPlayer.memeSpecialty && (
                         <div
-                          key={stat.label}
-                          className="flex items-center gap-1 whitespace-nowrap shrink-0"
+                          className="font-mono-num text-[9px] lg:text-[10.5px] font-bold uppercase tracking-wider text-[#FDE047] truncate"
                         >
-                          <span className="text-slate-400 text-[8.5px] lg:text-[11px] uppercase">
-                            {stat.label}
-                          </span>
-                          <strong className="font-mono-num text-white font-extrabold">
-                            {stat.value}
-                          </strong>
+                          {roleTag.label} · {currentPlayer.memeSpecialty}
                         </div>
-                      ))}
+                      )}
+                      {currentPlayer.quote && (
+                        <p
+                          data-meme-player-quote="true"
+                          className="font-sans italic leading-snug text-purple-100 line-clamp-2"
+                          style={{ fontSize: 'clamp(10px, 1.15vw, 13px)' }}
+                        >
+                          &ldquo;{currentPlayer.quote}&rdquo;
+                        </p>
+                      )}
                     </div>
-                  </div>
+                  ) : (
+                    <div
+                      data-real-player-stats-row="true"
+                      className="flex items-center justify-between gap-2 rounded-lg border border-white/[0.08] bg-[#060916]/80 px-2 py-1 lg:px-3 lg:py-1.5 min-w-0"
+                    >
+                      <div
+                        role="group"
+                        aria-label="Toggle 2026 Base vs Career Stats"
+                        className="inline-flex items-center gap-0.5 rounded-md bg-black/50 p-0.5 text-[8.5px] lg:text-[10.5px] shrink-0"
+                      >
+                        {(['2026', 'CAREER'] as const).map((view) => (
+                          <button
+                            key={view}
+                            type="button"
+                            aria-pressed={statsView === view}
+                            onClick={() => {
+                              soundEngine.playButtonTouch();
+                              setStatsView(view);
+                            }}
+                            className={`rounded px-1.5 py-0.5 lg:px-2 lg:py-0.5 font-bold whitespace-nowrap ${
+                              statsView === view
+                                ? 'bg-[#1D4ED8] text-white'
+                                : 'text-slate-400 hover:text-white'
+                            }`}
+                          >
+                            {view === '2026' ? '2026 Base' : 'Career'}
+                          </button>
+                        ))}
+                      </div>
 
-                  {/* 3 Unified Attribute Progress Bars */}
-                  <div className="grid grid-cols-3 gap-1 lg:gap-3">
+                      <div
+                        className="flex items-center gap-2 lg:gap-3 overflow-x-auto no-scrollbar"
+                        style={{ fontSize: 'clamp(10px, 1.1vw, 13px)' }}
+                      >
+                        {statLines.map((stat, idx) => (
+                          <div
+                            key={stat.label}
+                            className="flex items-center gap-1 whitespace-nowrap shrink-0"
+                          >
+                            {idx > 0 && (
+                              <span className="text-white/15 mr-1" aria-hidden="true">
+                                |
+                              </span>
+                            )}
+                            <span className="text-slate-400 text-[8.5px] lg:text-[10.5px] uppercase font-medium">
+                              {stat.label === 'MATCHES' ? 'M:' : `${stat.label}:`}
+                            </span>
+                            <strong className="font-mono-num text-white font-bold">
+                              {stat.value}
+                            </strong>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* 3 Unified Attribute Progress Bars — single non-wrapping row */}
+                  <div className="grid grid-cols-3 gap-1.5 lg:gap-2.5 flex-nowrap">
                     {attributeBars.map((bar) => (
                       <div
                         key={bar.label}
-                        className="neu-inset px-1.5 py-1 lg:px-3.5 lg:py-3 space-y-0.5 lg:space-y-2 min-w-0"
+                        className="neu-inset px-2 py-1 lg:px-3 lg:py-2 space-y-1 min-w-0"
                       >
-                        <div className="flex items-center justify-between gap-1 text-[8.5px] lg:text-xs">
+                        <div className="flex items-center justify-between gap-1 text-[8.5px] lg:text-[11px]">
                           <span className="text-slate-300 font-bold tracking-wider truncate">
                             {bar.label}
                           </span>
@@ -1818,7 +1925,7 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
                             {bar.val}
                           </span>
                         </div>
-                        <div className="h-1 lg:h-2 w-full overflow-hidden rounded-full bg-black/65">
+                        <div className="h-1 lg:h-1.5 w-full overflow-hidden rounded-full bg-black/65">
                           <div
                             className={`h-full rounded-full ${bar.color}`}
                             style={{ width: `${Math.max(8, Math.min(100, bar.val))}%` }}
@@ -1828,13 +1935,13 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
                     ))}
                   </div>
 
-                  {/* Exclusive Official Ability Tag (Unrestricted — display badge only) */}
-                  {officialAbilityTag && (
-                    <div className="flex items-center justify-between gap-2 rounded-lg border border-[#F5B82E]/45 bg-[#2C1D12]/65 px-2 py-0.5 lg:px-3.5 lg:py-2 text-[9.5px] lg:text-xs">
-                      <span className="font-extrabold text-[#FDE047] truncate">
+                  {/* Slim Exclusive Ability Banner */}
+                  {officialAbilityTag && !currentPlayer.isMemePlayer && (
+                    <div className="flex items-center justify-between gap-2 rounded-lg border border-[#F5B82E]/45 bg-[#2C1D12]/65 px-2.5 py-1 lg:px-3 lg:py-1.5 text-[9px] lg:text-[11px]">
+                      <span className="font-bold text-[#FDE047] truncate">
                         ★ ABILITY: {officialAbilityTag.title}
                       </span>
-                      <span className="font-mono-num text-[8.5px] lg:text-[10px] text-emerald-300 whitespace-nowrap shrink-0">
+                      <span className="font-mono-num text-[8.5px] lg:text-[9.5px] text-emerald-300 whitespace-nowrap shrink-0">
                         NO CAP
                       </span>
                     </div>
@@ -1842,47 +1949,45 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
                 </div>
 
                 {/* 3. DOWNSTAIRS BIDDING & PURCHASE ARENA */}
-                <div className="neu-inset p-1.5 lg:p-3.5 space-y-1 lg:space-y-2.5 shrink-0">
+                <div className="neu-inset p-2 lg:p-3 space-y-1.5 lg:space-y-2 shrink-0">
                   <div className="flex items-center justify-between gap-2 min-w-0">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <div className="min-w-0">
-                        <div className="text-[7.5px] lg:text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                          {auction.highestBidderId ? 'Current Highest Bid' : 'Opening Bid'}
-                        </div>
-                        <div className="flex items-baseline gap-1.5 lg:gap-2 min-w-0">
-                          <span className="font-mono-num text-lg lg:text-3xl font-extrabold text-[#00E5FF] leading-none whitespace-nowrap">
-                            {formatCr(auction.currentBidCr)}
+                    <div className="min-w-0">
+                      <div className="text-[8px] lg:text-[9.5px] font-bold uppercase tracking-wider text-slate-400">
+                        {auction.highestBidderId ? 'Current Highest Bid' : 'Opening Bid'}
+                      </div>
+                      <div className="flex items-baseline gap-1.5 lg:gap-2 min-w-0">
+                        <span className="font-mono-num text-lg lg:text-2xl font-extrabold text-[#00E5FF] leading-none whitespace-nowrap">
+                          {formatCompactPurseCr(auction.currentBidCr)}
+                        </span>
+                        {highestBidder ? (
+                          <span className="inline-flex items-center gap-1 text-[9.5px] lg:text-xs font-bold text-white min-w-0">
+                            <span
+                              className="rounded px-1.5 py-0.5 font-display text-[8.5px] lg:text-[10px] font-bold text-white shrink-0"
+                              style={{ backgroundColor: highestBidder.accentHex }}
+                            >
+                              {highestBidder.shortCode}
+                            </span>
+                            <span className="truncate hidden lg:inline">{highestBidder.name}</span>
                           </span>
-                          {highestBidder ? (
-                            <span className="inline-flex items-center gap-1 text-[9.5px] lg:text-xs font-bold text-white min-w-0">
-                              <span
-                                className="rounded px-1.5 py-0.5 font-display text-[8.5px] lg:text-[10px] font-extrabold text-white shrink-0"
-                                style={{ backgroundColor: highestBidder.accentHex }}
-                              >
-                                {highestBidder.shortCode}
-                              </span>
-                              <span className="truncate hidden lg:inline">{highestBidder.name}</span>
-                            </span>
-                          ) : (
-                            <span className="text-[9.5px] lg:text-xs text-slate-400 truncate">
-                              Awaiting paddle
-                            </span>
-                          )}
-                        </div>
+                        ) : (
+                          <span className="text-[9.5px] lg:text-xs text-slate-400 truncate">
+                            Awaiting paddle
+                          </span>
+                        )}
                       </div>
                     </div>
 
                     <div className="text-right font-mono-num text-[9.5px] lg:text-xs shrink-0 min-w-0">
                       <div className="text-slate-300 whitespace-nowrap">
-                        Safe Max:{' '}
-                        <strong className="text-[#F5B82E]">{formatCr(safeMaxBidCr)}</strong>
+                        Max:{' '}
+                        <strong className="text-[#F5B82E]">{formatCompactPurseCr(safeMaxBidCr)}</strong>
                       </div>
                       {!userBidValidation.allowed && userBidValidation.reason ? (
-                        <div className="text-[8.5px] lg:text-[10px] font-bold text-amber-300 truncate max-w-[160px] lg:max-w-[240px]">
+                        <div className="text-[8.5px] lg:text-[10px] font-bold text-amber-300 truncate max-w-[150px] lg:max-w-[220px]">
                           {userBidValidation.reason}
                         </div>
                       ) : bannerText ? (
-                        <div className="text-[8.5px] lg:text-[10px] font-semibold text-[#FDE047] truncate max-w-[180px] lg:max-w-[260px]">
+                        <div className="text-[8.5px] lg:text-[10px] font-semibold text-[#FDE047] truncate max-w-[150px] lg:max-w-[240px]">
                           {bannerText}
                         </div>
                       ) : null}
@@ -1903,40 +2008,35 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
                     />
                   </div>
 
-                  {/* Compact Non-Wrapping Action Row */}
+                  {/* Equal 3-Column Bidding Dock — zero overflow at 844x390 & 1280x720 */}
                   <div
                     data-testid="auction-action-row"
-                    className="flex flex-nowrap items-center justify-between gap-1 lg:gap-2"
+                    className="grid grid-cols-3 gap-2"
                   >
                     <button
                       type="button"
                       onClick={handleSkipPlayer}
-                      className={`neu-press w-fit px-2.5 lg:px-[18px] py-1 lg:py-2 inline-flex items-center gap-1 lg:gap-1.5 rounded-lg lg:rounded-xl border text-[10px] lg:text-xs font-extrabold whitespace-nowrap shrink-0 ${
+                      className={`neu-press w-full px-1.5 lg:px-3 py-1.5 lg:py-2 inline-flex items-center justify-center gap-1 rounded-lg lg:rounded-xl border font-display font-bold uppercase whitespace-nowrap min-w-0 ${
                         userSkipped
                           ? 'border-[#00E5FF] bg-[#00E5FF]/15 text-[#00E5FF]'
                           : 'border-white/15 bg-[#0F172A] text-slate-200 hover:border-[#00E5FF]'
                       }`}
+                      style={{ fontSize: 'clamp(9.5px, 1.05vw, 12px)' }}
                     >
-                      <SkipForward className="h-3 w-3 lg:h-3.5 lg:w-3.5 shrink-0" />
-                      <span>PASS / SKIP</span>
+                      <SkipForward className="h-3 w-3 shrink-0" />
+                      <span className="truncate">PASS / SKIP</span>
                     </button>
 
                     <button
                       type="button"
                       onClick={handleUserBid}
                       disabled={!userBidValidation.allowed}
-                      className="gold-metallic-btn neu-press w-fit px-2.5 lg:px-[18px] py-1 lg:py-2 inline-flex items-center justify-center gap-1 lg:gap-1.5 rounded-lg lg:rounded-xl text-[10px] lg:text-xs font-extrabold disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+                      className="gold-metallic-btn neu-press w-full px-1.5 lg:px-3 py-1.5 lg:py-2 inline-flex items-center justify-center gap-1 rounded-lg lg:rounded-xl font-display font-bold uppercase disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap min-w-0"
+                      style={{ fontSize: 'clamp(9.5px, 1.05vw, 12px)' }}
                     >
-                      <HandCoins className="h-3 w-3 lg:h-3.5 lg:w-3.5 shrink-0" />
-                      <span className="lg:hidden">
-                        {auction.highestBidderId
-                          ? `BID +0.25 (${formatCr(raisePaddleTargetCr).replace(' Cr', 'C')})`
-                          : `BID ${formatCr(raisePaddleTargetCr).replace(' Cr', 'C')}`}
-                      </span>
-                      <span className="hidden lg:inline">
-                        {auction.highestBidderId
-                          ? `BID +₹0.25 Cr (${formatCr(raisePaddleTargetCr)})`
-                          : `BID ${formatCr(raisePaddleTargetCr)}`}
+                      <HandCoins className="h-3 w-3 shrink-0" />
+                      <span className="truncate">
+                        {auction.highestBidderId ? 'BID +0.25 Cr' : `BID ${formatCompactPurseCr(raisePaddleTargetCr)}`}
                       </span>
                     </button>
 
@@ -1945,46 +2045,44 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
                       onClick={() => handleJumpBid(jump100TargetCr)}
                       disabled={!jump100Validation.allowed}
                       title={jump100Validation.reason ?? `Jump to ${formatCr(jump100TargetCr)}`}
-                      className="rcpl-crimson-btn neu-press w-fit px-2.5 lg:px-[18px] py-1 lg:py-2 inline-flex items-center gap-1 rounded-lg lg:rounded-xl font-mono-num text-[10px] lg:text-xs font-extrabold disabled:opacity-40 whitespace-nowrap shrink-0"
+                      className="rcpl-crimson-btn neu-press w-full px-1.5 lg:px-3 py-1.5 lg:py-2 inline-flex items-center justify-center gap-1 rounded-lg lg:rounded-xl font-display font-bold uppercase disabled:opacity-40 whitespace-nowrap min-w-0"
+                      style={{ fontSize: 'clamp(9.5px, 1.05vw, 12px)' }}
                     >
-                      <TrendingUp className="h-3 w-3 lg:h-3.5 lg:w-3.5 shrink-0" />
-                      <span className="lg:hidden">JUMP +₹1C</span>
-                      <span className="hidden lg:inline">JUMP +₹1.00 Cr</span>
+                      <TrendingUp className="h-3 w-3 shrink-0" />
+                      <span className="truncate">JUMP +1.00 Cr</span>
                     </button>
                   </div>
                 </div>
               </div>
             </section>
 
-            {/* COLUMN 3 (26%): COMPACT FRANCHISE TRACKER */}
+            {/* COLUMN 3 (23%, min 175px): COMPACT FRANCHISE TRACKER */}
             <aside
               aria-label="Your Franchise Purse and Quota Tracker"
-              className="neu-card p-2 lg:p-3 flex flex-col justify-between gap-1.5 lg:gap-2 min-h-0 h-full overflow-hidden"
+              className="neu-card p-2 lg:p-2.5 flex flex-col justify-between gap-1.5 min-h-0 h-full overflow-hidden"
             >
-              <div className="space-y-1.5 lg:space-y-2 min-h-0">
-                <div className="flex items-center justify-between border-b border-blue-400/15 pb-1">
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <span
-                      className="rounded px-1.5 py-0.5 font-display text-[10px] font-extrabold text-white shrink-0"
-                      style={{ backgroundColor: userFranchise.accentHex }}
-                    >
-                      {userFranchise.shortCode}
-                    </span>
-                    <h2 className="font-display text-xs lg:text-sm font-extrabold uppercase tracking-wider text-white truncate">
-                      Franchise Tracker
-                    </h2>
-                  </div>
-                  <span className="font-mono-num text-[10px] font-bold text-[#00E5FF] shrink-0">
-                    {userFranchise.squad.length}/{mode.maxSquadSize}
+              <div className="space-y-1.5 min-h-0">
+                <div className="flex items-center gap-1.5 border-b border-blue-400/15 pb-1">
+                  <span
+                    className="rounded px-1.5 py-0.5 font-display text-[9.5px] font-bold text-white shrink-0"
+                    style={{ backgroundColor: userFranchise.accentHex }}
+                  >
+                    {userFranchise.shortCode}
                   </span>
+                  <h2
+                    className="font-display font-bold uppercase tracking-wider text-white whitespace-nowrap truncate"
+                    style={{ fontSize: 'clamp(10px, 1.15vw, 13px)' }}
+                  >
+                    FRANCHISE • {userFranchise.squad.length}/{mode.maxSquadSize}
+                  </h2>
                 </div>
 
                 {/* Purse Left Bar */}
                 <div className="neu-inset p-1.5 lg:p-2 space-y-1">
-                  <div className="flex items-center justify-between text-[10px] lg:text-[11px]">
-                    <span className="text-slate-400 font-semibold">Purse Left</span>
-                    <strong className="font-mono-num text-xs lg:text-sm text-[#FDE047]">
-                      {formatCr(userFranchise.purseRemainingCr)}
+                  <div className="flex items-center justify-between gap-1 text-[9.5px] lg:text-[11px]">
+                    <span className="text-slate-400 font-semibold whitespace-nowrap">Purse Left</span>
+                    <strong className="font-mono-num text-[11px] lg:text-xs text-[#FDE047] whitespace-nowrap">
+                      {formatCompactPurseCr(userFranchise.purseRemainingCr)}
                     </strong>
                   </div>
                   <div className="h-1.5 w-full overflow-hidden rounded-full bg-black/60">
@@ -1995,15 +2093,18 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
                   </div>
                 </div>
 
-                {/* Mandatory Rules + Unrestricted Role Counts */}
-                <div className="grid grid-cols-2 gap-1 lg:gap-1.5 text-[10px] lg:text-[11px]">
-                  <div className="neu-inset px-2 py-1 flex items-center justify-between">
+                {/* Mandatory Rules + Role Counts (2-column grid) */}
+                <div
+                  className="grid grid-cols-2 gap-1"
+                  style={{ fontSize: 'clamp(9.5px, 1.0vw, 11.5px)' }}
+                >
+                  <div className="neu-inset px-1.5 py-1 flex items-center justify-between gap-1">
                     <span className="text-slate-400">OVS</span>
                     <strong className="font-mono-num text-[#00E5FF]">
                       {userOverseasCount}/{mode.maxOverseasSquad}
                     </strong>
                   </div>
-                  <div className="neu-inset px-2 py-1 flex items-center justify-between">
+                  <div className="neu-inset px-1.5 py-1 flex items-center justify-between gap-1">
                     <span className="text-slate-400">WK</span>
                     <strong
                       className={`font-mono-num ${
@@ -2013,28 +2114,28 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
                       {userWkCount}/1+
                     </strong>
                   </div>
-                  <div className="neu-inset px-2 py-1 flex items-center justify-between">
+                  <div className="neu-inset px-1.5 py-1 flex items-center justify-between gap-1">
                     <span className="text-slate-400">BAT</span>
                     <strong className="font-mono-num text-white">{userBatCount}</strong>
                   </div>
-                  <div className="neu-inset px-2 py-1 flex items-center justify-between">
+                  <div className="neu-inset px-1.5 py-1 flex items-center justify-between gap-1">
                     <span className="text-slate-400">AR</span>
                     <strong className="font-mono-num text-white">{userAllCount}</strong>
                   </div>
-                  <div className="neu-inset px-2 py-1 flex items-center justify-between">
+                  <div className="neu-inset px-1.5 py-1 flex items-center justify-between gap-1">
                     <span className="text-slate-400">PACE</span>
                     <strong className="font-mono-num text-white">{userPaceCount}</strong>
                   </div>
-                  <div className="neu-inset px-2 py-1 flex items-center justify-between">
+                  <div className="neu-inset px-1.5 py-1 flex items-center justify-between gap-1">
                     <span className="text-slate-400">SPIN</span>
                     <strong className="font-mono-num text-white">{userSpinCount}</strong>
                   </div>
                 </div>
 
                 {/* Simplified IPL Rules Badge */}
-                <div className="rounded-lg border border-emerald-400/35 bg-emerald-950/35 px-2 py-1 lg:px-2.5 lg:py-1.5 flex items-center justify-between text-[9.5px] lg:text-[10.5px] text-emerald-200">
-                  <span className="font-extrabold uppercase tracking-wider truncate">
-                    IPL Rules
+                <div className="rounded-lg border border-emerald-400/35 bg-emerald-950/35 px-2 py-1 flex items-center justify-between gap-1 text-[9px] lg:text-[10px] text-emerald-200">
+                  <span className="font-bold uppercase tracking-wider whitespace-nowrap">
+                    IPL RULES
                   </span>
                   <strong className="font-mono-num whitespace-nowrap">
                     WK≥1 · OVS≤{mode.maxOverseasSquad}
@@ -2044,7 +2145,7 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
 
               <div className="space-y-1 shrink-0">
                 <div className="text-[9px] lg:text-[10px] text-slate-400 flex items-center justify-between px-0.5">
-                  <span>Domestic IND</span>
+                  <span className="whitespace-nowrap">Domestic IND</span>
                   <strong className="font-mono-num text-emerald-300">
                     {userIndianCount}
                   </strong>
@@ -2056,7 +2157,8 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
                     soundEngine.playButtonTouch();
                     setDockTab('SQUAD');
                   }}
-                  className="rcpl-sapphire-btn neu-press w-full py-1.5 lg:py-2 inline-flex items-center justify-center gap-1.5 rounded-xl px-2.5 text-[11px] lg:text-xs font-extrabold whitespace-nowrap"
+                  className="rcpl-sapphire-btn neu-press w-full py-1.5 lg:py-2 inline-flex items-center justify-center gap-1 rounded-xl px-2 font-display font-bold uppercase whitespace-nowrap"
+                  style={{ fontSize: 'clamp(9.5px, 1.0vw, 11.5px)' }}
                 >
                   <Users className="h-3.5 w-3.5 shrink-0" />
                   <span>YOUR SQUAD ({userFranchise.squad.length}/{mode.maxSquadSize})</span>

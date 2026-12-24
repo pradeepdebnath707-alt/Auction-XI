@@ -5,6 +5,7 @@ import {
   Database,
   Gauge,
   Gavel,
+  Home,
   MoreVertical,
   Music,
   Save,
@@ -60,7 +61,7 @@ export const TopHudBar: React.FC<TopHudBarProps> = ({
     loadLeagueHistory(),
   );
   const [isMuted, setIsMuted] = useState<boolean>(soundEngine.muted);
-  const { canSaveCurrentGame, openSaveLoadModal } = useSaveSystem();
+  const { canSaveCurrentGame, openSaveLoadModal, returnToMainMenu } = useSaveSystem();
 
   useEffect(() => {
     return soundEngine.subscribe(() => {
@@ -289,6 +290,22 @@ export const TopHudBar: React.FC<TopHudBarProps> = ({
                     <Settings className="h-3.5 w-3.5 shrink-0" />
                     <span>Audio &amp; Sim Settings</span>
                   </button>
+                  {canSaveCurrentGame && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      data-menu-main-menu="true"
+                      onClick={() => {
+                        soundEngine.playButtonTouch();
+                        setMenuOpen(false);
+                        returnToMainMenu();
+                      }}
+                      className="w-full flex items-center gap-2.5 rounded-xl border-t border-white/10 mt-1 pt-2 px-3 py-2 text-left text-xs font-extrabold text-amber-200 hover:bg-white/[0.06]"
+                    >
+                      <Home className="h-3.5 w-3.5 shrink-0 text-[#F5B82E]" />
+                      <span>MAIN MENU</span>
+                    </button>
+                  )}
                 </div>
               )}
             </div>

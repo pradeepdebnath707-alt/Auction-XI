@@ -22,6 +22,10 @@ import {
   resolveTournamentXI,
   validateLineupSelection,
 } from '../engine/matchSimulator';
+import {
+  getCaptainChemistryBonus,
+  getEffectivePlayerOvr,
+} from '../engine/franchiseSystemsEngine';
 import { getPitchBadges, getPitchById } from '../engine/pitchDatabase';
 import {
   Franchise,
@@ -460,12 +464,24 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
 
             <div className="flex flex-wrap items-center gap-2">
               <div className="neu-inset flex flex-wrap items-center gap-3 px-3 py-1.5 text-[11px] text-slate-300">
-                {captainPlayer && (
-                  <span className="inline-flex items-center gap-1 text-[#F5B82E]">
-                    <Crown className="h-3 w-3" />
-                    <strong>{captainPlayer.name} [C]</strong>
-                  </span>
-                )}
+                {captainPlayer && (() => {
+                  const chem = getCaptainChemistryBonus(userFranchise.captainTenureYears ?? 1);
+                  return (
+                    <span className="inline-flex items-center gap-1.5 text-[#F5B82E]">
+                      <Crown className="h-3 w-3" />
+                      <strong>{captainPlayer.name} [C]</strong>
+                      {chem.badgeLabel && (
+                        <span
+                          data-captain-chemistry-squad="true"
+                          title={chem.description}
+                          className="rounded-full border border-[#F5B82E]/70 bg-[#F5B82E]/20 px-2 py-0.5 font-mono-num text-[9px] font-extrabold tracking-wide text-[#FDE047]"
+                        >
+                          ★ {chem.badgeLabel}
+                        </span>
+                      )}
+                    </span>
+                  );
+                })()}
                 <span>
                   OVS:{' '}
                   <strong className="font-mono-num text-[#00E5FF]">
@@ -581,7 +597,7 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
                             ...dragStyle,
                             touchAction: 'pan-y',
                           }}
-                          className={`spring-reorder-item relative z-10 grid grid-cols-[44px_minmax(170px,1.5fr)_minmax(115px,1fr)_52px_96px_minmax(96px,0.9fr)_148px] items-center gap-2 rounded-xl px-2.5 py-2 select-none cursor-grab active:cursor-grabbing ${
+                          className={`spring-reorder-item relative z-10 grid grid-cols-[44px_minmax(170px,1.5fr)_minmax(115px,1fr)_52px_96px_minmax(96px,0.9fr)_148px] items-center gap-2 rounded-xl pl-2.5 pr-[12px] py-2 select-none cursor-grab active:cursor-grabbing ${
                             isDragging
                               ? 'is-dragging bg-[#15295B]'
                               : isCaptain
@@ -648,6 +664,25 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
                               {roleTag.label}
                             </span>
                             <RankOvrPill player={p} compact />
+                            {(() => {
+                              const base = p.baseEraOvr ?? p.ovr ?? 72;
+                              const living = getEffectivePlayerOvr(p);
+                              const diff = living - base;
+                              if (diff === 0) return null;
+                              return (
+                                <span
+                                  data-living-ovr-delta="true"
+                                  title={`Living OVR ${living} (Base ${base})`}
+                                  className={`rounded px-1 py-0.5 font-mono-num text-[9px] font-extrabold ${
+                                    diff > 0
+                                      ? 'bg-emerald-500/20 text-emerald-300'
+                                      : 'bg-rose-500/20 text-rose-300'
+                                  }`}
+                                >
+                                  {diff > 0 ? `+${diff}` : diff}
+                                </span>
+                              );
+                            })()}
                           </div>
 
                           {/* Bat */}
@@ -773,7 +808,7 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
                               {p.isOverseas ? ' · OVS' : ''}
                             </span>
                             <span className="font-mono-num text-slate-400">
-                              OVR {p.ovr ?? 70}
+                              OVR {getEffectivePlayerOvr(p)}
                             </span>
                           </div>
                           <div className="text-xs font-bold text-white truncate">{p.name}</div>

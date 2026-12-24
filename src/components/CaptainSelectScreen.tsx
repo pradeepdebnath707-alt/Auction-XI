@@ -20,6 +20,9 @@ interface CaptainSelectScreenProps {
 }
 
 function summarizeStat(player: Player): string {
+  if (player.isMemePlayer) {
+    return player.memeSpecialty ?? player.abilityTag ?? '';
+  }
   const s = player.base2026Stats ?? player.publicStats;
   const parts: string[] = [];
   if (s.matches !== undefined) parts.push(`${s.matches}M`);

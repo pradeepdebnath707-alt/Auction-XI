@@ -39,6 +39,7 @@ interface TournamentHubScreenProps {
   onSimSingleFixture: (fixtureId: string) => void;
   onSimAllRemaining: () => void;
   onViewChampion: () => void;
+  onOpenLegacyVault?: () => void;
 }
 
 type AwardsSubTab = 'ORANGE_CAP' | 'PURPLE_CAP' | 'SQUAD_MVP';
@@ -55,6 +56,7 @@ export const TournamentHubScreen: React.FC<TournamentHubScreenProps> = ({
   onSimSingleFixture,
   onSimAllRemaining,
   onViewChampion,
+  onOpenLegacyVault,
 }) => {
   const mode = resolveModeSpec(config);
   const [dockTab, setDockTab] = useState<DockTabId>('STANDINGS');
@@ -759,6 +761,20 @@ export const TournamentHubScreen: React.FC<TournamentHubScreenProps> = ({
                   <Users className="h-3.5 w-3.5" />
                   <span>MVP &amp; Player of Tournament</span>
                 </button>
+                {onOpenLegacyVault && (
+                  <button
+                    type="button"
+                    data-open-legacy-vault="true"
+                    onClick={() => {
+                      soundEngine.playButtonTouch();
+                      onOpenLegacyVault();
+                    }}
+                    className="neu-press inline-flex items-center gap-1.5 rounded-xl border border-[#F5B82E]/55 bg-[#F5B82E]/15 px-4 py-2 text-xs font-extrabold uppercase tracking-wide text-[#FDE047] hover:bg-[#F5B82E]/25"
+                  >
+                    <Trophy className="h-3.5 w-3.5" />
+                    <span>Legacy &amp; Records</span>
+                  </button>
+                )}
               </div>
 
               {awardsTab === 'ORANGE_CAP' && (

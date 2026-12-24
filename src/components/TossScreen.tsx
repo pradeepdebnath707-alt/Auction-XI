@@ -2,6 +2,10 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Coins, MapPin, Play } from 'lucide-react';
 import stadiumTitleBg from '../assets/images/stadium_title_bg_1796498721671.jpg';
 import { decideBotToss } from '../engine/matchSimulator';
+import {
+  franchiseHasMicrosoftKing,
+  resolveTossWinProbability,
+} from '../engine/memePlayers';
 import { getPitchBadges, getPitchById } from '../engine/pitchDatabase';
 import {
   Franchise,
@@ -73,13 +77,19 @@ export const TossScreen: React.FC<TossScreenProps> = ({
     soundFx.playBid();
 
     timerRef.current = window.setTimeout(() => {
-      const outcome: CoinSide = Math.random() < 0.5 ? 'HEADS' : 'TAILS';
+      const caller = userInMatch ? userTeam : homeFranchise;
+      const other = caller.id === homeFranchise.id ? awayFranchise : homeFranchise;
+      const callerWinProb = resolveTossWinProbability(caller, other);
+      const callerWins = Math.random() < callerWinProb;
+      const outcome: CoinSide = callerWins
+        ? call
+        : call === 'HEADS'
+          ? 'TAILS'
+          : 'HEADS';
       setCoinOutcome(outcome);
       setFlipping(false);
 
-      const caller = userInMatch ? userTeam : homeFranchise;
-      const other = caller.id === homeFranchise.id ? awayFranchise : homeFranchise;
-      const winner = outcome === call ? caller : other;
+      const winner = callerWins ? caller : other;
       setTossWinnerId(winner.id);
 
       if (winner.isBot) {
@@ -160,6 +170,21 @@ export const TossScreen: React.FC<TossScreenProps> = ({
             <p className="text-xs text-slate-300">
               {homeFranchise.name} vs {awayFranchise.name}
             </p>
+            {(franchiseHasMicrosoftKing(homeFranchise) ||
+              franchiseHasMicrosoftKing(awayFranchise)) && (
+              <div
+                data-microsoft-king-toss-perk="true"
+                className="inline-flex items-center gap-1.5 rounded-full border border-purple-400/70 bg-purple-500/20 px-3 py-0.5 text-[10.5px] font-extrabold text-[#FDE047]"
+              >
+                <span>
+                  👑 Microsoft King: +12% Toss Luck (
+                  {franchiseHasMicrosoftKing(homeFranchise)
+                    ? homeFranchise.shortCode
+                    : awayFranchise.shortCode}
+                  )
+                </span>
+              </div>
+            )}
             <div className="flex flex-wrap items-center justify-center md:justify-start gap-1.5">
               <span className="neu-inset inline-flex items-center gap-1 px-2.5 py-0.5 text-[10px] font-bold text-[#F5B82E]">
                 <MapPin className="h-3 w-3 shrink-0" />

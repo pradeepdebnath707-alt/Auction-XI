@@ -1196,7 +1196,15 @@ export const OffseasonCareerScreen: React.FC<OffseasonCareerScreenProps> = ({
                     </p>
                   ) : (
                     [...blockCounterOffers, ...incomingOffers].map((offer) => (
-                      <div key={offer.id} className="neu-inset p-3.5 space-y-2.5">
+                      <div
+                        key={offer.id}
+                        data-player-trade-request={offer.isPlayerRequest ? 'true' : undefined}
+                        className={`neu-inset p-3.5 space-y-2.5 ${
+                          offer.isPlayerRequest
+                            ? 'border border-rose-400/65 bg-rose-950/25'
+                            : ''
+                        }`}
+                      >
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <span
                             className="rounded px-2 py-0.5 font-display text-xs font-extrabold text-white"
@@ -1205,6 +1213,11 @@ export const OffseasonCareerScreen: React.FC<OffseasonCareerScreenProps> = ({
                             {offer.fromShortCode} · {offer.fromFranchiseName}
                           </span>
                           <div className="flex flex-wrap items-center gap-1.5">
+                            {offer.isPlayerRequest && (
+                              <span className="rounded border border-rose-400/70 bg-rose-600/35 px-1.5 py-0.5 text-[9.5px] font-extrabold uppercase tracking-wider text-rose-100">
+                                TRANSFER REQUEST
+                              </span>
+                            )}
                             {offer.breakoutTag && (
                               <span className="rounded border border-amber-400/50 bg-amber-500/20 px-1.5 py-0.5 text-[9.5px] font-extrabold uppercase tracking-wider text-amber-200">
                                 {offer.breakoutTag}
@@ -1229,7 +1242,11 @@ export const OffseasonCareerScreen: React.FC<OffseasonCareerScreenProps> = ({
                           </div>
                         </div>
 
-                        <p className="text-xs text-slate-300">{offer.rationale}</p>
+                        <p className={`text-xs ${offer.isPlayerRequest ? 'italic text-rose-100 font-semibold' : 'text-slate-300'}`}>
+                          {offer.isPlayerRequest && offer.appealText
+                            ? `"${offer.appealText}"`
+                            : offer.rationale}
+                        </p>
 
                         <div className="text-xs font-mono-num text-white bg-[#090D1A]/70 rounded-lg p-2.5 space-y-1">
                           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1304,7 +1321,7 @@ export const OffseasonCareerScreen: React.FC<OffseasonCareerScreenProps> = ({
                               }}
                               className="gold-metallic-btn neu-press flex-1 rounded-lg py-2 text-xs font-extrabold"
                             >
-                              Accept Deal
+                              {offer.isPlayerRequest ? 'ACCEPT & TRADE' : 'Accept Deal'}
                             </button>
                             <button
                               type="button"
@@ -1316,10 +1333,16 @@ export const OffseasonCareerScreen: React.FC<OffseasonCareerScreenProps> = ({
                                     o.id === offer.id ? { ...o, status: 'REJECTED' } : o,
                                   ),
                                 );
+                                if (offer.isPlayerRequest) {
+                                  setFeedback({
+                                    tone: 'SUCCESS',
+                                    text: `Convinced ${offer.requestedPlayerName} to stay for next season!`,
+                                  });
+                                }
                               }}
                               className="neu-card neu-press flex-1 rounded-lg py-2 text-xs font-bold text-slate-300"
                             >
-                              Decline
+                              {offer.isPlayerRequest ? 'CONVINCE TO STAY' : 'Decline'}
                             </button>
                           </div>
                         ) : (

@@ -66,6 +66,7 @@ export interface MatchControlHudProps {
   awaitingBowlerPick: boolean;
   isDisabled: boolean;
   difficulty?: DifficultyLevel;
+  isFreeHit?: boolean;
 
   // Field Radar
   fieldPresetId: FieldPresetId;
@@ -125,6 +126,9 @@ export interface MatchControlHudProps {
   onOpenOrderModal: () => void;
   canTriggerImpactSub: boolean;
   onOpenImpactSubModal: () => void;
+  canTriggerBlazeOver?: boolean;
+  blazeOverActive?: boolean;
+  onTriggerBlazeOver?: () => void;
 
   // Compact matchup labels for top-right bowling HUD
   bowlerLabel: string;
@@ -138,6 +142,7 @@ function ballDotClass(symbol: string): string {
   if (symbol === '6') return 'border-[#F5B82E] bg-[#F5B82E]/40 text-[#FDE047]';
   if (symbol === '4') return 'border-[#00E5FF] bg-[#00E5FF]/35 text-[#E0FCFF]';
   if (symbol === 'WD') return 'border-amber-400 bg-amber-500/30 text-amber-200';
+  if (symbol === 'NB') return 'border-rose-400 bg-amber-600/45 text-[#FDE047]';
   if (symbol === '0') return 'border-white/20 bg-black/60 text-slate-400';
   return 'border-white/35 bg-white/15 text-white';
 }
@@ -165,6 +170,7 @@ export const MatchControlHud: React.FC<MatchControlHudProps> = ({
   awaitingBowlerPick,
   isDisabled,
   difficulty = 'PRO',
+  isFreeHit = false,
   fieldPresetId,
   dynamicFieldPlacements = null,
   botAdaptivePlanTag = null,
@@ -214,6 +220,9 @@ export const MatchControlHud: React.FC<MatchControlHudProps> = ({
   onOpenOrderModal,
   canTriggerImpactSub,
   onOpenImpactSubModal,
+  canTriggerBlazeOver = false,
+  blazeOverActive = false,
+  onTriggerBlazeOver,
   bowlerLabel,
   bowlerFigures,
   strikerLabel,
@@ -421,17 +430,23 @@ export const MatchControlHud: React.FC<MatchControlHudProps> = ({
           {!isDisabled && userSide === 'BATTING' && (
             <div
               aria-label="Timing Meter"
-              className="pointer-events-auto w-[184px] sm:w-[228px] rounded-xl border border-blue-400/35 bg-[#070B18]/90 px-2.5 py-1.5 shadow-lg space-y-1"
+              className={`pointer-events-auto w-[184px] sm:w-[228px] rounded-xl border bg-[#070B18]/90 px-2.5 py-1.5 shadow-lg space-y-1 ${
+                isFreeHit
+                  ? 'border-[#FDE047]/80 shadow-[0_0_16px_rgba(245,184,46,0.4)]'
+                  : 'border-blue-400/35'
+              }`}
             >
               <div className="flex items-center justify-between text-[8.5px] font-extrabold uppercase tracking-wider">
                 <span className="text-rose-400">EARLY</span>
-                <span className="text-[#FDE047]">PERFECT</span>
+                <span className="text-[#FDE047]">
+                  {isFreeHit ? 'FREE HIT!' : 'PERFECT'}
+                </span>
                 <span className="text-rose-400">LATE</span>
               </div>
               <div className="relative h-3 w-full rounded-full border border-white/20 bg-[#05060E] overflow-hidden [contain:strict]">
-                {/* Red - Gold/Emerald Sweet Spot - Red (scales with difficulty) */}
+                {/* Red - Gold/Emerald Sweet Spot - Red (scales with difficulty + Free Hit boost) */}
                 {(() => {
-                  const sweetHalfPct = getTimingSweetSpotHalfWidth(difficulty) * 100;
+                  const sweetHalfPct = getTimingSweetSpotHalfWidth(difficulty, isFreeHit) * 100;
                   const gStart = Math.max(8, 50 - sweetHalfPct);
                   const gEnd = Math.min(92, 50 + sweetHalfPct);
                   const rInnerStart = Math.max(4, gStart - 10);
@@ -813,11 +828,32 @@ export const MatchControlHud: React.FC<MatchControlHudProps> = ({
               {canTriggerImpactSub && (
                 <button
                   type="button"
-                  onClick={onOpenImpactSubModal}
-                  className="inline-flex h-6 items-center gap-1 rounded-lg border border-[#F5B82E]/50 bg-[#F5B82E]/15 px-2 text-[9px] font-extrabold text-[#FDE047] hover:bg-[#F5B82E] hover:text-[#070812]"
+                  data-trigger-impact-sub="true"
+                  onClick={() => {
+                    soundEngine.playButtonTouch();
+                    onSetSpeed('PAUSED');
+                    onOpenImpactSubModal();
+                  }}
+                  className="inline-flex h-6 items-center gap-1 rounded-lg border border-emerald-400/55 bg-emerald-500/15 px-2 text-[9px] font-extrabold text-emerald-200 hover:bg-emerald-400 hover:text-[#070812]"
                 >
                   <ArrowLeftRight className="h-3 w-3" />
                   <span>Impact</span>
+                </button>
+              )}
+
+              {(canTriggerBlazeOver || blazeOverActive) && (
+                <button
+                  type="button"
+                  data-trigger-blaze-over="true"
+                  disabled={blazeOverActive}
+                  onClick={() => onTriggerBlazeOver?.()}
+                  className={`inline-flex h-6 items-center gap-1 rounded-lg border px-2 text-[9px] font-extrabold uppercase tracking-wide ${
+                    blazeOverActive
+                      ? 'border-orange-400 bg-orange-500/30 text-[#FDE047] shadow-[0_0_12px_rgba(249,115,22,0.45)]'
+                      : 'border-[#F5B82E]/65 bg-[#F5B82E]/18 text-[#FDE047] hover:bg-[#F5B82E] hover:text-[#070812]'
+                  }`}
+                >
+                  <span>{blazeOverActive ? '🔥 BLAZE ACTIVE' : '🔥 BLAZE OVER'}</span>
                 </button>
               )}
             </div>

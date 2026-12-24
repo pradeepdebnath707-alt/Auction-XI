@@ -157,6 +157,8 @@ export function saveSessionToSlot(
     maxYears: session.career.maxYears,
     phaseLabel: inferSavePhaseLabel(session),
     savedAtIso: new Date().toISOString(),
+    activeRules: session.config?.activeRules,
+    playerRatings: session.playerRatings,
     session: clonedSession,
   };
 
@@ -205,6 +207,8 @@ export function autoSaveToSlot1(
           franchiseShortCode: result.savedRecord.franchiseShortCode,
           currentYear: result.savedRecord.currentYear,
           phaseLabel: result.savedRecord.phaseLabel,
+          activeRules: session.config?.activeRules ?? null,
+          playerRatings: session.playerRatings ?? null,
           savedAtIso: result.savedRecord.savedAtIso,
         }),
       );
@@ -213,6 +217,48 @@ export function autoSaveToSlot1(
     }
   }
   return result;
+}
+
+export function loadSavedSlot1ActiveRules(
+  storage: StorageReader | null = typeof window !== 'undefined'
+    ? window.localStorage
+    : null,
+): SessionState['config'] extends { activeRules?: infer R } ? R | null : null {
+  if (!storage) return null;
+  try {
+    const raw = storage.getItem(AUTO_SAVE_META_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && parsed.activeRules) {
+        return parsed.activeRules;
+      }
+    }
+    const slots = loadSaveSlots(storage);
+    return (slots[0]?.activeRules ?? slots[0]?.session?.config?.activeRules ?? null) as any;
+  } catch {
+    return null;
+  }
+}
+
+export function loadSavedSlot1PlayerRatings(
+  storage: StorageReader | null = typeof window !== 'undefined'
+    ? window.localStorage
+    : null,
+): Record<string, number> | null {
+  if (!storage) return null;
+  try {
+    const raw = storage.getItem(AUTO_SAVE_META_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && parsed.playerRatings && typeof parsed.playerRatings === 'object') {
+        return parsed.playerRatings as Record<string, number>;
+      }
+    }
+    const slots = loadSaveSlots(storage);
+    return slots[0]?.playerRatings ?? slots[0]?.session?.playerRatings ?? null;
+  } catch {
+    return null;
+  }
 }
 
 const slotListeners = new Set<(slots: SaveSlotsArray) => void>();

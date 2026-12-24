@@ -97,6 +97,7 @@ export function calculatePointsTable(
       lost: 0,
       tied: 0,
       points: 0,
+      bonusPoints: 0,
       runsScored: 0,
       ballsFaced: 0,
       runsConceded: 0,
@@ -158,6 +159,14 @@ export function calculatePointsTable(
       if (awayRow) {
         awayRow.tied += 1;
         awayRow.points += 1;
+      }
+    }
+
+    if (fx.bashBoostWinnerId) {
+      const bbRow = rows.get(fx.bashBoostWinnerId);
+      if (bbRow) {
+        bbRow.points += 1;
+        bbRow.bonusPoints = (bbRow.bonusPoints ?? 0) + 1;
       }
     }
   }
@@ -359,6 +368,7 @@ export function simulateFixtureInstant(
     pitch,
     difficulty,
     userFranchiseId,
+    fixture.stage,
   );
 
   if (isTest) {

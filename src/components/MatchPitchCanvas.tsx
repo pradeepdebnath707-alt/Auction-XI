@@ -527,13 +527,9 @@ export const MatchPitchCanvas: React.FC<MatchPitchCanvasProps> = ({
       ctx.stroke();
       ctx.setLineDash([]);
 
-      // Boundary Rope (flashes Gold on 4 / 6)
-      const boundaryFlash =
-        animPhase === 'PLAY' && ((ad && (ad.isFour || ad.isSix)) || (lp && (lp.isFour || lp.isSix)));
-      ctx.strokeStyle = boundaryFlash
-        ? 'rgba(253, 224, 71, 0.92)'
-        : 'rgba(245, 184, 46, 0.56)';
-      ctx.lineWidth = boundaryFlash ? 3.2 : 2.2;
+      // Boundary Rope (clean steady line, no jarring flash outline on 4/6)
+      ctx.strokeStyle = 'rgba(245, 184, 46, 0.36)';
+      ctx.lineWidth = 1.6;
       ctx.beginPath();
       ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
       ctx.stroke();

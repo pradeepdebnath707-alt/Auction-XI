@@ -38,6 +38,7 @@ import {
   GameModeId,
   OFFICIAL_IPL_FRANCHISES,
   RoomConfig,
+  SELECTABLE_ERA_YEARS,
   getPresetTeamCount,
   resolveModeSpec,
 } from '../engine/types';
@@ -56,6 +57,7 @@ import { ShuffleDeckRatioControl } from './ShuffleDeckRatioControl';
 interface HomeScreenProps {
   onStartOfflineAuction: (config: RoomConfig, deckMode: AuctionDeckMode) => void;
   onResumeCareer?: (snapshot: CareerSnapshot) => void;
+  onOpenLegacyVault?: () => void;
 }
 
 type HomeNavTab = 'HOME' | 'MODES' | 'TRADE_HUB' | 'SQUADS' | 'CUSTOMIZE';
@@ -85,6 +87,7 @@ const MODE_SHORT_LABELS: Record<GameModeId, string> = {
 export const HomeScreen: React.FC<HomeScreenProps> = ({
   onStartOfflineAuction,
   onResumeCareer,
+  onOpenLegacyVault,
 }) => {
   const [activeTab, setActiveTab] = useState<HomeNavTab>('HOME');
   const [franchiseName, setFranchiseName] = useState<string>('');
@@ -316,7 +319,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       botAllowance: 3,
       matchesPerTeam: 2,
       leagueRounds: 1,
-      selectedEras: selectedEras.length > 0 ? selectedEras : ALL_ERAS,
+      selectedEras: [...ALL_ERAS],
+      selectedYears: [...SELECTABLE_ERA_YEARS],
     };
     launchOfflineAuction(quickCfg, 'BALANCED_SHUFFLE');
   };
@@ -438,27 +442,28 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           {activeTab === 'HOME' && (
             <div className="carousel-stage w-full flex-1 min-h-0 flex items-center justify-center">
               <div className="w-full h-full max-h-[470px] grid grid-cols-1 gap-2.5 sm:grid-cols-[minmax(0,0.85fr)_minmax(0,1.95fr)_minmax(0,0.85fr)] sm:gap-2.5 lg:grid-cols-[minmax(0,0.92fr)_minmax(0,1.72fr)_minmax(0,0.92fr)] lg:gap-4 items-stretch">
-                {/* LEFT WING CARD: QUICK MATCH (-4deg Perspective Tilt) */}
+                {/* LEFT WING CARD: QUICK ERA CLASH (-4deg Perspective Tilt) */}
                 <article
-                  aria-label="Quick Match Card"
+                  aria-label="Quick Era Clash Card"
+                  data-quick-era-clash="true"
                   className="carousel-wing-left relative overflow-hidden rounded-2xl border border-sky-400/35 bg-gradient-to-br from-[#0F295C]/85 via-[#091229]/92 to-[#070812]/96 backdrop-blur-md p-2.5 sm:p-3 lg:p-5 flex flex-col justify-between shadow-[0_18px_40px_rgba(2,4,14,0.82),inset_0_1px_0_rgba(147,197,253,0.18)]"
                 >
                   <div className="space-y-1 sm:space-y-1.5 min-w-0">
                     <div className="inline-flex items-center gap-1 rounded-full border border-sky-400/35 bg-sky-500/15 px-2 py-0.5 text-[9.5px] sm:text-[10px] font-extrabold uppercase tracking-[0.12em] text-sky-300 whitespace-nowrap">
                       <Zap className="h-3 w-3 text-[#F5B82E]" />
-                      <span>INSTANT BLITZ</span>
+                      <span>PEAK-ERA CLASH</span>
                     </div>
-                    <h2 className="font-display text-xl sm:text-[clamp(1.2rem,2.15vw,1.95rem)] font-extrabold uppercase tracking-wide text-white leading-none">
-                      QUICK MATCH
+                    <h2 className="font-display text-xl sm:text-[clamp(1.15rem,2.0vw,1.8rem)] font-extrabold uppercase tracking-wide text-white leading-none">
+                      QUICK ERA CLASH
                     </h2>
                     <p className="text-[10px] lg:text-xs text-slate-300 leading-snug">
-                      Instant Exhibition &bull; Custom Pitch &amp; Overs
+                      Peak Legends vs Modern &bull; Adaptive AI
                     </p>
                   </div>
 
                   <div className="space-y-1.5 sm:space-y-2 pt-1.5">
                     <div className="neu-inset px-2 py-1 lg:px-2.5 lg:py-1.5 text-[9px] lg:text-[10px] font-mono-num tracking-tight text-sky-200 flex items-center justify-between gap-1">
-                      <span className="whitespace-nowrap">4 Teams · 7-Sqd</span>
+                      <span className="whitespace-nowrap">Peak OVR · 4 Teams</span>
                       <span className="text-[#FDE047] font-bold shrink-0">{computeBalancedDeckSpec({ ...builtConfig, mode: 'BLITZ', totalTeams: 4 }).deckSize}-Star</span>
                     </div>
                     <button
@@ -652,20 +657,35 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                       </span>
                     </div>
 
-                    <div className="flex flex-nowrap items-center justify-between gap-1.5 min-w-0">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5 min-w-0">
                       <button
                         type="button"
                         onClick={() => {
                           soundEngine.playButtonTouch();
                           openSaveLoadModal('LOAD');
                         }}
-                        className="rcpl-sapphire-btn neu-press inline-flex min-h-[34px] lg:min-h-[38px] items-center justify-center gap-1 rounded-xl px-2 sm:px-2.5 lg:px-3.5 py-1.5 text-[9px] sm:text-[9.5px] lg:text-[11px] font-extrabold uppercase tracking-wide whitespace-nowrap shrink-0"
+                        className="rcpl-sapphire-btn neu-press inline-flex min-h-[32px] lg:min-h-[38px] items-center justify-center gap-1 rounded-xl px-2 lg:px-3.5 py-1 text-[8.5px] sm:text-[9px] lg:text-[11px] font-extrabold uppercase tracking-wide whitespace-nowrap shrink-0"
                       >
                         <Database className="h-3 w-3 lg:h-3.5 lg:w-3.5 shrink-0" />
                         <span>SAVE &amp; LOAD ({savedSlotsCount}/6)</span>
                       </button>
 
-                      <div className="flex flex-nowrap items-center gap-1.5 min-w-0">
+                      {onOpenLegacyVault && (
+                        <button
+                          type="button"
+                          data-open-legacy-vault="true"
+                          onClick={() => {
+                            soundEngine.playButtonTouch();
+                            onOpenLegacyVault();
+                          }}
+                          className="neu-press inline-flex min-h-[32px] lg:min-h-[38px] items-center justify-center gap-1 rounded-xl border border-[#F5B82E]/50 bg-[#F5B82E]/12 px-2 lg:px-2.5 py-1 text-[8.5px] sm:text-[9px] lg:text-[10.5px] font-extrabold uppercase tracking-wide text-[#FDE047] hover:bg-[#F5B82E]/20 whitespace-nowrap shrink-0"
+                        >
+                          <Trophy className="h-3 w-3 shrink-0" />
+                          <span>LEGACY &amp; RECORDS</span>
+                        </button>
+                      )}
+
+                      <div className="flex flex-wrap items-center gap-1.5 min-w-0 ml-auto">
                         {savedCareer &&
                           savedCareer.career.phase !== 'CAREER_COMPLETE' &&
                           onResumeCareer && (
@@ -675,7 +695,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                                 soundEngine.playButtonTouch();
                                 onResumeCareer(savedCareer);
                               }}
-                              className="gold-metallic-btn neu-press inline-flex min-h-[34px] lg:min-h-[38px] items-center gap-1 rounded-xl px-2 sm:px-2.5 lg:px-3.5 py-1.5 font-display text-[11px] sm:text-xs lg:text-sm font-extrabold uppercase tracking-wider whitespace-nowrap shadow-[0_0_20px_rgba(245,184,46,0.38)]"
+                              className="gold-metallic-btn neu-press inline-flex min-h-[32px] lg:min-h-[38px] items-center gap-1 rounded-xl px-2 lg:px-3.5 py-1 font-display text-[10.5px] sm:text-[11px] lg:text-sm font-extrabold uppercase tracking-wider whitespace-nowrap shadow-[0_0_20px_rgba(245,184,46,0.38)]"
                             >
                               <Play className="h-3 w-3 fill-current shrink-0" />
                               <span>RESUME YR {savedCareer.career.currentYear}</span>
@@ -686,9 +706,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                           type="button"
                           data-start="true"
                           onClick={() => launchOfflineAuction()}
-                          className="gold-metallic-btn neu-press inline-flex min-h-[34px] lg:min-h-[38px] items-center justify-center gap-1 rounded-xl px-2.5 sm:px-3 lg:px-4 py-1.5 font-display text-[11px] sm:text-xs lg:text-base font-extrabold uppercase tracking-wider whitespace-nowrap shadow-[0_0_24px_rgba(245,184,46,0.4)]"
+                          className="gold-metallic-btn neu-press inline-flex min-h-[32px] lg:min-h-[38px] items-center justify-center gap-1 rounded-xl px-2.5 lg:px-4 py-1 font-display text-[10.5px] sm:text-[11.5px] lg:text-base font-extrabold uppercase tracking-wider whitespace-nowrap shadow-[0_0_24px_rgba(245,184,46,0.4)]"
                         >
-                          <Gavel className="h-3 w-3 sm:h-3.5 sm:w-3.5 lg:h-4 lg:w-4 shrink-0" />
+                          <Gavel className="h-3 w-3 lg:h-4 lg:w-4 shrink-0" />
                           <span>
                             {savedCareer &&
                             savedCareer.career.phase !== 'CAREER_COMPLETE'
@@ -957,13 +977,29 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   <span className="text-xs font-extrabold uppercase tracking-wider text-[#FDE047]">
                     6-SLOT CLOUD/LOCAL VAULT (AUTO-SAVE SLOT 1)
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => openSaveLoadModal('LOAD')}
-                    className="rcpl-sapphire-btn neu-press rounded-lg px-3 py-1.5 text-[11px] font-extrabold"
-                  >
-                    Manage All 6 Slots
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    {onOpenLegacyVault && (
+                      <button
+                        type="button"
+                        data-open-legacy-vault="true"
+                        onClick={() => {
+                          soundEngine.playButtonTouch();
+                          onOpenLegacyVault();
+                        }}
+                        className="neu-press inline-flex items-center gap-1 rounded-lg border border-[#F5B82E]/55 bg-[#F5B82E]/15 px-2.5 py-1.5 text-[11px] font-extrabold text-[#FDE047] hover:bg-[#F5B82E]/25"
+                      >
+                        <Trophy className="h-3 w-3" />
+                        <span>Legacy &amp; Records</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => openSaveLoadModal('LOAD')}
+                      className="rcpl-sapphire-btn neu-press rounded-lg px-3 py-1.5 text-[11px] font-extrabold"
+                    >
+                      Manage All 6 Slots
+                    </button>
+                  </div>
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   {slots.slice(0, 4).map((slot, idx) => (

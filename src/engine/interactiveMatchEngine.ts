@@ -247,17 +247,26 @@ export function resolveShotSector(angleDeg: number): ShotDirectionSector {
   return best;
 }
 
-export function getTimingSweetSpotHalfWidth(difficulty?: DifficultyLevel): number {
+export function getTimingSweetSpotHalfWidth(
+  difficulty?: DifficultyLevel,
+  isFreeHit = false,
+): number {
   const norm = normalizeDifficulty(difficulty);
-  if (norm === 'CASUAL') return 0.175; // +25% wider sweet spot than PRO (0.14)
-  if (norm === 'HARD') return 0.125;
-  if (norm === 'HARDCORE') return 0.105;
-  return 0.14; // PRO default
+  const base =
+    norm === 'CASUAL'
+      ? 0.175
+      : norm === 'HARD'
+        ? 0.125
+        : norm === 'HARDCORE'
+          ? 0.105
+          : 0.14; // PRO default
+  return isFreeHit ? Math.min(0.24, base * 1.22) : base;
 }
 
 export function evaluateTimingZone(
   timingPos01: number,
   difficulty?: DifficultyLevel,
+  isFreeHit = false,
 ): {
   zone: TimingZone;
   quality: number;
@@ -265,7 +274,7 @@ export function evaluateTimingZone(
 } {
   const clamped = Math.max(0, Math.min(1, timingPos01));
   const dist = Math.abs(clamped - 0.5);
-  const sweetHalf = getTimingSweetSpotHalfWidth(difficulty);
+  const sweetHalf = getTimingSweetSpotHalfWidth(difficulty, isFreeHit);
   if (dist <= sweetHalf) {
     const quality = Math.max(0.84, Math.min(1, 1 - (dist / sweetHalf) * 0.154));
     return { zone: 'PERFECT', quality, label: 'PERFECT!' };
@@ -326,6 +335,7 @@ export function mapBattingControlsToEngine(params: {
   fieldPresetId?: FieldPresetId;
   superHitAvailable?: boolean;
   difficulty?: DifficultyLevel;
+  isFreeHit?: boolean;
 }): BattingControlMapping {
   const {
     powerMode,
@@ -336,9 +346,10 @@ export function mapBattingControlsToEngine(params: {
     fieldPresetId = 'BALANCED',
     superHitAvailable = false,
     difficulty = 'PRO',
+    isFreeHit = false,
   } = params;
 
-  const timing = evaluateTimingZone(timingPos01, difficulty);
+  const timing = evaluateTimingZone(timingPos01, difficulty, isFreeHit);
   const sector = resolveShotSector(shotAngleDeg);
   const gapScore = computeFieldGapScore(shotAngleDeg, fieldPresetId);
 
@@ -381,10 +392,11 @@ export function mapBattingControlsToEngine(params: {
     loftScale = 0.28 * batterPower;
   } else if (powerMode === 'LOFT') {
     shotIntent = 'SIX';
-    loftScale = Math.min(1.5, 0.95 * batterPower * (0.75 + timing.quality * 0.35));
+    const fhBoost = isFreeHit ? 1.18 : 1.0;
+    loftScale = Math.min(1.62, 0.95 * batterPower * fhBoost * (0.75 + timing.quality * 0.35));
   } else {
     shotIntent = superHitAvailable ? 'SUPER_HIT' : 'SIX';
-    loftScale = Math.min(1.65, 1.18 * batterPower);
+    loftScale = Math.min(1.65, 1.18 * batterPower * (isFreeHit ? 1.12 : 1.0));
   }
 
   return {
@@ -402,6 +414,7 @@ export interface BowlingControlMapping {
   targetZone: PitchTargetZone;
   speedKmh: number;
   accuracyQuality: number; // 0.2 .. 1.0
+  speedZone?: 'SLOW' | 'OPTIMAL' | 'OVERCOOK';
   style: BowlingStyle;
   swingLabel: string;
 }
@@ -553,6 +566,7 @@ export function mapBowlingControlsToEngine(params: {
     targetZone,
     speedKmh: speedInfo.speedKmh,
     accuracyQuality: speedInfo.accuracyQuality,
+    speedZone: speedInfo.zone,
     style,
     swingLabel,
   };

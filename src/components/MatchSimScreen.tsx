@@ -12,6 +12,7 @@ import {
   FastForward,
   Flame,
   GripVertical,
+  Home,
   ListOrdered,
   MapPin,
   MoreVertical,
@@ -58,6 +59,8 @@ import {
   applyInteractiveBattingImpactSub,
   applyInteractiveBowlingImpactSub,
   canBatterUseSuperHit,
+  computeBatterVsBowlerH2H,
+  computeFranchiseSeasonH2H,
   computeInningsWormPoints,
   computeMatchManOfTheMatch,
   computeMatchResult,
@@ -111,10 +114,27 @@ import { HistoryDrawer } from './HistoryDrawer';
 import { MatchControlHud } from './MatchControlHud';
 import { MatchFieldSetupModal } from './MatchFieldRadar';
 import {
+  createDecisionBoardCall,
+  DecisionBoardState,
+  DrsAppealState,
+  MAX_DRS_REVIEWS_PER_INNINGS,
+  maybeCreateCloseDrsAppeal,
+  pickMilestoneCompliment,
+  resolveDrsReview,
+} from '../engine/decisionBoardEngine';
+import { getCaptainChemistryBonus } from '../engine/franchiseSystemsEngine';
+import { DrsAppealModal } from './DrsAppealModal';
+import {
   ActiveDeliveryAnimation,
   InteractiveCanvasPhase,
   MatchPitchCanvas,
 } from './MatchPitchCanvas';
+import {
+  ActiveRulesConfig,
+  normalizeActiveRules,
+} from '../engine/types';
+import { getMemePlayerByIdOrName } from '../engine/memePlayers';
+import { StadiumDecisionBoard } from './StadiumDecisionBoard';
 
 interface MatchSimScreenProps {
   mode: GameModeSpec;
@@ -125,6 +145,8 @@ interface MatchSimScreenProps {
   awayLineup: MatchLineup;
   userFranchiseId: string;
   difficulty?: DifficultyLevel;
+  activeRules?: ActiveRulesConfig;
+  seasonFixtures?: MatchFixture[];
   muted: boolean;
   onToggleMute: () => void;
   initialMatchSnapshot?: LiveMatchSnapshot | null;
@@ -157,6 +179,9 @@ function ballBadgeStyle(symbol: string): string {
   }
   if (symbol === 'WD') {
     return 'border-amber-400/70 bg-amber-500/25 text-amber-200';
+  }
+  if (symbol === 'NB') {
+    return 'border-rose-400 bg-amber-600/45 text-[#FDE047] shadow-[0_0_10px_rgba(245,158,11,0.55)]';
   }
   if (symbol === '0') {
     return 'border-white/20 bg-slate-950/60 text-slate-400';
@@ -406,12 +431,22 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
   awayLineup,
   userFranchiseId,
   difficulty = 'PRO',
+  activeRules: rawActiveRules,
+  seasonFixtures = [],
   muted,
   onToggleMute,
   initialMatchSnapshot = null,
   onBackToHub,
   onMatchComplete,
 }) => {
+  const effectiveRules = useMemo(
+    () => normalizeActiveRules(rawActiveRules, mode.id),
+    [rawActiveRules, mode.id],
+  );
+  const [blazeOverUsedByInn, setBlazeOverUsedByInn] = useState<Record<number, boolean>>({});
+  const [blazeOverNumByInn, setBlazeOverNumByInn] = useState<Record<number, number | null>>({});
+  const [bashBoostWinnerId, setBashBoostWinnerId] = useState<string | null>(null);
+  const bashBoostEvaluatedRef = useRef<boolean>(false);
   const venuePitch = useMemo(
     () => fixture.pitch ?? getPitchById(),
     [fixture.pitch],
@@ -488,6 +523,21 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
 
   const [eventCallout, setEventCallout] = useState<BroadcastCallout | null>(null);
   const [shakeActive, setShakeActive] = useState<boolean>(false);
+  const [decisionBoard, setDecisionBoard] = useState<DecisionBoardState | null>(
+    null,
+  );
+  const [drsAppeal, setDrsAppeal] = useState<DrsAppealState | null>(null);
+  const [drsInProgress, setDrsInProgress] = useState<boolean>(false);
+  const [drsReviewsByInnings, setDrsReviewsByInnings] = useState<
+    Record<number, { bat: number; bowl: number }>
+  >({
+    1: { bat: MAX_DRS_REVIEWS_PER_INNINGS, bowl: MAX_DRS_REVIEWS_PER_INNINGS },
+    2: { bat: MAX_DRS_REVIEWS_PER_INNINGS, bowl: MAX_DRS_REVIEWS_PER_INNINGS },
+    3: { bat: MAX_DRS_REVIEWS_PER_INNINGS, bowl: MAX_DRS_REVIEWS_PER_INNINGS },
+    4: { bat: MAX_DRS_REVIEWS_PER_INNINGS, bowl: MAX_DRS_REVIEWS_PER_INNINGS },
+  });
+  const seenMilestonesRef = useRef<Set<string>>(new Set());
+  const drsTimersRef = useRef<number[]>([]);
 
   const [showSubModal, setShowSubModal] = useState<boolean>(false);
   const [showOrderModal, setShowOrderModal] = useState<boolean>(false);
@@ -505,6 +555,8 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
     null,
   );
   const [pendingBowlerId, setPendingBowlerId] = useState<string | null>(null);
+  const [bowlerModalDismissed, setBowlerModalDismissed] =
+    useState<boolean>(false);
   const [lastTimingTag, setLastTimingTag] = useState<{
     zone: TimingZone;
     label: string;
@@ -554,8 +606,12 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
   const [drawerOpen, setDrawerOpen] = useState<boolean>(false);
   const dragStartYRef = useRef<number | null>(null);
 
-  const { canSaveCurrentGame, openSaveLoadModal, registerLiveMatchProvider } =
-    useSaveSystem();
+  const {
+    canSaveCurrentGame,
+    openSaveLoadModal,
+    registerLiveMatchProvider,
+    returnToMainMenu,
+  } = useSaveSystem();
 
   useEffect(() => {
     try {
@@ -760,6 +816,10 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
     activeInnings.ballsBowled % 6 === 0 &&
     !isInningsComplete(activeInnings, target) &&
     pickedOverKey !== currentOverKey;
+
+  useEffect(() => {
+    setBowlerModalDismissed(false);
+  }, [currentOverKey]);
 
   const startNextInnings = (pauseForSub = false) => {
     const prevInn = activeInnings;
@@ -974,44 +1034,448 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
     setSpeed(userSide !== null ? 'PAUSED' : getPreferredSimSpeed());
   };
 
+  // Clean up DRS animation timers on unmount
+  useEffect(() => {
+    return () => {
+      drsTimersRef.current.forEach((id) => window.clearTimeout(id));
+      drsTimersRef.current = [];
+    };
+  }, []);
+
+  // 15-second DRS appeal countdown timer (auto-accepts on-field decision at 0s)
+  useEffect(() => {
+    if (!drsAppeal || drsInProgress) return;
+    const id = window.setInterval(() => {
+      setDrsAppeal((prev) => {
+        if (!prev) return null;
+        if (prev.secondsRemaining <= 1) {
+          setDecisionBoard(
+            createDecisionBoardCall(Date.now(), prev.onFieldOut ? 'OUT' : 'NOT_OUT', {
+              headline: prev.onFieldOut ? 'OUT!' : 'NOT OUT',
+              subline: `Timer expired · On-field call stands`,
+            }),
+          );
+          return null;
+        }
+        return { ...prev, secondsRemaining: prev.secondsRemaining - 1 };
+      });
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [drsAppeal, drsInProgress]);
+
+  const userCaptainChem = useMemo(
+    () => getCaptainChemistryBonus(userTeam.captainTenureYears ?? 1),
+    [userTeam.captainTenureYears],
+  );
+
+  const handleAcceptDrs = () => {
+    if (!drsAppeal) return;
+    soundEngine.playButtonTouch();
+    const a = drsAppeal;
+    setDrsAppeal(null);
+    setDecisionBoard(
+      createDecisionBoardCall(Date.now(), a.onFieldOut ? 'OUT' : 'NOT_OUT', {
+        headline: a.onFieldOut ? 'OUT!' : 'NOT OUT',
+        subline: `Accepted on-field · ${a.batterName}`,
+      }),
+    );
+  };
+
+  const handleRequestDrsReview = () => {
+    if (!drsAppeal || drsInProgress) return;
+    soundEngine.playButtonTouch();
+    const appeal = drsAppeal;
+    const res = resolveDrsReview(appeal, Math.random);
+    setDrsAppeal(null);
+    setDrsInProgress(true);
+    setSpeed('PAUSED');
+
+    const baseId = Date.now();
+    // Step 1: REVIEW PENDING + UltraEdge
+    setDecisionBoard(
+      createDecisionBoardCall(baseId, 'REVIEW_PENDING', {
+        headline: 'REVIEW PENDING',
+        subline: `${appeal.teamShortCode} DRS · UltraEdge Check`,
+        drsTracking: {
+          pitching: 'PENDING',
+          impact: 'PENDING',
+          wickets: 'PENDING',
+          ultraEdgeSpike: null,
+          verdict: null,
+          retainReview: null,
+          stage: 'ULTRAEDGE',
+        },
+      }),
+    );
+
+    const t1 = window.setTimeout(() => {
+      setDecisionBoard(
+        createDecisionBoardCall(baseId + 1, 'REVIEW_PENDING', {
+          headline: 'REVIEW PENDING',
+          subline: 'Ball-Tracking: Pitching',
+          drsTracking: {
+            pitching: res.pitching,
+            impact: 'PENDING',
+            wickets: 'PENDING',
+            ultraEdgeSpike: res.ultraEdgeSpike,
+            verdict: null,
+            retainReview: null,
+            stage: 'PITCHING',
+          },
+        }),
+      );
+    }, 550);
+
+    const t2 = window.setTimeout(() => {
+      setDecisionBoard(
+        createDecisionBoardCall(baseId + 2, 'REVIEW_PENDING', {
+          headline: 'REVIEW PENDING',
+          subline: 'Ball-Tracking: Impact',
+          drsTracking: {
+            pitching: res.pitching,
+            impact: res.impact,
+            wickets: 'PENDING',
+            ultraEdgeSpike: res.ultraEdgeSpike,
+            verdict: null,
+            retainReview: null,
+            stage: 'IMPACT',
+          },
+        }),
+      );
+    }, 1050);
+
+    const t3 = window.setTimeout(() => {
+      setDecisionBoard(
+        createDecisionBoardCall(baseId + 3, 'REVIEW_PENDING', {
+          headline: 'REVIEW PENDING',
+          subline: 'Ball-Tracking: Wickets',
+          drsTracking: {
+            pitching: res.pitching,
+            impact: res.impact,
+            wickets: res.wickets,
+            ultraEdgeSpike: res.ultraEdgeSpike,
+            verdict: null,
+            retainReview: null,
+            stage: 'WICKETS',
+          },
+        }),
+      );
+    }, 1550);
+
+    const t4 = window.setTimeout(() => {
+      const verdictKind =
+        res.verdict === 'UMPIRES_CALL'
+          ? 'UMPIRES_CALL'
+          : res.verdict === 'OUT'
+            ? 'OUT'
+            : 'NOT_OUT';
+      const verdictHeadline =
+        res.verdict === 'UMPIRES_CALL'
+          ? "UMPIRE'S CALL"
+          : res.verdict === 'OUT'
+            ? 'OUT!'
+            : 'NOT OUT';
+
+      if (!res.retainReview) {
+        setDrsReviewsByInnings((prev) => {
+          const cur = prev[inningsNum] ?? {
+            bat: MAX_DRS_REVIEWS_PER_INNINGS,
+            bowl: MAX_DRS_REVIEWS_PER_INNINGS,
+          };
+          return {
+            ...prev,
+            [inningsNum]: {
+              bat: appeal.side === 'BATTING' ? Math.max(0, cur.bat - 1) : cur.bat,
+              bowl: appeal.side === 'BOWLING' ? Math.max(0, cur.bowl - 1) : cur.bowl,
+            },
+          };
+        });
+      }
+
+      setDecisionBoard(
+        createDecisionBoardCall(baseId + 4, verdictKind, {
+          headline: verdictHeadline,
+          subline: res.summaryText,
+          drsTracking: {
+            pitching: res.pitching,
+            impact: res.impact,
+            wickets: res.wickets,
+            ultraEdgeSpike: res.ultraEdgeSpike,
+            verdict: res.verdict,
+            retainReview: res.retainReview,
+            stage: 'VERDICT',
+          },
+        }),
+      );
+      setDrsInProgress(false);
+    }, 2150);
+
+    drsTimersRef.current.push(t1, t2, t3, t4);
+  };
+
   const playBallSfx = (next: InningsState, showRunPopup = false) => {
     const latest = next.events[0];
     if (!latest) return;
+    const nowId = Date.now();
+
+    // Detect milestone compliments (Century, Half-Century, 5-Wicket Haul, Hat-Trick, Maiden Over)
+    const batterLine = next.battingCard.find((b) => b.name === latest.batterName);
+    const bowlerLine = next.bowlingCard.find((bw) => bw.name === latest.bowlerName);
+    let milestoneShown = false;
+
+    // 1. Maiden Over check
+    const lastOver = next.overSummaries[0];
+    if (
+      lastOver &&
+      lastOver.runs === 0 &&
+      lastOver.balls.length >= 6 &&
+      !seenMilestonesRef.current.has(`maiden_${inningsNum}_${lastOver.overNumber}`)
+    ) {
+      seenMilestonesRef.current.add(`maiden_${inningsNum}_${lastOver.overNumber}`);
+      setDecisionBoard(
+        createDecisionBoardCall(nowId, 'MAIDEN_OVER', {
+          headline: 'MAIDEN OVER',
+          subline: `${lastOver.bowlerName} · Over ${lastOver.overNumber}`,
+          compliment: pickMilestoneCompliment('MAIDEN_OVER', lastOver.bowlerName),
+          milestoneKind: 'MAIDEN_OVER',
+        }),
+      );
+      milestoneShown = true;
+    }
+
+    // 2. Hat-Trick check (3 consecutive wicket deliveries)
+    const recent3 = next.events.slice(0, 3);
+    if (
+      recent3.length === 3 &&
+      recent3.every((e) => e.isWicket) &&
+      recent3[0].bowlerName === recent3[1].bowlerName &&
+      recent3[1].bowlerName === recent3[2].bowlerName
+    ) {
+      const htKey = `ht_${inningsNum}_${latest.bowlerName}_${next.wickets}`;
+      if (!seenMilestonesRef.current.has(htKey)) {
+        seenMilestonesRef.current.add(htKey);
+        setDecisionBoard(
+          createDecisionBoardCall(nowId + 1, 'MILESTONE', {
+            headline: 'HAT-TRICK!',
+            subline: `${latest.bowlerName} takes 3 in 3!`,
+            compliment: pickMilestoneCompliment('HAT_TRICK', latest.bowlerName),
+            milestoneKind: 'HAT_TRICK',
+          }),
+        );
+        milestoneShown = true;
+      }
+    }
+
+    // 3. 5-Wicket Haul
+    if (
+      !milestoneShown &&
+      bowlerLine &&
+      bowlerLine.wickets >= 5 &&
+      !seenMilestonesRef.current.has(`5w_${inningsNum}_${bowlerLine.playerId}`)
+    ) {
+      seenMilestonesRef.current.add(`5w_${inningsNum}_${bowlerLine.playerId}`);
+      setDecisionBoard(
+        createDecisionBoardCall(nowId + 2, 'MILESTONE', {
+          headline: '5-WICKET HAUL!',
+          subline: `${bowlerLine.name} · ${bowlerLine.wickets}/${bowlerLine.runsConceded}`,
+          compliment: pickMilestoneCompliment('FIVE_WICKET_HAUL', bowlerLine.name),
+          milestoneKind: 'FIVE_WICKET_HAUL',
+        }),
+      );
+      milestoneShown = true;
+    }
+
+    // 4. Century (100+) / Half-Century (50+)
+    if (
+      !milestoneShown &&
+      batterLine &&
+      batterLine.runs >= 100 &&
+      !seenMilestonesRef.current.has(`100_${inningsNum}_${batterLine.playerId}`)
+    ) {
+      seenMilestonesRef.current.add(`100_${inningsNum}_${batterLine.playerId}`);
+      setDecisionBoard(
+        createDecisionBoardCall(nowId + 3, 'MILESTONE', {
+          headline: 'CENTURY (100)!',
+          subline: `${batterLine.name} · ${batterLine.runs} (${batterLine.balls})`,
+          compliment: pickMilestoneCompliment('CENTURY', batterLine.name),
+          milestoneKind: 'CENTURY',
+        }),
+      );
+      milestoneShown = true;
+    } else if (
+      !milestoneShown &&
+      batterLine &&
+      batterLine.runs >= 50 &&
+      !seenMilestonesRef.current.has(`50_${inningsNum}_${batterLine.playerId}`)
+    ) {
+      seenMilestonesRef.current.add(`50_${inningsNum}_${batterLine.playerId}`);
+      setDecisionBoard(
+        createDecisionBoardCall(nowId + 4, 'MILESTONE', {
+          headline: 'FIFTY (50)!',
+          subline: `${batterLine.name} · ${batterLine.runs} (${batterLine.balls})`,
+          compliment: pickMilestoneCompliment('HALF_CENTURY', batterLine.name),
+          milestoneKind: 'HALF_CENTURY',
+        }),
+      );
+      milestoneShown = true;
+    }
+
+    const memeBatter = effectiveRules.memeLordsEnabled
+      ? getMemePlayerByIdOrName(latest.batterName)
+      : null;
+    const memeBowler = effectiveRules.memeLordsEnabled
+      ? getMemePlayerByIdOrName(latest.bowlerName)
+      : null;
+
+    // Bash Boost halfway bonus point check at 50% mark of 2nd innings (ONLY when rule is ON)
+    if (
+      effectiveRules.bashBoost &&
+      !isTestMatch &&
+      inningsNum === 2 &&
+      !bashBoostEvaluatedRef.current &&
+      innings1 &&
+      next.ballsBowled >= Math.max(6, Math.floor((mode.oversPerInnings * 6) / 2))
+    ) {
+      bashBoostEvaluatedRef.current = true;
+      const halfBalls = Math.max(6, Math.floor((mode.oversPerInnings * 6) / 2));
+      const inn1AtHalf = Math.round(
+        innings1.runs * (halfBalls / Math.max(1, innings1.maxOvers * 6)),
+      );
+      const winnerTeamId =
+        next.runs > inn1AtHalf
+          ? next.battingFranchiseId
+          : inn1AtHalf > next.runs
+            ? next.bowlingFranchiseId
+            : null;
+      if (winnerTeamId) {
+        setBashBoostWinnerId(winnerTeamId);
+        const bbTeam =
+          winnerTeamId === homeFranchise.id ? homeFranchise : awayFranchise;
+        setDecisionBoard(
+          createDecisionBoardCall(nowId + 10, 'MILESTONE', {
+            headline: 'BASH BOOST +1!',
+            subline: `${bbTeam.shortCode} leads at halfway (${next.runs} vs ${inn1AtHalf})`,
+            compliment: `${bbTeam.name} claims +1 Standings Bonus Point!`,
+          }),
+        );
+        milestoneShown = true;
+      }
+    }
+
     if (latest.isWicket) {
       soundEngine.playWicket();
       triggerShake();
       setEventCallout({
-        id: Date.now(),
+        id: nowId,
         kind: 'WICKET',
         headline: 'WICKET!',
         subline: `${latest.bowlerName} dismisses ${latest.batterName}`,
       });
+      if (!milestoneShown) {
+        setDecisionBoard(
+          createDecisionBoardCall(nowId, 'OUT', {
+            headline: 'OUT!',
+            subline: `${latest.batterName} b ${latest.bowlerName}`,
+            compliment: memeBowler?.quote,
+          }),
+        );
+      }
     } else if (latest.isBoundarySix) {
       soundEngine.playSix();
       triggerShake();
       setEventCallout({
-        id: Date.now(),
+        id: nowId,
         kind: 'SIX',
         headline: 'SIX!',
         subline: `${latest.batterName} launches ${latest.bowlerName} over the ropes`,
       });
+      if (!milestoneShown) {
+        setDecisionBoard(
+          createDecisionBoardCall(nowId, 'SIX', {
+            headline: 'SIX!',
+            subline: `${latest.batterName} clears the rope`,
+            compliment: memeBatter?.quote,
+          }),
+        );
+      }
     } else if (latest.isBoundaryFour) {
       soundEngine.playFour();
       setEventCallout({
-        id: Date.now(),
+        id: nowId,
         kind: 'FOUR',
         headline: 'FOUR!',
         subline: `${latest.batterName} pierces the boundary`,
       });
+      if (!milestoneShown) {
+        setDecisionBoard(
+          createDecisionBoardCall(nowId, 'FOUR', {
+            headline: 'FOUR!',
+            subline: `${latest.batterName} finds the gap`,
+            compliment: memeBatter?.quote,
+          }),
+        );
+      }
+    } else if (latest.isNoBall) {
+      soundEngine.playNoBall();
+      triggerShake();
+      setEventCallout({
+        id: nowId,
+        kind: 'RUN',
+        headline: 'NO BALL!',
+        subline: 'FREE HIT next ball! (+1 extra)',
+      });
+      if (!milestoneShown) {
+        setDecisionBoard(
+          createDecisionBoardCall(nowId, 'NO_BALL', {
+            headline: 'NO BALL',
+            subline: 'FREE HIT next ball (+1 extra)',
+          }),
+        );
+      }
+    } else if (latest.isFreeHit && !milestoneShown) {
+      setDecisionBoard(
+        createDecisionBoardCall(nowId, 'FREE_HIT', {
+          headline: 'FREE HIT',
+          subline: 'No bowler dismissal allowed',
+        }),
+      );
     } else if (showRunPopup && latest.runs > 0) {
       setEventCallout({
-        id: Date.now(),
+        id: nowId,
         kind: 'RUN',
         headline: `${latest.runs}`,
         subline: latest.isExtra
-          ? `WIDE! +${latest.runs} extra`
+          ? `WIDE! +${latest.runs} extra${latest.isFreeHit ? ' · FREE HIT remains!' : ''}`
           : `${latest.batterName} completes ${latest.runs} run${latest.runs > 1 ? 's' : ''}`,
       });
+    }
+
+    // Trigger close DRS appeal window for user franchise when reviews remain
+    if (!drsAppeal && !drsInProgress && userSide && !superOverState) {
+      const innRevs = drsReviewsByInnings[inningsNum] ?? {
+        bat: MAX_DRS_REVIEWS_PER_INNINGS,
+        bowl: MAX_DRS_REVIEWS_PER_INNINGS,
+      };
+      const reviewsRemaining = userSide === 'BATTING' ? innRevs.bat : innRevs.bowl;
+      const appeal = maybeCreateCloseDrsAppeal({
+        id: nowId,
+        commentary: latest.commentary,
+        isWicket: latest.isWicket,
+        runs: latest.runs,
+        isExtra: latest.isExtra,
+        batterName: latest.batterName,
+        bowlerName: latest.bowlerName,
+        userSide,
+        reviewsRemaining,
+        teamShortCode: userTeam.shortCode,
+        pitch: venuePitch,
+        difficulty,
+        rng: Math.random,
+      });
+      if (appeal) {
+        setSpeed('PAUSED');
+        setDrsAppeal(appeal);
+      }
     }
   };
 
@@ -1036,15 +1500,21 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
       superOverState ||
       showSubModal ||
       showOrderModal ||
-      awaitingBowlerPick
+      awaitingBowlerPick ||
+      drsAppeal ||
+      drsInProgress
     ) {
       return;
     }
-    const effectiveInteractive: InteractiveBallOptions | undefined =
+    const baseInteractive: InteractiveBallOptions =
       interactive ??
       (userSide === 'BOWLING' && selectedDelivery
         ? { deliveryType: selectedDelivery }
-        : undefined);
+        : {});
+    const effectiveInteractive: InteractiveBallOptions = {
+      ...baseInteractive,
+      fixtureStage: baseInteractive.fixtureStage ?? fixture.stage,
+    };
 
     setLastShotIntent(effectiveInteractive?.shotIntent ?? null);
     setLastSuperHit(Boolean(effectiveInteractive?.superHitActive));
@@ -1079,6 +1549,7 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
           setSpeed('PAUSED');
         } else if (isTiedWhiteBallMatch(innings1, innings2, false)) {
           setSpeed('PAUSED');
+          soundEngine.playSuperOverTension();
           setSuperOverState(
             createSuperOverSetup(
               firstBattingTeam,
@@ -1120,6 +1591,7 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
           setSpeed('PAUSED');
         } else if (isTiedWhiteBallMatch(innings1, next, false)) {
           setSpeed('PAUSED');
+          soundEngine.playSuperOverTension();
           setSuperOverState(
             createSuperOverSetup(
               firstBattingTeam,
@@ -1309,6 +1781,7 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
           venuePitch,
           difficulty,
           userFranchiseId,
+          fixture.stage,
         );
 
     if (isTestMatch && inningsNum === 2) {
@@ -1445,6 +1918,7 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
 
     if (isTiedWhiteBallMatch(finalInn1, finalInn2, false)) {
       setSpeed('PAUSED');
+      soundEngine.playSuperOverTension();
       setSuperOverState(
         createSuperOverSetup(
           firstBattingTeam,
@@ -1487,6 +1961,39 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
   const nonStriker = activeInnings.battingCard[activeInnings.nonStrikerIndex];
   const currentBowler =
     activeInnings.bowlingCard[activeInnings.currentBowlerIndex];
+  const batterVsBowlerH2H = useMemo(
+    () =>
+      computeBatterVsBowlerH2H(
+        [innings1, innings2, innings3, innings4],
+        striker?.playerId,
+        currentBowler?.playerId,
+      ),
+    [
+      innings1,
+      innings2,
+      innings3,
+      innings4,
+      striker?.playerId,
+      currentBowler?.playerId,
+    ],
+  );
+  const franchiseSeasonH2H = useMemo(
+    () =>
+      computeFranchiseSeasonH2H(
+        seasonFixtures,
+        battingTeam.id,
+        battingTeam.shortCode,
+        bowlingTeam.id,
+        bowlingTeam.shortCode,
+      ),
+    [
+      seasonFixtures,
+      battingTeam.id,
+      battingTeam.shortCode,
+      bowlingTeam.id,
+      bowlingTeam.shortCode,
+    ],
+  );
   const crr =
     activeInnings.ballsBowled > 0
       ? ((activeInnings.runs / activeInnings.ballsBowled) * 6).toFixed(2)
@@ -1572,7 +2079,7 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
   const stripOverRuns = endedOnExactOverBoundary
     ? activeInnings.overSummaries[0].runs
     : activeInnings.currentOverRuns;
-  const legalCountInCurrentOver = activeOverBalls.filter((b) => b !== 'WD').length;
+  const legalCountInCurrentOver = activeOverBalls.filter((b) => b !== 'WD' && b !== 'NB').length;
   const remainingDots = Math.max(0, 6 - legalCountInCurrentOver);
   const displayStripSlots: Array<{ label: string; filled: boolean }> = [
     ...activeOverBalls.map((b) => ({ label: b, filled: true })),
@@ -1588,6 +2095,7 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
       completed: true,
       isDraw: Boolean(matchResult.isDraw),
       winnerId: matchResult.winnerId,
+      bashBoostWinnerId: effectiveRules.bashBoost ? bashBoostWinnerId : null,
       resultSummary: matchResult.resultSummary,
       manOfTheMatch: matchResult.manOfTheMatch,
       innings1,
@@ -1598,13 +2106,37 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
     });
   };
 
-  const userTeamUsedImpact = impactUsedFranchiseIds.includes(userFranchiseId);
+  // Impact Player Rule is ON by default in Rulebook and fully disabled/hidden when OFF
   const canTriggerUserSub =
+    effectiveRules.impactPlayer &&
     !matchResult &&
     !superOverState &&
     userSide !== null &&
     userSubs.length > 0 &&
-    !userTeamUsedImpact;
+    !impactUsedFranchiseIds.includes(userTeam.id);
+  const currentOverOneBased = Math.floor(activeInnings.ballsBowled / 6) + 1;
+  const blazeOverActive =
+    effectiveRules.blazeOver &&
+    blazeOverNumByInn[inningsNum] === currentOverOneBased;
+  const canTriggerBlazeOver =
+    effectiveRules.blazeOver &&
+    !matchResult &&
+    !superOverState &&
+    userSide === 'BATTING' &&
+    !blazeOverUsedByInn[inningsNum];
+  const handleTriggerBlazeOver = () => {
+    if (!canTriggerBlazeOver) return;
+    soundEngine.playButtonTouch();
+    setBlazeOverUsedByInn((prev) => ({ ...prev, [inningsNum]: true }));
+    setBlazeOverNumByInn((prev) => ({ ...prev, [inningsNum]: currentOverOneBased }));
+    setDecisionBoard(
+      createDecisionBoardCall(Date.now(), 'MILESTONE', {
+        headline: 'BLAZE OVER!',
+        subline: `Over ${currentOverOneBased} · Elevated Boundary Energy`,
+        compliment: 'Double wicket-impact reward active!',
+      }),
+    );
+  };
 
   const unbattedEligibleBatters = useMemo(() => {
     if (userSide !== 'BATTING' || matchResult || isInningsBreak || superOverState)
@@ -1965,6 +2497,11 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
       interactiveOpts,
     );
 
+    if (preview.isNoBall) {
+      advanceOneBall({ ...interactiveOpts, forceNoBall: true }, true);
+      return;
+    }
+
     if (preview.isWide) {
       advanceOneBall(interactiveOpts, true);
       return;
@@ -2119,6 +2656,7 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
       fieldPresetId: effectiveFieldPresetId,
       superHitAvailable: superHitReady && !superHitAlreadyUsed,
       difficulty,
+      isFreeHit: Boolean(activeInnings.freeHitActive),
     });
 
     setLastTimingTag({
@@ -2170,6 +2708,7 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
     launchInteractiveBallSequence({
       interactiveOpts: {
         deliveryType: mapped.deliveryType,
+        speedZone: mapped.speedZone,
         timingQuality: Math.max(0.2, 1.15 - mapped.accuracyQuality * 0.55),
       },
       powerMode: 'STROKE',
@@ -2437,6 +2976,14 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
             <span className="hidden lg:inline truncate max-w-[230px] rounded-full border border-white/15 bg-white/[0.06] px-2 py-0.5 font-mono-num text-[10px] font-bold text-purple-100">
               {chasePillCompact}
             </span>
+            {activeInnings.freeHitActive && (
+              <span
+                data-free-hit-pill="true"
+                className="inline-flex items-center rounded-full border border-[#FDE047] bg-gradient-to-r from-amber-500/90 to-rose-500/90 px-2 py-0.5 text-[9.5px] font-extrabold uppercase tracking-wider text-[#070812] shadow-[0_0_16px_rgba(253,224,71,0.75)] animate-pulse whitespace-nowrap shrink-0"
+              >
+                FREE HIT
+              </span>
+            )}
           </div>
 
           {/* Right: Audio, Trophy History, Match Menu */}
@@ -2552,6 +3099,21 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
                   >
                     <Settings className="h-3.5 w-3.5 shrink-0" />
                     <span>Audio &amp; Sim Settings</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-menu-main-menu="true"
+                    onClick={() => {
+                      soundEngine.playButtonTouch();
+                      setSpeed('PAUSED');
+                      setMenuOpen(false);
+                      returnToMainMenu();
+                    }}
+                    className="w-full flex items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-bold text-[#F5B82E] border-t border-white/10 mt-1 pt-2.5 hover:bg-white/10"
+                  >
+                    <Home className="h-3.5 w-3.5 shrink-0" />
+                    <span>MAIN MENU</span>
                   </button>
                 </div>
               )}
@@ -2687,14 +3249,19 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
             role="dialog"
             aria-modal="true"
             aria-label="Super Over Tie-Breaker"
-            className="pointer-events-auto w-full max-w-2xl max-h-full overflow-y-auto neu-scroll rounded-3xl border border-[#F5B82E]/55 bg-[#0B0D1C]/96 p-4 sm:p-5 space-y-3.5 shadow-[0_20px_50px_rgba(3,4,12,0.85)]"
+            className="pointer-events-auto w-full max-w-2xl max-h-full overflow-y-auto neu-scroll rounded-3xl border-2 border-[#FDE047]/80 bg-[radial-gradient(circle_at_50%_0%,rgba(225,29,72,0.28),rgba(11,13,28,0.97)_58%)] p-4 sm:p-5 space-y-3.5 shadow-[0_0_60px_rgba(245,184,46,0.35),0_20px_50px_rgba(3,4,12,0.92)]"
           >
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-purple-300/15 pb-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#F5B82E]/30 pb-2.5">
               <div>
-                <div className="inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-widest text-[#F5B82E]">
-                  <Zap className="h-3.5 w-3.5" />
-                  <span>
-                    Super Over{superOverState.tieCount > 1 ? ` #${superOverState.tieCount}` : ''} Tie-Breaker
+                <div className="inline-flex flex-wrap items-center gap-2 text-[10px] font-extrabold uppercase tracking-widest text-[#FDE047]">
+                  <span className="inline-flex items-center gap-1">
+                    <Zap className="h-3.5 w-3.5" />
+                    <span>
+                      Super Over{superOverState.tieCount > 1 ? ` #${superOverState.tieCount}` : ''} Tie-Breaker
+                    </span>
+                  </span>
+                  <span className="rounded-full border border-rose-400/65 bg-rose-600/30 px-2 py-0.5 text-[8.5px] font-extrabold text-rose-100">
+                    2-WICKET LIMIT
                   </span>
                 </div>
                 <h2 className="font-display text-2xl font-extrabold text-white">
@@ -3055,6 +3622,7 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
             awaitingBowlerPick={awaitingBowlerPick}
             isDisabled={Boolean(matchResult || isInningsBreak || superOverState)}
             difficulty={difficulty}
+            isFreeHit={Boolean(activeInnings.freeHitActive)}
             fieldPresetId={effectiveFieldPresetId}
             dynamicFieldPlacements={effectiveDynamicPlacements}
             botAdaptivePlanTag={effectiveBotPlanTag}
@@ -3122,6 +3690,9 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
             onOpenOrderModal={() => setShowOrderModal(true)}
             canTriggerImpactSub={canTriggerUserSub}
             onOpenImpactSubModal={openTacticalSubModal}
+            canTriggerBlazeOver={canTriggerBlazeOver}
+            blazeOverActive={blazeOverActive}
+            onTriggerBlazeOver={handleTriggerBlazeOver}
             bowlerLabel={currentBowler ? currentBowler.name : 'Bowler'}
             bowlerFigures={
               currentBowler
@@ -3133,6 +3704,43 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
           />
         )}
       </div>
+
+      {/* Floating Reopen Pill when Bowler Selection Modal is dismissed */}
+      {awaitingBowlerPick && bowlerModalDismissed && (
+        <div className="fixed bottom-[64px] left-1/2 z-40 -translate-x-1/2">
+          <button
+            type="button"
+            data-reopen-bowler-modal="true"
+            onClick={() => {
+              soundEngine.playButtonTouch();
+              setBowlerModalDismissed(false);
+            }}
+            className="gold-metallic-btn neu-press inline-flex items-center gap-1.5 rounded-full border border-[#FDE047]/70 px-4 py-1.5 text-[11px] font-extrabold tracking-wide shadow-[0_6px_22px_rgba(245,184,46,0.45)]"
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            <span>SELECT BOWLER (OV {Math.floor(activeInnings.ballsBowled / 6) + 1})</span>
+          </button>
+        </div>
+      )}
+
+      {/* Stadium LED Decision Board beside sightscreen (upper-right, zero control overlap) */}
+      {!matchResult && !isInningsBreak && (
+        <div className="pointer-events-none fixed right-2.5 sm:right-4 top-[50px] z-20 hidden md:block">
+          <StadiumDecisionBoard
+            decision={decisionBoard}
+            captionChemistryBadge={userCaptainChem.badgeLabel}
+          />
+        </div>
+      )}
+
+      {/* Interactive DRS Appeal Modal (15s timer + live odds) */}
+      {drsAppeal && (
+        <DrsAppealModal
+          appeal={drsAppeal}
+          onRequestReview={handleRequestDrsReview}
+          onAcceptOnField={handleAcceptDrs}
+        />
+      )}
 
       {/* Non-blocking Center Broadcast Popup (1, 2, FOUR!, SIX!, WICKET!) */}
       {eventCallout && (
@@ -3208,6 +3816,20 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5 whitespace-nowrap shrink-0">
+            <span
+              data-h2h-badge="true"
+              className="hidden sm:inline-flex items-center rounded-md border border-[#F5B82E]/35 bg-[#F5B82E]/10 px-1.5 py-0.5 text-[9.5px] font-bold text-[#FDE047]"
+              title={
+                franchiseSeasonH2H.played > 0
+                  ? `${batterVsBowlerH2H.label} · Season ${franchiseSeasonH2H.label}`
+                  : batterVsBowlerH2H.label
+              }
+            >
+              {batterVsBowlerH2H.label}
+              {franchiseSeasonH2H.played > 0
+                ? ` · ${franchiseSeasonH2H.label}`
+                : ''}
+            </span>
             <span className="text-slate-500 hidden md:inline">|</span>
             <span className="font-extrabold text-[#00E5FF]">
               {target !== null ? `REQ RR ${rrr}` : `CRR ${crr}`}
@@ -3516,6 +4138,64 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
             </div>
           </section>
 
+          {/* CARD 1B: LAST 2 OVERS & HEAD-TO-HEAD */}
+          <section
+            aria-label="Last 2 Overs"
+            data-last-2-overs="true"
+            className="rounded-2xl border border-white/20 bg-[#11162B]/90 p-3.5 sm:p-4 space-y-2.5"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="font-display text-base sm:text-lg font-extrabold tracking-wide text-white">
+                Last 2 Overs
+              </h2>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="rounded-md border border-[#F5B82E]/45 bg-[#F5B82E]/12 px-2 py-0.5 font-mono-num text-[10px] font-bold text-[#FDE047]">
+                  {batterVsBowlerH2H.label}
+                </span>
+                {franchiseSeasonH2H.played > 0 && (
+                  <span className="rounded-md border border-[#00E5FF]/40 bg-[#00E5FF]/12 px-2 py-0.5 font-mono-num text-[10px] font-bold text-[#00E5FF]">
+                    Season: {franchiseSeasonH2H.label}
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {displayInnings.overSummaries.length === 0 ? (
+              <p className="text-xs text-slate-400">
+                No completed overs yet in this innings.
+              </p>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {displayInnings.overSummaries.slice(0, 2).map((ov) => (
+                  <div
+                    key={`ov-summary-${ov.overNumber}`}
+                    className="rounded-xl border border-white/15 bg-black/35 px-3 py-2 space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                      <span className="font-bold text-white truncate">
+                        Over {ov.overNumber} · {ov.bowlerName}
+                      </span>
+                      <span className="font-mono-num font-extrabold text-[#FDE047] shrink-0">
+                        {ov.runs} run{ov.runs === 1 ? '' : 's'}
+                        {ov.wickets > 0 ? ` • ${ov.wickets} wkt` : ''}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {ov.balls.map((b, bIdx) => (
+                        <span
+                          key={`ov-${ov.overNumber}-b-${bIdx}`}
+                          className={`inline-flex h-6 min-w-[24px] items-center justify-center rounded-full border px-1 font-mono-num text-[10px] font-extrabold ${ballBadgeStyle(b)}`}
+                        >
+                          {b}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
           {/* CARD 2: LIVE WINNING CHANCES (DUAL-COLOR GLOWING BAR) */}
           <section
             aria-label="Live Winning Chances"
@@ -3590,7 +4270,7 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
       </aside>
 
       {/* Interactive Horizontal Broadcast Bowler Selection Sheet */}
-      {awaitingBowlerPick && (
+      {awaitingBowlerPick && !bowlerModalDismissed && (
         <div
           role="dialog"
           aria-modal="true"
@@ -3636,6 +4316,18 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
                   className="gold-metallic-btn neu-press inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-extrabold disabled:opacity-40"
                 >
                   <span>✓ CONFIRM BOWLER</span>
+                </button>
+                <button
+                  type="button"
+                  aria-label="Cancel Bowler Selection"
+                  data-bowler-modal-cancel="true"
+                  onClick={() => {
+                    soundEngine.playButtonTouch();
+                    setBowlerModalDismissed(true);
+                  }}
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-white/20 bg-white/[0.06] text-slate-200 hover:bg-rose-500/25 hover:border-rose-400/55 hover:text-white transition"
+                >
+                  <X className="h-4 w-4" />
                 </button>
               </div>
             </div>

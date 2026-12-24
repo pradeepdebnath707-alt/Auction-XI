@@ -102,6 +102,34 @@ export const ALL_ERAS: EraPool[] = [
   '2021-2027',
 ];
 
+export const SELECTABLE_ERA_YEARS = [
+  2008,
+  2010,
+  2016,
+  2019,
+  2020,
+  2024,
+  2026,
+] as const;
+
+export type SelectableEraYear = (typeof SELECTABLE_ERA_YEARS)[number];
+
+export type OvrDisplayMode = 'YEAR' | 'AVG' | 'PEAK';
+
+export function yearsToEraPools(years: number[]): EraPool[] {
+  if (years.length === 0 || years.length >= SELECTABLE_ERA_YEARS.length) {
+    return [...ALL_ERAS];
+  }
+  const set = new Set<EraPool>();
+  for (const y of years) {
+    if (y <= 2010) set.add('2008-2010');
+    else if (y <= 2015) set.add('2011-2015');
+    else if (y <= 2020) set.add('2016-2020');
+    else set.add('2021-2027');
+  }
+  return set.size > 0 ? Array.from(set) : [...ALL_ERAS];
+}
+
 export type SeasonEraPresetId =
   | '2008'
   | '2010'
@@ -365,11 +393,58 @@ export interface Player {
   rankTier?: RankTierCode;
   rankTitle?: string;
   ovr?: number;
+  activeYears?: number[];
+  debutYear?: number;
+  peakYear?: number;
+  yearlyRatings?: Record<number, number>;
+  baseEraOvr?: number;
+  currentFranchiseOVR?: number;
+  ovrMode?: OvrDisplayMode;
+  ovrModeLabel?: string;
   age?: number;
   retiredYear?: number;
   isRookie?: boolean;
   rookieOriginYear?: number;
+  isMemePlayer?: boolean;
+  quote?: string;
+  memeSpecialty?: string;
   hiddenEngine: HiddenEngine;
+}
+
+export type MemePoolType = 'ALL_MEME_BLITZ' | 'MIXED';
+
+export interface ActiveRulesConfig {
+  impactPlayer: boolean;
+  bashBoost: boolean;
+  blazeOver: boolean;
+  memeLordsEnabled: boolean;
+  memePoolType: MemePoolType;
+}
+
+export const DEFAULT_ACTIVE_RULES: ActiveRulesConfig = {
+  impactPlayer: true,
+  bashBoost: false,
+  blazeOver: false,
+  memeLordsEnabled: false,
+  memePoolType: 'MIXED',
+};
+
+export function normalizeActiveRules(
+  rules: Partial<ActiveRulesConfig> | undefined,
+  mode: GameModeId,
+): ActiveRulesConfig {
+  const base: ActiveRulesConfig = {
+    impactPlayer: rules?.impactPlayer !== false,
+    bashBoost: Boolean(rules?.bashBoost),
+    blazeOver: Boolean(rules?.blazeOver),
+    memeLordsEnabled: Boolean(rules?.memeLordsEnabled),
+    memePoolType: rules?.memePoolType === 'ALL_MEME_BLITZ' ? 'ALL_MEME_BLITZ' : 'MIXED',
+  };
+  // ALL-MEME BLITZ is exclusive to BLITZ mode
+  if (base.memePoolType === 'ALL_MEME_BLITZ' && mode !== 'BLITZ') {
+    base.memePoolType = 'MIXED';
+  }
+  return base;
 }
 
 export type GameModeId = 'BLITZ' | 'STANDARD' | 'SUPER_REALISTIC' | 'FREESTYLE';
@@ -664,6 +739,7 @@ export interface RoomConfig {
   botAllowance: number; // 0 up to totalTeams - 1
   mode: GameModeId;
   selectedEras: EraPool[];
+  selectedYears?: number[];
   seasonEraId?: SeasonEraPresetId;
   matchesPerTeam: number;
   leagueRounds: 1 | 2;
@@ -672,6 +748,7 @@ export interface RoomConfig {
   transportMode?: TransportMode;
   customRules?: FreestyleRules;
   shuffleDeckConfig?: BalancedShuffleDeckConfig;
+  activeRules?: ActiveRulesConfig;
 }
 
 export interface AcquiredPlayer {
@@ -689,6 +766,8 @@ export interface Franchise {
   isHost: boolean;
   purseRemainingCr: number;
   captainId: string | null;
+  captainTenureYears?: number;
+  lastCaptainId?: string | null;
   homePitchId?: PitchId;
   seasonalFormFactor?: number;
   savedTournamentXI?: MatchLineup | null;
@@ -770,6 +849,8 @@ export interface BallOutcomeEvent {
   isBoundaryFour: boolean;
   isBoundarySix: boolean;
   isExtra: boolean;
+  isNoBall?: boolean;
+  isFreeHit?: boolean;
   commentary: string;
   batterName: string;
   bowlerName: string;
@@ -809,6 +890,8 @@ export interface InningsState {
   impactSubInName: string | null;
   impactSubOutId: string | null;
   impactSubOutName: string | null;
+  blazeOverUsed?: boolean;
+  blazeOverNumber?: number | null;
   bowlingImpactSubUsed?: boolean;
   bowlingImpactSubInId?: string | null;
   bowlingImpactSubInName?: string | null;
@@ -826,7 +909,10 @@ export interface InningsState {
   partnershipBalls?: number;
   batterSetMeters?: Record<string, number>;
   batterBoundaries?: Record<string, number>;
+  battingReviewsLeft?: number;
+  bowlingReviewsLeft?: number;
   superHitUsedIds?: string[];
+  freeHitActive?: boolean;
 }
 
 export type FixtureStage =
@@ -882,6 +968,7 @@ export interface MatchFixture {
   completed: boolean;
   isDraw?: boolean;
   winnerId: string | null;
+  bashBoostWinnerId?: string | null;
   resultSummary: string | null;
   manOfTheMatch?: ManOfTheMatchAward | null;
   innings1: InningsState | null;
@@ -900,6 +987,7 @@ export interface PointsRow {
   lost: number;
   tied: number;
   points: number;
+  bonusPoints?: number;
   runsScored: number;
   ballsFaced: number;
   runsConceded: number;
@@ -1028,6 +1116,8 @@ export interface TradeOffer {
   cashAmountCr: number; // +ve = cash paid by proposer to receiver
   status: 'PENDING' | 'ACCEPTED' | 'REJECTED';
   rationale: string;
+  isPlayerRequest?: boolean;
+  appealText?: string;
 }
 
 export interface CareerYearArchive {
@@ -1091,10 +1181,76 @@ export interface SessionState {
   releasedPlayers: Player[];
   incomingOffers: TradeOffer[];
   lastSeasonPerformances?: Record<string, PlayerSeasonPerformance>;
+  legacyVault?: FranchiseLegacyVault | null;
+  pendingSquadAudit?: SeasonSquadAudit | null;
+  playerRatings?: Record<string, number>;
   activeFixtureId: string | null;
   activeHomeLineup: MatchLineup | null;
   activeAwayLineup: MatchLineup | null;
   restoredMatchSnapshot?: LiveMatchSnapshot | null;
+}
+
+export interface LegacyPlayerTotals {
+  playerId: string;
+  playerName: string;
+  role: string;
+  matches: number;
+  runs: number;
+  balls: number;
+  fifties: number;
+  hundreds: number;
+  wickets: number;
+  ballsBowled: number;
+  runsConceded: number;
+  bestBowlingWkts: number;
+  bestBowlingRuns: number;
+  mvpPoints: number;
+  lastYear: number;
+}
+
+export interface LegacyPairTotals {
+  key: string;
+  category: 'BATTING' | 'SPIN' | 'PACE';
+  playerAId: string;
+  playerAName: string;
+  playerBId: string;
+  playerBName: string;
+  matches: number;
+  partnershipRuns: number;
+  partnershipBalls: number;
+  combinedWickets: number;
+  combinedRunsConceded: number;
+  combinedBallsBowled: number;
+}
+
+export interface FranchiseLegacyVault {
+  franchiseId: string;
+  seasonsTracked: number[];
+  allTimePlayers: Record<string, LegacyPlayerTotals>;
+  allTimePairs: Record<string, LegacyPairTotals>;
+  currentSeasonPlayers: Record<string, LegacyPlayerTotals>;
+  currentSeasonPairs: Record<string, LegacyPairTotals>;
+}
+
+export interface SeasonOvrChange {
+  playerId: string;
+  playerName: string;
+  role: PlayerRole;
+  previousOvr: number;
+  newOvr: number;
+  delta: number;
+  reason: 'HOT_FORM' | 'COLD_FORM' | 'BENCH_RUST' | 'STEADY';
+  note: string;
+  matchesPlayed: number;
+  teamMatches: number;
+}
+
+export interface SeasonSquadAudit {
+  year: number;
+  biggestRiser: SeasonOvrChange | null;
+  biggestDropper: SeasonOvrChange | null;
+  unusedBenchAlert: SeasonOvrChange | null;
+  allChanges: SeasonOvrChange[];
 }
 
 export interface SaveSlotRecord {
@@ -1107,6 +1263,8 @@ export interface SaveSlotRecord {
   maxYears: number;
   phaseLabel: string;
   savedAtIso: string;
+  activeRules?: ActiveRulesConfig;
+  playerRatings?: Record<string, number>;
   session: SessionState;
 }
 

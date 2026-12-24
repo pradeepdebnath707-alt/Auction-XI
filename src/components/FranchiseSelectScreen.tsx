@@ -1,30 +1,42 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  BookOpen,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Gavel,
   MapPin,
   ShieldCheck,
+  Sparkles,
   Wallet,
 } from 'lucide-react';
 import stadiumTitleBg from '../assets/images/stadium_title_bg_1796498721671.jpg';
-import { filterAndDeduplicatePool } from '../engine/auctionEngine';
+import { getMemePlayers } from '../engine/memePlayers';
+import {
+  filterPlayersBySelectedYears,
+  getOvrModeForSelectedYears,
+  loadCuratedPlayers,
+} from '../engine/playerLoader';
 import { getPitchBadges, getPitchById } from '../engine/pitchDatabase';
 import {
+  ActiveRulesConfig,
+  DEFAULT_ACTIVE_RULES,
   EraPool,
   OFFICIAL_IPL_FRANCHISES,
   OfficialFranchise,
   PitchId,
   RoomConfig,
-  SEASON_ERA_PRESETS,
+  SELECTABLE_ERA_YEARS,
   SeasonEraPresetId,
+  normalizeActiveRules,
   resolveModeSpec,
   resolveSeasonEraPresetId,
+  yearsToEraPools,
 } from '../engine/types';
 import { soundEngine } from '../utils/soundEngine';
 import { TopHudBar } from './GameHudChrome';
+import { RulebookModal } from './RulebookModal';
 
 export const ACTIVE_FRANCHISE_CODES = [
   'MI',
@@ -37,6 +49,11 @@ export const ACTIVE_FRANCHISE_CODES = [
   'PBKS',
   'GT',
   'LSG',
+  'DCG',
+  'PWI',
+  'RPS',
+  'GL',
+  'KTK',
 ] as const;
 
 const HOME_PITCH_BY_CODE: Record<string, PitchId> = {
@@ -50,6 +67,15 @@ const HOME_PITCH_BY_CODE: Record<string, PitchId> = {
   RR: 'gabba',
   LSG: 'chepauk',
   SRH: 'wankhede',
+  DCG: 'wankhede',
+  PWI: 'dubai',
+  RPS: 'dubai',
+  GL: 'narendra_modi',
+  KTK: 'chepauk',
+};
+
+const DISPLAY_BADGE_CODE: Record<string, string> = {
+  DCG: 'DEC',
 };
 
 export interface FranchiseSelectScreenProps {
@@ -60,6 +86,8 @@ export interface FranchiseSelectScreenProps {
     franchise: OfficialFranchise,
     selectedEras: EraPool[],
     seasonEraId: SeasonEraPresetId,
+    selectedYears: number[],
+    activeRules: ActiveRulesConfig,
   ) => void;
 }
 
@@ -79,21 +107,83 @@ export const FranchiseSelectScreen: React.FC<FranchiseSelectScreenProps> = ({
 
   const modeSpec = useMemo(() => resolveModeSpec(pendingConfig), [pendingConfig]);
 
-  // Season / Era preset selector (defaults from pendingConfig)
-  const [selectedEraPresetId, setSelectedEraPresetId] = useState<SeasonEraPresetId>(
-    () => pendingConfig.seasonEraId ?? resolveSeasonEraPresetId(pendingConfig.selectedEras),
+  const allCuratedPlayers = useMemo(() => loadCuratedPlayers(), []);
+  const memeCount = useMemo(() => getMemePlayers().length, []);
+
+  // Rulebook state synced to active mode (Impact Player & Power Surge removed)
+  const [activeRules, setActiveRules] = useState<ActiveRulesConfig>(() =>
+    normalizeActiveRules(
+      pendingConfig.activeRules ?? DEFAULT_ACTIVE_RULES,
+      pendingConfig.mode,
+    ),
   );
-  const selectedEraPreset = useMemo(
+  const [rulebookOpen, setRulebookOpen] = useState<boolean>(false);
+
+  // Multi-Select Season / Era Year Toggle Grid (defaults to ALL ERAS unless pendingConfig specifies years)
+  const [selectedYears, setSelectedYears] = useState<number[]>(() => {
+    if (pendingConfig.selectedYears && pendingConfig.selectedYears.length > 0) {
+      return [...pendingConfig.selectedYears].sort((a, b) => a - b);
+    }
+    return [...SELECTABLE_ERA_YEARS];
+  });
+
+  const isAllEras = selectedYears.length === SELECTABLE_ERA_YEARS.length;
+  const activeEras = useMemo(() => yearsToEraPools(selectedYears), [selectedYears]);
+  const selectedEraPresetId: SeasonEraPresetId = useMemo(
+    () => (isAllEras ? 'ALL_TIME_MIX' : resolveSeasonEraPresetId(activeEras)),
+    [isAllEras, activeEras],
+  );
+  const ovrModeMeta = useMemo(
+    () => getOvrModeForSelectedYears(selectedYears),
+    [selectedYears],
+  );
+  const realPoolCount = useMemo(
     () =>
-      SEASON_ERA_PRESETS.find((p) => p.id === selectedEraPresetId) ??
-      SEASON_ERA_PRESETS[SEASON_ERA_PRESETS.length - 1],
-    [selectedEraPresetId],
+      filterPlayersBySelectedYears(
+        selectedYears,
+        allCuratedPlayers,
+        activeEras,
+      ).length,
+    [selectedYears, allCuratedPlayers, activeEras],
   );
-  const activeEras = selectedEraPreset.eras;
-  const matchingPoolCount = useMemo(
-    () => filterAndDeduplicatePool(activeEras).length,
-    [activeEras],
-  );
+  const matchingPoolCount = useMemo(() => {
+    if (
+      activeRules.memeLordsEnabled &&
+      activeRules.memePoolType === 'ALL_MEME_BLITZ' &&
+      pendingConfig.mode === 'BLITZ'
+    ) {
+      return memeCount;
+    }
+    if (activeRules.memeLordsEnabled && activeRules.memePoolType === 'MIXED') {
+      return realPoolCount + memeCount;
+    }
+    return realPoolCount;
+  }, [activeRules, pendingConfig.mode, memeCount, realPoolCount]);
+  const activeRulesCount =
+    (activeRules.impactPlayer ? 1 : 0) +
+    (activeRules.bashBoost ? 1 : 0) +
+    (activeRules.blazeOver ? 1 : 0) +
+    (activeRules.memeLordsEnabled ? 1 : 0);
+
+  const toggleAllEras = () => {
+    soundEngine.playButtonTouch();
+    setSelectedYears([...SELECTABLE_ERA_YEARS]);
+  };
+
+  const toggleSingleYear = (year: number) => {
+    soundEngine.playButtonTouch();
+    setSelectedYears((prev) => {
+      if (prev.length === SELECTABLE_ERA_YEARS.length) {
+        // Switching out of ALL ERAS isolates the tapped year immediately for intuitive picking
+        return [year];
+      }
+      if (prev.includes(year)) {
+        const next = prev.filter((y) => y !== year);
+        return next.length === 0 ? [...SELECTABLE_ERA_YEARS] : next;
+      }
+      return [...prev, year].sort((a, b) => a - b);
+    });
+  };
 
   // Carousel viewport focus starts at index 0, but NO franchise is auto-selected or confirmed!
   const [focusedIndex, setFocusedIndex] = useState<number>(0);
@@ -133,7 +223,13 @@ export const FranchiseSelectScreen: React.FC<FranchiseSelectScreenProps> = ({
   const handleEnterAuction = () => {
     if (!confirmedClub) return;
     soundEngine.playScreenSlide();
-    onConfirmAndEnterAuction(confirmedClub, activeEras, selectedEraPresetId);
+    onConfirmAndEnterAuction(
+      confirmedClub,
+      activeEras,
+      selectedEraPresetId,
+      selectedYears,
+      normalizeActiveRules(activeRules, pendingConfig.mode),
+    );
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -193,9 +289,9 @@ export const FranchiseSelectScreen: React.FC<FranchiseSelectScreenProps> = ({
         purseRemainingCr={modeSpec.startingPurseCr}
       />
 
-      {/* Slim Heading Row */}
-      <header className="relative z-20 shrink-0 px-3 sm:px-6 pt-2 pb-1 flex items-center justify-between gap-3 max-w-[1280px] w-full mx-auto">
-        <div className="flex items-center gap-2.5 min-w-0">
+      {/* Uncluttered Heading + Rulebook Trigger Row */}
+      <header className="relative z-20 shrink-0 px-3 sm:px-6 pt-1.5 [@media(max-height:500px)]:pt-1 pb-1 flex flex-wrap items-center justify-between gap-2 max-w-[1280px] w-full mx-auto">
+        <div className="flex items-center gap-2 min-w-0 flex-1">
           <button
             type="button"
             onClick={() => {
@@ -203,92 +299,157 @@ export const FranchiseSelectScreen: React.FC<FranchiseSelectScreenProps> = ({
               onBack();
             }}
             aria-label="Back to Home"
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-blue-400/30 bg-[#0A132C]/90 text-white hover:border-[#F5B82E]"
+            className="inline-flex h-7 w-7 sm:h-8 sm:w-8 shrink-0 items-center justify-center rounded-lg border border-blue-400/30 bg-[#0A132C]/90 text-white hover:border-[#F5B82E]"
           >
             <ArrowLeft className="h-4 w-4" />
           </button>
           <div className="min-w-0">
-            <h1 className="font-display text-lg sm:text-2xl font-extrabold uppercase tracking-wider text-white leading-none truncate">
+            <h1
+              className="font-display font-extrabold uppercase tracking-wider text-white leading-none truncate"
+              style={{ fontSize: 'clamp(14px, 1.9vw, 22px)' }}
+            >
               Choose Your Franchise
             </h1>
-            <p className="text-[10.5px] sm:text-xs text-slate-300 truncate">
-              Tap a club card to select, confirm your pick, then enter the Auction Room.
+            <p
+              className="text-slate-300 truncate mt-0.5 [@media(max-height:500px)]:hidden"
+              style={{ fontSize: 'clamp(10.5px, 1.15vw, 12.5px)' }}
+            >
+              Pick a club, tune Era &amp; Rulebook, confirm, then enter the Auction Room.
             </p>
           </div>
         </div>
 
-        <div className="hidden sm:flex items-center gap-2 shrink-0 text-[11px] font-bold">
+        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            data-open-rulebook="true"
+            onClick={() => {
+              soundEngine.playButtonTouch();
+              setRulebookOpen(true);
+            }}
+            className={`neu-press inline-flex items-center gap-1.5 rounded-full border px-2.5 sm:px-3 py-1 font-extrabold uppercase tracking-wide whitespace-nowrap transition ${
+              activeRules.memeLordsEnabled
+                ? 'border-purple-400/80 bg-purple-500/22 text-purple-100 shadow-[0_0_14px_rgba(168,85,247,0.3)]'
+                : activeRulesCount > 0
+                  ? 'border-[#F5B82E]/70 bg-[#F5B82E]/18 text-[#FDE047]'
+                  : 'border-sky-400/50 bg-[#0A132C]/90 text-sky-100 hover:border-[#F5B82E]'
+            }`}
+            style={{ fontSize: 'clamp(10px, 1.1vw, 11.5px)' }}
+          >
+            {activeRules.memeLordsEnabled ? (
+              <Sparkles className="h-3.5 w-3.5 text-purple-300 shrink-0" />
+            ) : (
+              <BookOpen className="h-3.5 w-3.5 text-[#FDE047] shrink-0" />
+            )}
+            <span>Rulebook{activeRulesCount > 0 ? ` (${activeRulesCount})` : ''}</span>
+          </button>
+
           <span
-            className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 ${
+            className={`hidden md:inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-bold whitespace-nowrap ${
               confirmedClub
                 ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200'
                 : selectedClub
                   ? 'border-[#F5B82E]/55 bg-[#F5B82E]/15 text-[#FDE047]'
                   : 'border-white/20 bg-white/5 text-slate-300'
             }`}
+            style={{ fontSize: 'clamp(10px, 1.1vw, 11.5px)' }}
           >
             {confirmedClub ? (
               <>
-                <CheckCircle2 className="h-3.5 w-3.5" />
-                <span>LOCKED: {confirmedClub.shortCode}</span>
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                <span>LOCKED: {DISPLAY_BADGE_CODE[confirmedClub.shortCode] ?? confirmedClub.shortCode}</span>
               </>
             ) : selectedClub ? (
               <>
-                <ShieldCheck className="h-3.5 w-3.5" />
-                <span>SELECTED: {selectedClub.shortCode} (CONFIRM BELOW)</span>
+                <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                <span>PICKED: {DISPLAY_BADGE_CODE[selectedClub.shortCode] ?? selectedClub.shortCode}</span>
               </>
             ) : (
-              <span>NO FRANCHISE SELECTED</span>
+              <span>NO CLUB LOCKED</span>
             )}
           </span>
         </div>
       </header>
 
-      {/* Compact Season / Era Year Selector Bar */}
+      {/* Uncluttered Era & Pool Control Bar */}
       <div
         aria-label="Select Player Era or Season"
         data-era-selector="true"
-        className="relative z-20 shrink-0 px-3 sm:px-6 pb-1 max-w-[1280px] w-full mx-auto"
+        className="relative z-20 shrink-0 px-3 sm:px-6 pb-0.5 max-w-[1280px] w-full mx-auto"
       >
-        <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 rounded-xl border border-blue-400/25 bg-[#080F22]/88 px-2.5 py-1.5 backdrop-blur-sm">
-          <div className="flex items-center gap-2 min-w-0 shrink-0">
-            <span className="text-[10px] sm:text-[10.5px] font-extrabold uppercase tracking-wider text-[#FDE047] whitespace-nowrap">
-              SELECT PLAYER ERA / SEASON
+        <div className="flex flex-wrap items-center justify-between gap-1.5 sm:gap-2.5 rounded-xl border border-blue-400/25 bg-[#080F22]/88 px-2.5 sm:px-3 py-1.5 [@media(max-height:500px)]:py-1 backdrop-blur-sm">
+          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+            <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#FDE047] whitespace-nowrap">
+              ERAS
             </span>
             <span
               data-era-pool-count="true"
               className="rounded-full border border-sky-400/40 bg-sky-500/15 px-2 py-0.5 font-mono-num text-[9.5px] font-bold text-sky-200 whitespace-nowrap"
             >
-              {matchingPoolCount} Stars
+              {matchingPoolCount} {activeRules.memeLordsEnabled && activeRules.memePoolType === 'ALL_MEME_BLITZ' && pendingConfig.mode === 'BLITZ' ? 'Memes' : 'Stars'}
             </span>
+            <span
+              data-era-ovr-mode="true"
+              className={`rounded-full border px-2 py-0.5 font-mono-num text-[9px] font-extrabold uppercase tracking-wider whitespace-nowrap ${
+                ovrModeMeta.mode === 'PEAK'
+                  ? 'border-[#FDE047]/65 bg-[#F5B82E]/20 text-[#FDE047]'
+                  : ovrModeMeta.mode === 'AVG'
+                    ? 'border-sky-400/60 bg-sky-500/20 text-sky-200'
+                    : 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200'
+              }`}
+            >
+              {ovrModeMeta.label}
+            </span>
+            {activeRules.memeLordsEnabled && (
+              <span
+                data-active-meme-pill="true"
+                className="rounded-full border border-purple-400/70 bg-purple-500/22 px-2 py-0.5 font-mono-num text-[9px] font-extrabold uppercase tracking-wider text-purple-100 whitespace-nowrap"
+              >
+                {activeRules.memePoolType === 'ALL_MEME_BLITZ' && pendingConfig.mode === 'BLITZ'
+                  ? 'ALL-MEME BLITZ'
+                  : 'MIXED MEMES (+77)'}
+              </span>
+            )}
           </div>
 
           <div
-            role="radiogroup"
-            aria-label="Season Era Presets"
-            className="flex items-center gap-1 overflow-x-auto neu-scroll flex-nowrap py-0.5"
+            role="group"
+            aria-label="Multi-Select Era Years"
+            className="flex flex-wrap items-center gap-1 sm:gap-1.5 min-w-0"
           >
-            {SEASON_ERA_PRESETS.map((preset) => {
-              const active = preset.id === selectedEraPresetId;
+            <button
+              type="button"
+              aria-pressed={isAllEras}
+              data-era-pill="ALL"
+              title="All Eras with Peak-Year OVR Boost"
+              onClick={toggleAllEras}
+              className={`neu-press rounded-full border px-2.5 py-0.5 sm:py-1 font-extrabold uppercase tracking-wide whitespace-nowrap shrink-0 transition ${
+                isAllEras
+                  ? 'gold-metallic-btn border-[#FDE047] text-[#070812] shadow-[0_0_12px_rgba(245,184,46,0.45)]'
+                  : 'border-white/15 bg-black/45 text-slate-300 hover:border-sky-300/60 hover:text-white'
+              }`}
+              style={{ fontSize: 'clamp(9.5px, 1.05vw, 11px)' }}
+            >
+              ALL ERAS
+            </button>
+            {SELECTABLE_ERA_YEARS.map((year) => {
+              const active = !isAllEras && selectedYears.includes(year);
               return (
                 <button
-                  key={preset.id}
+                  key={year}
                   type="button"
-                  role="radio"
-                  aria-checked={active}
-                  data-era-pill={preset.id}
-                  title={preset.subtitle}
-                  onClick={() => {
-                    soundEngine.playButtonTouch();
-                    setSelectedEraPresetId(preset.id);
-                  }}
-                  className={`neu-press rounded-full border px-2.5 py-1 text-[10px] sm:text-[10.5px] font-extrabold uppercase tracking-wide whitespace-nowrap shrink-0 transition ${
+                  aria-pressed={active}
+                  data-era-pill={String(year)}
+                  title={`Include players active in ${year}`}
+                  onClick={() => toggleSingleYear(year)}
+                  className={`neu-press rounded-full border px-2.5 py-0.5 sm:py-1 font-mono-num font-extrabold uppercase tracking-wide whitespace-nowrap shrink-0 transition ${
                     active
-                      ? 'gold-metallic-btn border-[#FDE047] text-[#070812] shadow-[0_0_12px_rgba(245,184,46,0.45)]'
+                      ? 'border-[#00E5FF] bg-[#00E5FF]/25 text-[#E0FCFF] shadow-[0_0_10px_rgba(0,229,255,0.4)]'
                       : 'border-white/15 bg-black/45 text-slate-300 hover:border-sky-300/60 hover:text-white'
                   }`}
+                  style={{ fontSize: 'clamp(9.5px, 1.05vw, 11px)' }}
                 >
-                  {preset.label}
+                  {year}
                 </button>
               );
             })}
@@ -308,12 +469,12 @@ export const FranchiseSelectScreen: React.FC<FranchiseSelectScreenProps> = ({
           type="button"
           aria-label="Previous Franchise"
           onClick={() => shiftFocus(-1)}
-          className="absolute left-2 sm:left-5 z-30 inline-flex h-10 w-10 items-center justify-center rounded-full border border-blue-400/35 bg-[#070B18]/90 text-white shadow-xl hover:border-[#F5B82E] active:scale-95 transition"
+          className="absolute left-2 sm:left-5 z-30 inline-flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-full border border-blue-400/35 bg-[#070B18]/90 text-white shadow-xl hover:border-[#F5B82E] active:scale-95 transition"
         >
           <ChevronLeft className="h-5 w-5" />
         </button>
 
-        <div className="relative h-full max-h-[290px] sm:max-h-[320px] w-full max-w-[1060px] flex items-center justify-center">
+        <div className="relative h-full max-h-[220px] sm:max-h-[300px] [@media(max-height:500px)]:max-h-[192px] w-full max-w-[1060px] flex items-center justify-center">
           {activeClubs.map((club, idx) => {
             const offset = getRelativeOffset(idx);
             const absOff = Math.abs(offset);
@@ -329,7 +490,7 @@ export const FranchiseSelectScreen: React.FC<FranchiseSelectScreenProps> = ({
             const translateX = offset * 278;
             const translateZ = isFocused ? 50 : -absOff * 70;
             const rotateY = offset === 0 ? 0 : offset > 0 ? -16 : 16;
-            const scale = isFocused ? 1.05 : absOff === 1 ? 0.84 : 0.7;
+            const scale = isFocused ? 1.0 : absOff === 1 ? 0.82 : 0.68;
             const opacity = isFocused ? 1 : absOff === 1 ? 0.92 : 0.65;
 
             return (
@@ -339,7 +500,7 @@ export const FranchiseSelectScreen: React.FC<FranchiseSelectScreenProps> = ({
                 aria-pressed={isSelected}
                 data-franchise-card={club.shortCode}
                 onClick={() => handleCardClick(club, idx)}
-                className={`absolute w-[238px] sm:w-[264px] rounded-2xl border p-3.5 sm:p-4 text-left flex flex-col justify-between transition-all duration-300 cursor-pointer overflow-hidden ${
+                className={`absolute w-[228px] sm:w-[264px] h-[168px] sm:h-[208px] [@media(max-height:500px)]:h-[168px] rounded-2xl border p-2.5 sm:p-4 [@media(max-height:500px)]:p-2.5 text-left flex flex-col justify-between transition-all duration-300 cursor-pointer overflow-hidden ${
                   isConfirmed
                     ? 'border-emerald-400 shadow-[0_0_32px_rgba(52,211,153,0.48)]'
                     : isSelected
@@ -354,36 +515,40 @@ export const FranchiseSelectScreen: React.FC<FranchiseSelectScreenProps> = ({
                   filter: isFocused ? 'none' : absOff === 1 ? 'brightness(0.72)' : 'brightness(0.5)',
                   zIndex: 20 - absOff,
                   background: `linear-gradient(155deg, ${club.primaryHex}42 0%, #0A1026 50%, #070812 100%)`,
-                  minHeight: '220px',
                 }}
               >
                 {/* Top Crest + Status */}
                 <div className="flex items-start justify-between gap-2">
                   <div
-                    className="flex h-12 w-12 items-center justify-center rounded-xl font-display text-lg font-extrabold text-white shadow-lg shrink-0"
+                    className="flex h-9 w-9 sm:h-12 sm:w-12 [@media(max-height:500px)]:h-8 [@media(max-height:500px)]:w-8 items-center justify-center rounded-xl font-display text-sm sm:text-lg [@media(max-height:500px)]:text-sm font-extrabold text-white shadow-lg shrink-0"
                     style={{
                       background: `linear-gradient(145deg, ${club.primaryHex}, #070812 135%)`,
                       border: `2px solid ${club.secondaryHex}`,
                     }}
                   >
-                    {club.shortCode}
+                    {DISPLAY_BADGE_CODE[club.shortCode] ?? club.shortCode}
                   </div>
                   <div className="flex flex-col items-end gap-1">
+                    {club.status === 'HISTORIC' && (
+                      <span className="rounded-full border border-[#F5B82E]/60 bg-[#F5B82E]/20 px-1.5 py-0.5 text-[8px] font-extrabold uppercase tracking-wider text-[#FDE047]">
+                        CLASSIC
+                      </span>
+                    )}
                     {isConfirmed ? (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500 px-2 py-0.5 text-[9px] font-extrabold uppercase text-[#070812]">
+                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500 px-2 py-0.5 text-[8.5px] font-extrabold uppercase text-[#070812]">
                         <CheckCircle2 className="h-2.5 w-2.5" />
                         Confirmed
                       </span>
                     ) : isSelected ? (
-                      <span className="rounded-full bg-[#F5B82E] px-2 py-0.5 text-[9px] font-extrabold uppercase text-[#070812]">
+                      <span className="rounded-full bg-[#F5B82E] px-2 py-0.5 text-[8.5px] font-extrabold uppercase text-[#070812]">
                         Selected
                       </span>
                     ) : (
-                      <span className="rounded-full border border-white/15 bg-black/40 px-2 py-0.5 text-[9px] font-bold uppercase text-slate-300">
+                      <span className="rounded-full border border-white/15 bg-black/40 px-2 py-0.5 text-[8.5px] font-bold uppercase text-slate-300">
                         Tap to Pick
                       </span>
                     )}
-                    <div className="flex items-center gap-1">
+                    <div className="flex items-center gap-1 [@media(max-height:500px)]:hidden">
                       <span
                         className="h-2.5 w-2.5 rounded-full border border-white/40"
                         style={{ backgroundColor: club.primaryHex }}
@@ -397,29 +562,29 @@ export const FranchiseSelectScreen: React.FC<FranchiseSelectScreenProps> = ({
                 </div>
 
                 {/* Club Name */}
-                <div className="my-2">
-                  <div className="font-display text-xl sm:text-2xl font-extrabold uppercase leading-tight text-white">
+                <div className="my-1 sm:my-1.5 [@media(max-height:500px)]:my-0.5">
+                  <div className="font-display text-base sm:text-xl [@media(max-height:500px)]:text-base font-extrabold uppercase leading-tight text-white truncate">
                     {club.name}
                   </div>
-                  <div className="mt-1 flex items-center gap-1 text-[10.5px] font-semibold text-sky-200 truncate">
+                  <div className="mt-0.5 flex items-center gap-1 text-[10px] sm:text-[10.5px] font-semibold text-sky-200 truncate">
                     <MapPin className="h-3 w-3 shrink-0 text-[#F5B82E]" />
                     <span className="truncate">{pitch.name}</span>
                   </div>
                 </div>
 
                 {/* Pitch DNA + Starting Purse */}
-                <div className="space-y-2 border-t border-white/10 pt-2">
+                <div className="space-y-1 sm:space-y-1.5 [@media(max-height:500px)]:space-y-1 border-t border-white/10 pt-1.5 [@media(max-height:500px)]:pt-1">
                   <div className="flex flex-wrap gap-1">
                     {pitchBadges.map((b) => (
                       <span
                         key={b.label}
-                        className={`rounded border px-1.5 py-0.5 text-[9px] font-extrabold uppercase ${toneBadgeClass(b.tone)}`}
+                        className={`rounded border px-1.5 py-0.5 text-[8.5px] sm:text-[9px] font-extrabold uppercase ${toneBadgeClass(b.tone)}`}
                       >
                         {b.label}
                       </span>
                     ))}
                   </div>
-                  <div className="flex items-center justify-between text-[11px] font-mono-num">
+                  <div className="flex items-center justify-between text-[10px] sm:text-[11px] font-mono-num">
                     <span className="inline-flex items-center gap-1 text-slate-300">
                       <Wallet className="h-3 w-3 text-[#F5B82E]" />
                       <span>Start Purse</span>
@@ -438,17 +603,17 @@ export const FranchiseSelectScreen: React.FC<FranchiseSelectScreenProps> = ({
           type="button"
           aria-label="Next Franchise"
           onClick={() => shiftFocus(1)}
-          className="absolute right-2 sm:right-5 z-30 inline-flex h-10 w-10 items-center justify-center rounded-full border border-blue-400/35 bg-[#070B18]/90 text-white shadow-xl hover:border-[#F5B82E] active:scale-95 transition"
+          className="absolute right-2 sm:right-5 z-30 inline-flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-full border border-blue-400/35 bg-[#070B18]/90 text-white shadow-xl hover:border-[#F5B82E] active:scale-95 transition"
         >
           <ChevronRight className="h-5 w-5" />
         </button>
       </section>
 
-      {/* Bottom Rail: Quick 10-Club Strip + Confirm + Enter Auction CTAs */}
-      <footer className="relative z-20 shrink-0 px-3 sm:px-6 pb-3 pt-1.5 border-t border-blue-400/15 bg-[#070B18]/90">
-        <div className="mx-auto max-w-[1280px] flex flex-wrap items-center justify-between gap-2.5">
-          {/* Quick 10-Franchise Selector Dots */}
-          <div className="flex items-center gap-1 overflow-x-auto neu-scroll flex-nowrap">
+      {/* Bottom Rail: Quick 15-Club Strip + Confirm + Enter Auction CTAs */}
+      <footer className="relative z-20 shrink-0 px-3 sm:px-6 pb-2 [@media(max-height:500px)]:pb-1.5 pt-1.5 border-t border-blue-400/15 bg-[#070B18]/90">
+        <div className="mx-auto max-w-[1280px] flex flex-nowrap items-center justify-between gap-2">
+          {/* Quick 15-Franchise Selector Dots */}
+          <div className="flex items-center gap-1 overflow-x-auto neu-scroll flex-nowrap min-w-0 flex-1 py-0.5">
             {activeClubs.map((club, idx) => {
               const isSelected = selectedFranchiseId === club.id;
               const isConfirmed = confirmedFranchiseId === club.id;
@@ -457,7 +622,7 @@ export const FranchiseSelectScreen: React.FC<FranchiseSelectScreenProps> = ({
                   key={club.id}
                   type="button"
                   onClick={() => handleCardClick(club, idx)}
-                  className={`rounded-lg border px-2 py-1 text-[10px] font-extrabold uppercase whitespace-nowrap transition ${
+                  className={`rounded-lg border px-1.5 sm:px-2 py-1 text-[9.5px] sm:text-[10px] font-extrabold uppercase whitespace-nowrap shrink-0 transition ${
                     isConfirmed
                       ? 'border-emerald-400 bg-emerald-500/25 text-emerald-100'
                       : isSelected
@@ -467,20 +632,20 @@ export const FranchiseSelectScreen: React.FC<FranchiseSelectScreenProps> = ({
                           : 'border-white/10 bg-black/40 text-slate-400 hover:text-white'
                   }`}
                 >
-                  {club.shortCode}
+                  {DISPLAY_BADGE_CODE[club.shortCode] ?? club.shortCode}
                 </button>
               );
             })}
           </div>
 
           {/* 2-Step Confirmation Action Bar */}
-          <div className="flex items-center gap-2 shrink-0 ml-auto">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
               disabled={!selectedClub || Boolean(confirmedClub)}
               onClick={handleConfirmFranchise}
               data-confirm-franchise="true"
-              className={`neu-press inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-4 py-1.5 text-xs font-extrabold uppercase tracking-wider transition ${
+              className={`neu-press inline-flex min-h-[34px] sm:min-h-[38px] items-center gap-1.5 rounded-xl border px-3 sm:px-4 py-1 text-[10.5px] sm:text-xs font-extrabold uppercase tracking-wider whitespace-nowrap transition ${
                 confirmedClub
                   ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200 cursor-default'
                   : selectedClub
@@ -488,12 +653,12 @@ export const FranchiseSelectScreen: React.FC<FranchiseSelectScreenProps> = ({
                     : 'border-white/15 bg-white/5 text-slate-500 cursor-not-allowed opacity-55'
               }`}
             >
-              <CheckCircle2 className="h-3.5 w-3.5" />
+              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
               <span>
                 {confirmedClub
-                  ? `CONFIRMED ${confirmedClub.shortCode}`
+                  ? `CONFIRMED ${DISPLAY_BADGE_CODE[confirmedClub.shortCode] ?? confirmedClub.shortCode}`
                   : selectedClub
-                    ? `CONFIRM ${selectedClub.shortCode}`
+                    ? `CONFIRM ${DISPLAY_BADGE_CODE[selectedClub.shortCode] ?? selectedClub.shortCode}`
                     : 'CONFIRM FRANCHISE'}
               </span>
             </button>
@@ -503,23 +668,31 @@ export const FranchiseSelectScreen: React.FC<FranchiseSelectScreenProps> = ({
               disabled={!confirmedClub}
               onClick={handleEnterAuction}
               data-enter-auction="true"
-              className={`neu-press inline-flex min-h-[38px] items-center gap-2 rounded-xl px-5 py-1.5 font-display text-sm sm:text-base font-extrabold uppercase tracking-wider transition ${
+              className={`neu-press inline-flex min-h-[34px] sm:min-h-[38px] items-center gap-1.5 rounded-xl px-3.5 sm:px-5 py-1 font-display text-xs sm:text-base font-extrabold uppercase tracking-wider whitespace-nowrap transition ${
                 confirmedClub
                   ? 'gold-metallic-btn shadow-[0_0_24px_rgba(245,184,46,0.45)] cursor-pointer'
                   : 'border border-white/15 bg-slate-800/70 text-slate-500 cursor-not-allowed opacity-50'
               }`}
             >
-              <Gavel className="h-4 w-4" />
+              <Gavel className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" />
               <span>ENTER AUCTION</span>
             </button>
           </div>
         </div>
         {!confirmedClub && (
-          <div className="mx-auto max-w-[1280px] text-right mt-1 text-[10px] font-semibold text-slate-400">
+          <div className="mx-auto max-w-[1280px] text-right mt-1 text-[10px] font-semibold text-slate-400 [@media(max-height:500px)]:hidden">
             Active club focus: {focusedClub.name} — tap any card and confirm to unlock Enter Auction.
           </div>
         )}
       </footer>
+
+      <RulebookModal
+        open={rulebookOpen}
+        onClose={() => setRulebookOpen(false)}
+        mode={pendingConfig.mode}
+        activeRules={activeRules}
+        onChangeRules={setActiveRules}
+      />
     </main>
   );
 };

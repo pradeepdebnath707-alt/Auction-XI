@@ -6,6 +6,7 @@ import {
   getOfficialAbilityTag,
   getPlayerRankProfile,
 } from './ballResolutionEngine';
+import { getMemePlayers } from './memePlayers';
 import {
   ALL_ERAS,
   AUCTION_SET_ORDER,
@@ -20,14 +21,282 @@ import {
   EraPool,
   GameModeId,
   HiddenEngine,
+  OvrDisplayMode,
   Player,
   PlayerAttributes,
   PlayerRole,
   PublicStats,
   RankTierCode,
   RoomConfig,
+  SELECTABLE_ERA_YEARS,
+  normalizeActiveRules,
   resolveModeSpec,
 } from './types';
+
+function clampOvr(val: number): number {
+  return Math.max(55, Math.min(99, Math.round(val)));
+}
+
+function rankFromOvr(ovr: number): RankTierCode {
+  if (ovr >= 90) return 'S';
+  if (ovr >= 83) return 'A';
+  if (ovr >= 75) return 'B';
+  return 'C';
+}
+
+const ERA_POOL_TO_YEARS: Record<EraPool, number[]> = {
+  '2008-2010': [2008, 2010],
+  '2011-2015': [],
+  '2016-2020': [2016, 2019, 2020],
+  '2021-2027': [2024, 2026],
+};
+
+/** Real-life iconic seasonal ratings so Peak/Single-Year OVR reflects authentic IPL legend peaks. */
+const ICONIC_YEARLY_OVERRIDES: Record<string, { peakYear: number; ratings: Record<number, number> }> = {
+  'virat kohli': { peakYear: 2016, ratings: { 2008: 74, 2010: 84, 2016: 99, 2019: 94, 2020: 91, 2024: 95, 2026: 94 } },
+  'andre russell': { peakYear: 2019, ratings: { 2016: 89, 2019: 97, 2020: 86, 2024: 90, 2026: 87 } },
+  'ab de villiers': { peakYear: 2016, ratings: { 2008: 82, 2010: 88, 2016: 98, 2019: 93, 2020: 92 } },
+  'rohit sharma': { peakYear: 2019, ratings: { 2008: 81, 2010: 86, 2016: 92, 2019: 96, 2020: 95, 2024: 89, 2026: 88 } },
+  'ms dhoni': { peakYear: 2010, ratings: { 2008: 92, 2010: 96, 2016: 88, 2019: 94, 2020: 83, 2024: 85, 2026: 82 } },
+  'jasprit bumrah': { peakYear: 2024, ratings: { 2016: 85, 2019: 96, 2020: 96, 2024: 98, 2026: 97 } },
+  'lasith malinga': { peakYear: 2010, ratings: { 2008: 90, 2010: 97, 2016: 91, 2019: 88 } },
+  'chris gayle': { peakYear: 2016, ratings: { 2008: 85, 2010: 88, 2016: 96, 2019: 91, 2020: 86 } },
+  'sunil narine': { peakYear: 2024, ratings: { 2016: 92, 2019: 90, 2020: 85, 2024: 97, 2026: 93 } },
+  'rashid khan': { peakYear: 2019, ratings: { 2016: 82, 2019: 96, 2020: 96, 2024: 92, 2026: 91 } },
+  'david warner': { peakYear: 2016, ratings: { 2010: 84, 2016: 97, 2019: 95, 2020: 92, 2024: 82 } },
+  'suresh raina': { peakYear: 2010, ratings: { 2008: 87, 2010: 95, 2016: 92, 2019: 85, 2020: 80 } },
+  'suryakumar yadav': { peakYear: 2024, ratings: { 2016: 74, 2019: 88, 2020: 92, 2024: 96, 2026: 95 } },
+  'hardik pandya': { peakYear: 2019, ratings: { 2016: 80, 2019: 95, 2020: 90, 2024: 88, 2026: 91 } },
+  'shane watson': { peakYear: 2010, ratings: { 2008: 94, 2010: 95, 2016: 87, 2019: 88, 2020: 82 } },
+  'yuzvendra chahal': { peakYear: 2020, ratings: { 2016: 87, 2019: 89, 2020: 93, 2024: 90, 2026: 88 } },
+  'kl rahul': { peakYear: 2020, ratings: { 2016: 86, 2019: 92, 2020: 95, 2024: 88, 2026: 90 } },
+  'ravindra jadeja': { peakYear: 2020, ratings: { 2008: 75, 2010: 80, 2016: 85, 2019: 89, 2020: 93, 2024: 90, 2026: 89 } },
+  'jos buttler': { peakYear: 2024, ratings: { 2016: 80, 2019: 91, 2020: 88, 2024: 94, 2026: 92 } },
+  'pat cummins': { peakYear: 2024, ratings: { 2016: 78, 2019: 84, 2020: 87, 2024: 92, 2026: 91 } },
+  'bhuvneshwar kumar': { peakYear: 2016, ratings: { 2010: 76, 2016: 94, 2019: 86, 2020: 84, 2024: 85, 2026: 83 } },
+  'trent boult': { peakYear: 2020, ratings: { 2016: 82, 2019: 86, 2020: 94, 2024: 90, 2026: 89 } },
+};
+
+function computeActiveYearsAndRatings(
+  player: Partial<Player> & { id: string; name: string; eras: EraPool[] },
+  baseOvr: number,
+): { activeYears: number[]; debutYear: number; peakYear: number; yearlyRatings: Record<number, number> } {
+  if (player.yearlyRatings && Object.keys(player.yearlyRatings).length > 0) {
+    const years = Object.keys(player.yearlyRatings)
+      .map(Number)
+      .filter((y) => Number.isFinite(y))
+      .sort((a, b) => a - b);
+    let bestYear = years[years.length - 1] ?? 2026;
+    let bestVal = -1;
+    for (const y of years) {
+      const v = player.yearlyRatings[y];
+      if (v >= bestVal) {
+        bestVal = v;
+        bestYear = y;
+      }
+    }
+    return {
+      activeYears: player.activeYears && player.activeYears.length > 0 ? player.activeYears : years,
+      debutYear: player.debutYear ?? years[0] ?? 2026,
+      peakYear: player.peakYear ?? bestYear,
+      yearlyRatings: player.yearlyRatings,
+    };
+  }
+
+  const lowerName = player.name.trim().toLowerCase();
+  const iconic = ICONIC_YEARLY_OVERRIDES[lowerName];
+  if (iconic) {
+    const years = Object.keys(iconic.ratings).map(Number).sort((a, b) => a - b);
+    return {
+      activeYears: years,
+      debutYear: years[0],
+      peakYear: iconic.peakYear,
+      yearlyRatings: { ...iconic.ratings },
+    };
+  }
+
+  // Strictly derive active years from the player's era tags (NO out-of-era leakage!)
+  const yearSet = new Set<number>();
+  for (const era of player.eras) {
+    const mapped = ERA_POOL_TO_YEARS[era] ?? [];
+    for (const y of mapped) yearSet.add(y);
+  }
+  let activeYears = Array.from(yearSet).sort((a, b) => a - b);
+  // If a player only has '2011-2015', allow 2010/2016 adjacency safely without leaking into 2024/2026
+  if (activeYears.length === 0) {
+    if (player.eras.includes('2011-2015')) {
+      activeYears = [2010, 2016];
+    } else {
+      activeYears = [2024, 2026];
+    }
+  }
+  if (player.retiredYear) {
+    const filtered = activeYears.filter((y) => y <= player.retiredYear!);
+    if (filtered.length > 0) activeYears = filtered;
+  }
+
+  let hash = 0;
+  for (let i = 0; i < player.id.length; i++) {
+    hash = (hash * 31 + player.id.charCodeAt(i)) >>> 0;
+  }
+
+  // Pick a deterministic peak year skewed slightly toward middle/prime active year
+  const peakIdx =
+    activeYears.length === 1
+      ? 0
+      : activeYears.length === 2
+        ? hash % 2
+        : 1 + (hash % (activeYears.length - 1));
+  const peakYear = activeYears[peakIdx] ?? activeYears[activeYears.length - 1];
+  const peakBoost = player.isRookie ? 0 : Math.min(3, hash % 4);
+  const peakRating = player.isRookie
+    ? Math.max(60, Math.min(72, baseOvr))
+    : clampOvr(baseOvr + peakBoost);
+
+  const yearlyRatings: Record<number, number> = {};
+  for (let i = 0; i < activeYears.length; i++) {
+    const y = activeYears[i];
+    if (player.isRookie) {
+      yearlyRatings[y] = clampOvr(Math.max(60, Math.min(72, baseOvr)));
+      continue;
+    }
+    const dist = Math.abs(i - peakIdx);
+    const jitter = ((hash >> (i % 8)) % 3) - 1; // -1..+1
+    const delta = dist === 0 ? 0 : -(dist * 2.4) + jitter;
+    const minFloor = Math.max(58, baseOvr - 12);
+    yearlyRatings[y] = clampOvr(Math.max(minFloor, peakRating + delta));
+  }
+
+  return {
+    activeYears,
+    debutYear: activeYears[0],
+    peakYear,
+    yearlyRatings,
+  };
+}
+
+export function getOvrModeForSelectedYears(selectedYears?: number[]): {
+  mode: OvrDisplayMode;
+  label: string;
+} {
+  if (
+    !selectedYears ||
+    selectedYears.length === 0 ||
+    selectedYears.length >= SELECTABLE_ERA_YEARS.length
+  ) {
+    return { mode: 'PEAK', label: 'PEAK OVR' };
+  }
+  if (selectedYears.length === 1) {
+    return { mode: 'YEAR', label: `${selectedYears[0]} OVR` };
+  }
+  return { mode: 'AVG', label: 'AVG OVR' };
+}
+
+/**
+ * Dynamically calculates a player's live OVR & Rank Tier based on selected year(s):
+ * - Single year (e.g. [2019]): exact yearlyRatings[2019] -> '2019 OVR'
+ * - Multiple years (e.g. [2016, 2019]): average across active selected years -> 'AVG OVR'
+ * - ALL ERAS (all years selected or omitted): Peak-Year Boost (max yearlyRating) -> 'PEAK OVR'
+ */
+export function resolvePlayerForSelectedYears(
+  player: Player,
+  selectedYears?: number[],
+): Player {
+  const yearly = player.yearlyRatings;
+  if (!yearly || Object.keys(yearly).length === 0) {
+    const modeMeta = getOvrModeForSelectedYears(selectedYears);
+    return {
+      ...player,
+      ovrMode: modeMeta.mode,
+      ovrModeLabel: modeMeta.label,
+    };
+  }
+
+  const modeMeta = getOvrModeForSelectedYears(selectedYears);
+  let nextOvr = player.ovr ?? 70;
+
+  if (modeMeta.mode === 'PEAK') {
+    const vals = Object.values(yearly);
+    nextOvr = vals.length > 0 ? Math.max(...vals) : nextOvr;
+  } else if (modeMeta.mode === 'YEAR' && selectedYears) {
+    const yr = selectedYears[0];
+    if (yearly[yr] !== undefined) {
+      nextOvr = yearly[yr];
+    } else {
+      const vals = Object.values(yearly);
+      nextOvr = vals.length > 0 ? Math.max(...vals) : nextOvr;
+    }
+  } else if (selectedYears && selectedYears.length > 1) {
+    const activeSelected = selectedYears
+      .map((y) => yearly[y])
+      .filter((v): v is number => typeof v === 'number');
+    if (activeSelected.length > 0) {
+      const sum = activeSelected.reduce((acc, v) => acc + v, 0);
+      nextOvr = Math.round(sum / activeSelected.length);
+    }
+  }
+
+  const finalOvr = player.isRookie
+    ? Math.max(60, Math.min(72, nextOvr))
+    : clampOvr(nextOvr);
+  const nextRank = player.isRookie ? 'C' : rankFromOvr(finalOvr);
+
+  return {
+    ...player,
+    ovr: finalOvr,
+    rank: nextRank,
+    rankTier: nextRank,
+    ovrMode: modeMeta.mode,
+    ovrModeLabel: modeMeta.label,
+  };
+}
+
+export function isPlayerActiveInYears(
+  player: Player,
+  selectedYears?: number[],
+): boolean {
+  if (
+    !selectedYears ||
+    selectedYears.length === 0 ||
+    selectedYears.length >= SELECTABLE_ERA_YEARS.length
+  ) {
+    return true;
+  }
+  const active = player.activeYears;
+  if (active && active.length > 0) {
+    return active.some((y) => selectedYears.includes(y));
+  }
+  const yearly = player.yearlyRatings;
+  if (yearly) {
+    return selectedYears.some((y) => yearly[y] !== undefined);
+  }
+  return true;
+}
+
+export function filterPlayersBySelectedYears(
+  selectedYears: number[] | undefined,
+  allPlayers: Player[] = loadCuratedPlayers(),
+  fallbackEras: EraPool[] = ALL_ERAS,
+): Player[] {
+  const isAllEras =
+    !selectedYears ||
+    selectedYears.length === 0 ||
+    selectedYears.length >= SELECTABLE_ERA_YEARS.length;
+
+  const seen = new Set<string>();
+  const out: Player[] = [];
+  for (const player of allPlayers) {
+    if (seen.has(player.id)) continue;
+    if (isAllEras) {
+      if (!player.eras.some((e) => fallbackEras.includes(e))) continue;
+    } else if (!isPlayerActiveInYears(player, selectedYears)) {
+      continue;
+    }
+    seen.add(player.id);
+    out.push(resolvePlayerForSelectedYears(player, selectedYears));
+  }
+  return out;
+}
 
 function emptyCareerSaveStats(): CareerSaveStats {
   return {
@@ -202,6 +471,10 @@ export function initializePlayerMetadata(raw: Partial<Player> & Pick<Player, 'id
   const resolvedOvr = raw.isRookie
     ? Math.max(60, Math.min(72, raw.ovr ?? rankMeta.ovr))
     : (raw.ovr ?? rankMeta.ovr);
+  const yearData = computeActiveYearsAndRatings(
+    { ...raw, eras: raw.eras },
+    resolvedOvr,
+  );
   const storedAbilities = raw.isRookie
     ? []
     : synthesizeEngineAbilities(hydratedPreRank, officialTag?.title ?? null);
@@ -217,6 +490,10 @@ export function initializePlayerMetadata(raw: Partial<Player> & Pick<Player, 'id
     rankTier: resolvedTier,
     rankTitle: raw.isRookie ? '' : (officialTag?.title ?? rankMeta.rankTitle),
     ovr: resolvedOvr,
+    activeYears: yearData.activeYears,
+    debutYear: yearData.debutYear,
+    peakYear: yearData.peakYear,
+    yearlyRatings: yearData.yearlyRatings,
     age,
   };
 }
@@ -690,10 +967,27 @@ export function buildSetWiseAuctionPool(
   rng: () => number = Math.random,
   year = 1,
 ): Player[] {
+  const rules = normalizeActiveRules(config.activeRules, config.mode);
+
+  // ALL-MEME BLITZ (Blitz Mode Only): 100% of the 77 Meme Players appearing one by one
+  if (rules.memeLordsEnabled && rules.memePoolType === 'ALL_MEME_BLITZ' && config.mode === 'BLITZ') {
+    const memeGrouped = groupPlayersByAuctionSet(getMemePlayers());
+    const orderedMemePool: Player[] = [];
+    for (const setId of AUCTION_SET_ORDER) {
+      orderedMemePool.push(...shuffleWithinSet(memeGrouped[setId], rng));
+    }
+    return orderedMemePool;
+  }
+
   const allCurated = loadCuratedPlayers();
-  let rawCurated = filterAndDeduplicatePlayers(config.selectedEras, allCurated);
+  let rawCurated =
+    config.selectedYears && config.selectedYears.length > 0
+      ? filterPlayersBySelectedYears(config.selectedYears, allCurated, config.selectedEras)
+      : filterAndDeduplicatePlayers(config.selectedEras, allCurated).map((p) =>
+          resolvePlayerForSelectedYears(p, config.selectedYears),
+        );
   if (rawCurated.length === 0) {
-    rawCurated = allCurated;
+    rawCurated = allCurated.map((p) => resolvePlayerForSelectedYears(p, undefined));
   }
   const existingIds = new Set(rawCurated.map((p) => p.id));
   const rookies = generateSeasonalRookieBatch(config.mode, existingIds, year, rng);
@@ -703,7 +997,10 @@ export function buildSetWiseAuctionPool(
     rng,
     config.totalTeams + 2,
   );
-  const grouped = groupPlayersByAuctionSet([...balancedCurated, ...rookies]);
+  // Guarantee 0 meme players when OFF; blend all 77 meme players seamlessly when MIXED
+  const memeAddon =
+    rules.memeLordsEnabled && rules.memePoolType === 'MIXED' ? getMemePlayers() : [];
+  const grouped = groupPlayersByAuctionSet([...balancedCurated, ...rookies, ...memeAddon]);
 
   const orderedPool: Player[] = [];
   for (const setId of AUCTION_SET_ORDER) {
@@ -867,10 +1164,51 @@ export function buildDynamicBalancedDeck(
   rng: () => number = Math.random,
   overridePlayers?: Player[],
 ): { deck: Player[]; remainingPool: Player[]; spec: BalancedDeckSpec } {
-  const allPlayers = overridePlayers ?? loadCuratedPlayers();
-  const eraPlayers = filterAndDeduplicatePlayers(config.selectedEras, allPlayers);
+  const rules = normalizeActiveRules(config.activeRules, config.mode);
+
+  // ALL-MEME BLITZ (Blitz Mode Only): strictly all 77 Meme Players, shuffled cleanly
+  if (
+    !overridePlayers &&
+    rules.memeLordsEnabled &&
+    rules.memePoolType === 'ALL_MEME_BLITZ' &&
+    config.mode === 'BLITZ'
+  ) {
+    const memeDeck = shuffleWithinSet(getMemePlayers(), rng);
+    const memeSpec = computeBalancedDeckSpec(config, overrideDeckConfig, memeDeck);
+    return {
+      deck: memeDeck,
+      remainingPool: [],
+      spec: {
+        ...memeSpec,
+        deckSize: memeDeck.length,
+      },
+    };
+  }
+
+  const baseReal = overridePlayers ?? loadCuratedPlayers();
+  const memeAddon =
+    !overridePlayers && rules.memeLordsEnabled && rules.memePoolType === 'MIXED'
+      ? getMemePlayers()
+      : [];
+  const allPlayers = [...baseReal, ...memeAddon];
+  const hasExplicitYears =
+    Boolean(config.selectedYears && config.selectedYears.length > 0) &&
+    config.selectedYears!.length < SELECTABLE_ERA_YEARS.length;
+  const eraPlayers =
+    config.selectedYears && config.selectedYears.length > 0
+      ? [
+          ...filterPlayersBySelectedYears(config.selectedYears, baseReal, config.selectedEras),
+          ...memeAddon,
+        ]
+      : [
+          ...filterAndDeduplicatePlayers(config.selectedEras, baseReal).map((p) =>
+            resolvePlayerForSelectedYears(p, config.selectedYears),
+          ),
+          ...memeAddon,
+        ];
   const eraIds = new Set(eraPlayers.map((p) => p.id));
-  const spec = computeBalancedDeckSpec(config, overrideDeckConfig, allPlayers);
+  const candidateUniverse = hasExplicitYears ? eraPlayers : allPlayers;
+  const spec = computeBalancedDeckSpec(config, overrideDeckConfig, candidateUniverse);
 
   const pickBalancedN = (
     count: number,
@@ -892,11 +1230,15 @@ export function buildDynamicBalancedDeck(
 
     const indCandidates = [
       ...shuffleWithinSet(filterBucket(eraPlayers, false), rng),
-      ...shuffleWithinSet(filterBucket(allPlayers.filter((p) => !eraIds.has(p.id)), false), rng),
+      ...(hasExplicitYears
+        ? []
+        : shuffleWithinSet(filterBucket(allPlayers.filter((p) => !eraIds.has(p.id)), false), rng)),
     ];
     const ovsCandidates = [
       ...sortTopOverseas(filterBucket(eraPlayers, true)),
-      ...sortTopOverseas(filterBucket(allPlayers.filter((p) => !eraIds.has(p.id)), true)),
+      ...(hasExplicitYears
+        ? []
+        : sortTopOverseas(filterBucket(allPlayers.filter((p) => !eraIds.has(p.id)), true))),
     ];
 
     const chosenInd = indCandidates.slice(0, targetIndCount);

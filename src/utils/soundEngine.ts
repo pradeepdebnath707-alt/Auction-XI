@@ -422,6 +422,26 @@ class ProceduralSoundEngine {
   }
 
   /**
+   * 9. Crisp umpire No-Ball siren chirp (double amber warning pulse).
+   */
+  playNoBall() {
+    this.tone(540, 0.09, 'sawtooth', 0.055, 0, 720, 320);
+    this.tone(720, 0.14, 'sawtooth', 0.06, 0.11, 560, 320);
+    this.noiseBurst(0.22, 'bandpass', 600, 1300, 0.055, 0.05, 1.1);
+  }
+
+  /**
+   * 10. Dramatic Super Over tension swell: low brass pulse + stadium heartbeat crowd roar.
+   */
+  playSuperOverTension() {
+    this.tone(98, 0.45, 'sawtooth', 0.075, 0, 82.41);
+    this.tone(110, 0.42, 'triangle', 0.07, 0.25, 92.5);
+    this.tone(220, 0.36, 'sawtooth', 0.05, 0.45, 293.66);
+    this.tone(440, 0.52, 'sine', 0.055, 0.58, 392);
+    this.noiseBurst(0.75, 'bandpass', 320, 1200, 0.09, 0.08, 1.0);
+  }
+
+  /**
    * Original copyright-safe T20 Stadium Anthem (brass trumpet fanfare + dhol groove)
    * played procedurally when Music toggle is enabled by the user.
    */

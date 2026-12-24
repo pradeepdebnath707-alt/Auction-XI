@@ -9,13 +9,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AuctionArenaScreen } from './components/AuctionArenaScreen';
 import { BootLoadingScreen } from './components/BootLoadingScreen';
 import { CaptainSelectScreen } from './components/CaptainSelectScreen';
+import { EngineDisclaimerModal } from './components/EngineDisclaimerModal';
 import { ChampionScreen } from './components/ChampionScreen';
 import { FranchiseSelectScreen } from './components/FranchiseSelectScreen';
 import { HomeScreen } from './components/HomeScreen';
+import { LegacyVaultModal } from './components/LegacyVaultModal';
 import { LineupScreen } from './components/LineupScreen';
 import { MatchSimScreen } from './components/MatchSimScreen';
 import { OffseasonCareerScreen } from './components/OffseasonCareerScreen';
 import { SaveSlotsModal } from './components/SaveSlotsModal';
+import { SquadAuditCard } from './components/SquadAuditCard';
 import { TossResultPayload, TossScreen } from './components/TossScreen';
 import { TournamentHubScreen } from './components/TournamentHubScreen';
 import {
@@ -44,6 +47,13 @@ import {
   respondToTradeOffer,
   saveCareerSnapshot,
 } from './engine/careerEngine';
+import {
+  applyPlayerRatingsMap,
+  applySeasonLivingOvrAndAudit,
+  buildOrUpdateLegacyVault,
+  extractPlayerRatingsMap,
+  syncCaptainTenure,
+} from './engine/franchiseSystemsEngine';
 import { autoSelectLineup, resolveTournamentXI } from './engine/matchSimulator';
 import {
   advancePlayoffBracket,
@@ -72,6 +82,7 @@ import {
   autoSaveToSlot1,
   deleteSaveSlotByNumber,
   loadSaveSlots,
+  loadSavedSlot1ActiveRules,
   saveSessionToSlot,
   subscribeSaveSlots,
 } from './utils/saveSlots';
@@ -155,6 +166,7 @@ export default function App() {
   const [slots, setSlots] = useState<SaveSlotsArray>(() => loadSaveSlots());
   const [saveLoadModalOpen, setSaveLoadModalOpen] = useState<boolean>(false);
   const [saveLoadMode, setSaveLoadMode] = useState<'SAVE' | 'LOAD'>('LOAD');
+  const [legacyVaultOpen, setLegacyVaultOpen] = useState<boolean>(false);
   const [autoSaveToastVisible, setAutoSaveToastVisible] = useState<boolean>(false);
   const autoSaveTimerRef = useRef<number | null>(null);
   const liveMatchProviderRef = useRef<(() => LiveMatchSnapshot) | null>(null);
@@ -297,9 +309,19 @@ export default function App() {
       const currentSlots = loadSaveSlots();
       const record = currentSlots[slotNumber - 1];
       if (!record) return;
-      setSession(record.session);
-      if (record.session.route !== 'HOME') {
-        persistCareer(record.session);
+      const liveRatings = record.playerRatings ?? record.session.playerRatings;
+      const syncedFranchises = applyPlayerRatingsMap(
+        record.session.franchises,
+        liveRatings,
+      );
+      const hydratedSession: SessionState = {
+        ...record.session,
+        playerRatings: liveRatings ?? extractPlayerRatingsMap(syncedFranchises),
+        franchises: syncedFranchises,
+      };
+      setSession(hydratedSession);
+      if (hydratedSession.route !== 'HOME') {
+        persistCareer(hydratedSession);
       }
       setSaveLoadModalOpen(false);
     },
@@ -317,6 +339,27 @@ export default function App() {
     [],
   );
 
+  const returnToMainMenu = useCallback(() => {
+    if (session.config && session.franchises.length > 0 && session.route !== 'HOME') {
+      const liveSnap =
+        session.route === 'MATCH_SIM'
+          ? (liveMatchProviderRef.current?.() ?? null)
+          : null;
+      autoSaveToSlot1(session, liveSnap);
+      setAutoSaveToastVisible(true);
+      if (autoSaveTimerRef.current) {
+        window.clearTimeout(autoSaveTimerRef.current);
+      }
+      autoSaveTimerRef.current = window.setTimeout(() => {
+        setAutoSaveToastVisible(false);
+      }, 2600);
+    }
+    setSession((prev) => ({
+      ...prev,
+      route: 'HOME',
+    }));
+  }, [session]);
+
   const saveSystemValue = useMemo(
     () => ({
       slots,
@@ -329,6 +372,7 @@ export default function App() {
       loadFromSlot,
       deleteSlot,
       registerLiveMatchProvider,
+      returnToMainMenu,
     }),
     [
       slots,
@@ -341,6 +385,7 @@ export default function App() {
       loadFromSlot,
       deleteSlot,
       registerLiveMatchProvider,
+      returnToMainMenu,
     ],
   );
 
@@ -359,7 +404,7 @@ export default function App() {
       deckMode === 'BALANCED_SHUFFLE' ? cfg.shuffleDeckConfig : undefined,
     );
     soundEngine.playScreenSlide();
-    setSession({
+    const nextSession: SessionState = {
       seasonId: makeSeasonId(),
       route: 'AUCTION',
       career: createInitialCareerState(),
@@ -375,21 +420,27 @@ export default function App() {
       activeFixtureId: null,
       activeHomeLineup: null,
       activeAwayLineup: null,
-    });
+    };
+    setSession(nextSession);
+    triggerAutoSaveSlot1(nextSession);
   };
 
   const handleStartOfflineAuction = (
     cfg: RoomConfig,
     deckMode: AuctionDeckMode,
   ) => {
+    const restoredRules = cfg.activeRules ?? loadSavedSlot1ActiveRules() ?? undefined;
+    const enrichedCfg: RoomConfig = restoredRules
+      ? { ...cfg, activeRules: restoredRules }
+      : cfg;
     // Enforce mandatory manual Franchise Selection slider on fresh career start (no default MI lock)
-    if (!cfg.hostFranchiseName.trim()) {
+    if (!enrichedCfg.hostFranchiseName.trim()) {
       soundEngine.playScreenSlide();
       setSession({
         seasonId: makeSeasonId(),
         route: 'FRANCHISE_SELECT',
         career: createInitialCareerState(),
-        config: { ...cfg, hostFranchiseName: '' },
+        config: { ...enrichedCfg, hostFranchiseName: '' },
         franchises: [],
         userFranchiseId: 'team_host',
         selectedFranchiseId: null,
@@ -458,9 +509,20 @@ export default function App() {
     captainedFranchises: Franchise[],
   ) => {
     if (!session.config) return;
+    const syncedFranchises = captainedFranchises.map((fr) => {
+      const prevFr = session.franchises.find((p) => p.id === fr.id);
+      const base = prevFr
+        ? {
+            ...fr,
+            lastCaptainId: prevFr.lastCaptainId ?? prevFr.captainId,
+            captainTenureYears: prevFr.captainTenureYears,
+          }
+        : fr;
+      return syncCaptainTenure(base, fr.captainId);
+    });
     const modeSpec = resolveModeSpec(session.config);
     const schedule = generateLeagueSchedule(
-      captainedFranchises,
+      syncedFranchises,
       session.config.matchesPerTeam,
       Boolean(modeSpec.isTestFormat),
     );
@@ -469,7 +531,7 @@ export default function App() {
         ...prev,
         route: 'TOURNAMENT_HUB',
         career: { ...prev.career, phase: 'SEASON' },
-        franchises: captainedFranchises,
+        franchises: syncedFranchises,
         fixtures: schedule,
       };
       persistCareer(next);
@@ -709,7 +771,27 @@ export default function App() {
       session.career.currentYear,
       session.userFranchiseId,
     );
-    const agedFranchises = lifecycle.franchises;
+    const ovrResult = applySeasonLivingOvrAndAudit(
+      lifecycle.franchises,
+      session.fixtures,
+      session.userFranchiseId,
+      session.career.currentYear,
+      session.playerRatings ?? {},
+    );
+    const syncedRatings = ovrResult.playerRatings;
+    const agedFranchises = applyPlayerRatingsMap(ovrResult.franchises, syncedRatings);
+    const userFranchiseObj =
+      agedFranchises.find((f) => f.id === session.userFranchiseId) ??
+      agedFranchises[0];
+    const updatedVault = userFranchiseObj
+      ? buildOrUpdateLegacyVault(
+          session.legacyVault,
+          userFranchiseObj,
+          session.fixtures,
+          session.career.currentYear,
+          true,
+        )
+      : session.legacyVault ?? null;
 
     const archivedCareer = appendCareerYearArchive(session.career, {
       year: session.career.currentYear,
@@ -735,6 +817,9 @@ export default function App() {
           route: 'OFFSEASON',
           career: doneCareer,
           franchises: agedFranchises,
+          playerRatings: syncedRatings,
+          legacyVault: updatedVault,
+          pendingSquadAudit: ovrResult.userAudit,
         };
         persistCareer(next);
         triggerAutoSaveSlot1(next);
@@ -754,8 +839,11 @@ export default function App() {
           route: 'OFFSEASON',
           career: megaCareer,
           franchises: agedFranchises,
+          playerRatings: syncedRatings,
           releasedPlayers: [],
           incomingOffers: [],
+          legacyVault: updatedVault,
+          pendingSquadAudit: ovrResult.userAudit,
         };
         persistCareer(next);
         triggerAutoSaveSlot1(next);
@@ -790,9 +878,12 @@ export default function App() {
         route: 'OFFSEASON',
         career: offCareer,
         franchises: botRel.franchises,
+        playerRatings: syncedRatings,
         releasedPlayers: botRel.releasedPlayers,
         incomingOffers: offers,
         lastSeasonPerformances,
+        legacyVault: updatedVault,
+        pendingSquadAudit: ovrResult.userAudit,
       };
       persistCareer(next);
       triggerAutoSaveSlot1(next);
@@ -811,6 +902,22 @@ export default function App() {
     (f) => f.id === session.userFranchiseId,
   );
 
+  const liveLegacyVault = useMemo(() => {
+    if (!userFranchise) {
+      return session.legacyVault ?? null;
+    }
+    if (session.fixtures.some((f) => f.completed)) {
+      return buildOrUpdateLegacyVault(
+        session.legacyVault,
+        userFranchise,
+        session.fixtures,
+        session.career.currentYear,
+        false,
+      );
+    }
+    return session.legacyVault ?? null;
+  }, [session.legacyVault, session.fixtures, session.career.currentYear, userFranchise]);
+
   if (showBoot) {
     return <BootLoadingScreen onComplete={() => setShowBoot(false)} />;
   }
@@ -821,6 +928,7 @@ export default function App() {
         <HomeScreen
           onStartOfflineAuction={handleStartOfflineAuction}
           onResumeCareer={handleResumeCareer}
+          onOpenLegacyVault={() => setLegacyVaultOpen(true)}
         />
       )}
 
@@ -835,7 +943,7 @@ export default function App() {
               selectedFranchiseId: null,
             }))
           }
-          onConfirmAndEnterAuction={(club, selectedEras, seasonEraId) => {
+          onConfirmAndEnterAuction={(club, selectedEras, seasonEraId, selectedYears, activeRules) => {
             if (!session.config) return;
             launchConfirmedAuction(
               {
@@ -843,6 +951,8 @@ export default function App() {
                 hostFranchiseName: club.name,
                 selectedEras,
                 seasonEraId,
+                selectedYears,
+                activeRules,
               },
               session.pendingLaunchDeckMode ?? 'BALANCED_SHUFFLE',
               club.id,
@@ -897,6 +1007,7 @@ export default function App() {
           onPlayMatch={handlePlayMatch}
           onSimSingleFixture={handleSimSingleFixture}
           onSimAllRemaining={handleSimAllRemaining}
+          onOpenLegacyVault={() => setLegacyVaultOpen(true)}
           onViewChampion={() => {
             soundFx.playChampionFanfare();
             setSession((prev) => {
@@ -984,9 +1095,11 @@ export default function App() {
               awayLineup={session.activeAwayLineup}
               userFranchiseId={session.userFranchiseId}
               difficulty={session.config.difficulty ?? 'PRO'}
+              activeRules={session.config.activeRules}
               muted={muted}
               onToggleMute={toggleMute}
               initialMatchSnapshot={session.restoredMatchSnapshot ?? null}
+              seasonFixtures={session.fixtures}
               onBackToHub={() => {
                 persistCareer(session);
                 setSession((prev) => ({
@@ -1029,6 +1142,7 @@ export default function App() {
               pointsTable={pointsTable}
               userFranchiseShortCode={userFranchise?.shortCode ?? 'USER'}
               career={session.career}
+              onOpenLegacyVault={() => setLegacyVaultOpen(true)}
               onProceedToOffseason={handleProceedToOffseason}
               onReturnToSetup={handleReturnToSetup}
             />
@@ -1192,6 +1306,12 @@ export default function App() {
               Math.random,
               session.career.currentYear + 1,
             );
+            const syncedMiniPool = session.playerRatings
+              ? miniAuction.pool.map((p) => {
+                  const live = session.playerRatings?.[p.id];
+                  return live !== undefined ? { ...p, currentFranchiseOVR: live } : p;
+                })
+              : miniAuction.pool;
             setSession((prev) => {
               const next: SessionState = {
                 ...prev,
@@ -1202,7 +1322,7 @@ export default function App() {
                   currentYear: Math.min(CAREER_MAX_YEARS, prev.career.currentYear + 1),
                   phase: 'MINI_AUCTION',
                 },
-                auction: miniAuction,
+                auction: { ...miniAuction, pool: syncedMiniPool },
                 fixtures: [],
                 releasedPlayers: [],
                 incomingOffers: [],
@@ -1252,6 +1372,12 @@ export default function App() {
                       `Year ${nextYear}: League expanded (+${res.expansionAddedNames.length}) — ${res.expansionAddedNames.join(' & ')} joined!`,
                     ]
                   : [];
+              const syncedMegaPool = prev.playerRatings
+                ? res.auctionState.pool.map((p) => {
+                    const live = prev.playerRatings?.[p.id];
+                    return live !== undefined ? { ...p, currentFranchiseOVR: live } : p;
+                  })
+                : res.auctionState.pool;
               const next: SessionState = {
                 ...prev,
                 seasonId: makeSeasonId(),
@@ -1263,8 +1389,8 @@ export default function App() {
                   phase: 'MEGA_AUCTION',
                   expansionLog: [...(prev.career.expansionLog ?? []), ...expNote],
                 },
-                franchises: res.franchises,
-                auction: res.auctionState,
+                franchises: applyPlayerRatingsMap(res.franchises, prev.playerRatings),
+                auction: { ...res.auctionState, pool: syncedMegaPool },
                 fixtures: [],
                 releasedPlayers: [],
                 incomingOffers: [],
@@ -1277,6 +1403,31 @@ export default function App() {
           onReturnToSetup={handleReturnToSetup}
         />
       )}
+
+      {session.route === 'OFFSEASON' && session.pendingSquadAudit && (
+        <SquadAuditCard
+          audit={session.pendingSquadAudit}
+          franchiseName={userFranchise?.name ?? 'Your Franchise'}
+          onContinue={() =>
+            setSession((prev) => {
+              const next: SessionState = {
+                ...prev,
+                pendingSquadAudit: null,
+              };
+              persistCareer(next);
+              triggerAutoSaveSlot1(next);
+              return next;
+            })
+          }
+        />
+      )}
+
+      <LegacyVaultModal
+        open={legacyVaultOpen}
+        onClose={() => setLegacyVaultOpen(false)}
+        franchise={userFranchise ?? null}
+        vault={liveLegacyVault}
+      />
 
       <SaveSlotsModal />
 
@@ -1309,6 +1460,7 @@ export default function App() {
           My Auction Squad is built exclusively for 16:9 widescreen broadcast controls. Rotate your phone sideways to play.
         </p>
       </div>
+      <EngineDisclaimerModal />
     </SaveSystemContext.Provider>
   );
 }
