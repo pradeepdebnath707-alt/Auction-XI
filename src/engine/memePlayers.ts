@@ -191,6 +191,25 @@ function buildMemePlayer(spec: RawMemePlayerSpec): Player {
     isMemePlayer: true,
     quote: spec.quote,
     memeSpecialty: spec.specialty,
+    previousTeam: null,
+    skinTone:
+      nationality === 'IRL' || nationality === 'USA' || nationality === 'ENG' || nationality === 'AUS'
+        ? spec.num % 4 === 0
+          ? 'deep_dark'
+          : 'fair'
+        : spec.num % 6 === 0
+          ? 'deep_dark'
+          : spec.num % 4 === 1
+            ? 'fair'
+            : 'medium_tan',
+    bodyBuild:
+      spec.role === 'BOWL' && spec.bowlingStyle === 'SPIN'
+        ? 'lean'
+        : spec.num % 3 === 0
+          ? 'muscular'
+          : spec.num % 3 === 1
+            ? 'athletic'
+            : 'lean',
     attributes: {
       consistency: isBatFocus ? clamp(ovr, 55, 99) : isAr ? clamp(ovr - 4, 52, 95) : clamp(ovr - 22, 35, 78),
       strikeTempo: isBatFocus ? clamp(ovr + 3, 58, 99) : isAr ? clamp(ovr + 1, 55, 98) : clamp(ovr - 20, 35, 75),

@@ -42,6 +42,7 @@ interface TopHudBarProps {
   franchiseAccentHex?: string;
   rightActions?: React.ReactNode;
   compact?: boolean;
+  theme?: 'default' | 'vintage';
 }
 
 export const TopHudBar: React.FC<TopHudBarProps> = ({
@@ -53,7 +54,9 @@ export const TopHudBar: React.FC<TopHudBarProps> = ({
   franchiseAccentHex,
   rightActions,
   compact = false,
+  theme = 'default',
 }) => {
+  const isVintage = theme === 'vintage';
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -93,7 +96,11 @@ export const TopHudBar: React.FC<TopHudBarProps> = ({
     <>
       <header
         aria-label="Broadcast Resource Bar"
-        className={`shrink-0 z-30 border-b border-blue-400/15 bg-[#090817]/92 backdrop-blur-md flex items-center ${
+        className={`shrink-0 z-30 backdrop-blur-md flex items-center ${
+          isVintage
+            ? 'border-b border-[#9C7A3C]/55 bg-[#0E1014]/92 shadow-[0_4px_18px_rgba(0,0,0,0.55)]'
+            : 'border-b border-blue-400/15 bg-[#090817]/92'
+        } ${
           compact ? 'h-[40px] px-2.5 sm:px-3' : 'h-[44px] px-2.5 sm:px-5'
         }`}
       >
@@ -105,12 +112,14 @@ export const TopHudBar: React.FC<TopHudBarProps> = ({
           {/* Left: Crest + Brand + Active Save / Career Pill */}
           <div className="flex flex-nowrap items-center gap-1.5 sm:gap-2 min-w-0">
             <div
-              className={`neu-pill inline-flex items-center gap-1.5 sm:gap-2 text-xs min-w-0 ${
+              className={`${isVintage ? 'vintage-bronze-pill' : 'neu-pill'} inline-flex items-center gap-1.5 sm:gap-2 text-xs min-w-0 ${
                 compact ? 'h-[28px] px-2' : 'h-[30px] px-2 sm:px-3'
               }`}
             >
               <BrandLogo
-                className="h-4 w-4 sm:h-5 sm:w-5 rounded-md object-cover shrink-0 border border-[#F5B82E]/45"
+                className={`h-4 w-4 sm:h-5 sm:w-5 rounded-md object-cover shrink-0 border ${
+                  isVintage ? 'border-[#D4AF37]/65' : 'border-[#F5B82E]/45'
+                }`}
                 alt="My Auction Squad"
               />
               {franchiseShortCode && (
@@ -124,7 +133,9 @@ export const TopHudBar: React.FC<TopHudBarProps> = ({
                 </span>
               )}
               <span
-                className={`font-display font-extrabold tracking-wide gold-metallic-text whitespace-nowrap shrink-0 ${
+                className={`font-display font-extrabold tracking-wide whitespace-nowrap shrink-0 ${
+                  isVintage ? 'vintage-gold-text' : 'gold-metallic-text'
+                } ${
                   compact ? 'text-[11px] sm:text-xs' : 'text-[11px] sm:text-sm'
                 }`}
               >
@@ -148,14 +159,18 @@ export const TopHudBar: React.FC<TopHudBarProps> = ({
             {purseRemainingCr !== undefined && (
               <div
                 aria-label="Purse Balance"
-                className={`neu-pill inline-flex items-center gap-1 px-2 sm:px-2.5 text-[11px] whitespace-nowrap shrink-0 ${
+                className={`${isVintage ? 'vintage-bronze-pill' : 'neu-pill'} inline-flex items-center gap-1 px-2 sm:px-2.5 text-[11px] whitespace-nowrap shrink-0 ${
                   compact ? 'h-[28px]' : 'h-[30px]'
                 }`}
               >
                 <span className="text-[10px] font-medium text-slate-400 hidden md:inline">
                   Purse
                 </span>
-                <span className="font-mono-num font-bold text-[#F5B82E] tabular-nums">
+                <span
+                  className={`font-mono-num font-bold tabular-nums ${
+                    isVintage ? 'text-[#FBE497]' : 'text-[#F5B82E]'
+                  }`}
+                >
                   {formatCr(purseRemainingCr)}
                 </span>
               </div>
@@ -164,14 +179,18 @@ export const TopHudBar: React.FC<TopHudBarProps> = ({
             {squadCount !== undefined && maxSquadSize !== undefined && (
               <div
                 aria-label="Squad Count"
-                className={`neu-pill inline-flex items-center gap-1 px-2 sm:px-2.5 text-[11px] whitespace-nowrap shrink-0 ${
+                className={`${isVintage ? 'vintage-bronze-pill' : 'neu-pill'} inline-flex items-center gap-1 px-2 sm:px-2.5 text-[11px] whitespace-nowrap shrink-0 ${
                   compact ? 'h-[28px]' : 'h-[30px]'
                 }`}
               >
                 <span className="text-[10px] font-medium text-slate-400 hidden md:inline">
                   Squad
                 </span>
-                <span className="font-mono-num font-bold text-[#00E5FF] tabular-nums">
+                <span
+                  className={`font-mono-num font-bold tabular-nums ${
+                    isVintage ? 'text-[#F1F5F9]' : 'text-[#00E5FF]'
+                  }`}
+                >
                   {squadCount}/{maxSquadSize}
                 </span>
               </div>
@@ -184,12 +203,16 @@ export const TopHudBar: React.FC<TopHudBarProps> = ({
               onClick={handleOpenHistory}
               aria-label="Open League History and Achievements"
               title="Achievements & League History"
-              className={`relative neu-pill neu-press inline-flex items-center justify-center text-[#F5B82E] hover:border-[#F5B82E]/60 shrink-0 ${
+              className={`relative ${isVintage ? 'vintage-bronze-pill text-[#D4AF37] hover:border-[#D4AF37]' : 'neu-pill text-[#F5B82E] hover:border-[#F5B82E]/60'} neu-press inline-flex items-center justify-center shrink-0 ${
                 compact ? 'h-7 w-7' : 'h-8 w-8'
               }`}
             >
               <Trophy className="h-3.5 w-3.5" />
-              <span className="absolute -top-1 -right-1 inline-flex h-3.5 min-w-[14px] items-center justify-center rounded-full bg-[#F5B82E] px-0.5 font-mono-num text-[8px] font-extrabold text-[#070812]">
+              <span
+                className={`absolute -top-1 -right-1 inline-flex h-3.5 min-w-[14px] items-center justify-center rounded-full px-0.5 font-mono-num text-[8px] font-extrabold text-[#0E1014] ${
+                  isVintage ? 'bg-[#D4AF37]' : 'bg-[#F5B82E]'
+                }`}
+              >
                 {seasons.length}
               </span>
             </button>
@@ -199,14 +222,14 @@ export const TopHudBar: React.FC<TopHudBarProps> = ({
               onClick={toggleQuickMute}
               aria-label={isMuted ? 'Unmute audio [M]' : 'Mute audio [M]'}
               title={isMuted ? 'Unmute [M]' : 'Mute [M]'}
-              className={`neu-pill neu-press inline-flex items-center justify-center text-slate-200 hover:border-[#00E5FF]/50 shrink-0 ${
+              className={`${isVintage ? 'vintage-bronze-pill hover:border-[#D4AF37]' : 'neu-pill hover:border-[#00E5FF]/50'} neu-press inline-flex items-center justify-center text-slate-200 shrink-0 ${
                 compact ? 'h-7 w-7' : 'h-8 w-8'
               }`}
             >
               {isMuted ? (
                 <VolumeX className="h-3.5 w-3.5 text-rose-400" />
               ) : (
-                <Volume2 className="h-3.5 w-3.5 text-[#00E5FF]" />
+                <Volume2 className={`h-3.5 w-3.5 ${isVintage ? 'text-[#D4AF37]' : 'text-[#00E5FF]'}`} />
               )}
             </button>
 
@@ -219,7 +242,7 @@ export const TopHudBar: React.FC<TopHudBarProps> = ({
               }}
               aria-label="Open Arcade Settings"
               title="Settings"
-              className={`neu-pill neu-press inline-flex items-center justify-center text-slate-200 hover:border-[#F5B82E]/60 hover:text-[#F5B82E] shrink-0 ${
+              className={`${isVintage ? 'vintage-bronze-pill hover:border-[#D4AF37] hover:text-[#FBE497]' : 'neu-pill hover:border-[#F5B82E]/60 hover:text-[#F5B82E]'} neu-press inline-flex items-center justify-center text-slate-200 shrink-0 ${
                 compact ? 'h-7 w-7' : 'h-8 w-8'
               }`}
             >
@@ -236,7 +259,7 @@ export const TopHudBar: React.FC<TopHudBarProps> = ({
                   soundEngine.playButtonTouch();
                   setMenuOpen((v) => !v);
                 }}
-                className={`neu-pill neu-press inline-flex items-center justify-center text-slate-200 hover:border-[#00E5FF]/60 hover:text-[#00E5FF] ${
+                className={`${isVintage ? 'vintage-bronze-pill hover:border-[#D4AF37] hover:text-[#FBE497]' : 'neu-pill hover:border-[#00E5FF]/60 hover:text-[#00E5FF]'} neu-press inline-flex items-center justify-center text-slate-200 ${
                   compact ? 'h-7 w-7' : 'h-8 w-8'
                 }`}
               >
@@ -636,6 +659,7 @@ interface BottomNavDockProps {
   onSelectTab: (tab: DockTabId) => void;
   disabledTabs?: DockTabId[];
   compact?: boolean;
+  theme?: 'default' | 'vintage';
 }
 
 const DOCK_ITEMS: Array<{
@@ -655,18 +679,32 @@ export const BottomNavDock: React.FC<BottomNavDockProps> = ({
   onSelectTab,
   disabledTabs = [],
   compact = false,
+  theme = 'default',
 }) => {
+  const isVintage = theme === 'vintage';
   return (
     <nav
       aria-label="Primary Game Navigation Dock"
-      className={`shrink-0 z-30 flex justify-center items-center bg-gradient-to-t from-[#070812] via-[#070812]/95 to-transparent ${
-        compact ? 'h-[38px] px-3 py-0.5 border-t border-blue-400/10' : 'px-3 pb-2.5 pt-1.5'
+      className={`shrink-0 z-30 flex justify-center items-center ${
+        isVintage
+          ? 'bg-gradient-to-t from-[#090A0D] via-[#0E1014]/94 to-transparent'
+          : 'bg-gradient-to-t from-[#070812] via-[#070812]/95 to-transparent'
+      } ${
+        compact
+          ? isVintage
+            ? 'h-[38px] px-3 py-0.5 border-t border-[#9C7A3C]/40'
+            : 'h-[38px] px-3 py-0.5 border-t border-blue-400/10'
+          : 'px-3 pb-2.5 pt-1.5'
       }`}
     >
       <div
-        className={`neu-pill flex items-center bg-[#120D24]/95 backdrop-blur-md ${
+        className={`${
+          isVintage
+            ? 'vintage-bronze-pill bg-[#0E1014]/94'
+            : 'neu-pill bg-[#120D24]/95'
+        } flex items-center backdrop-blur-md ${
           compact
-            ? 'h-[30px] w-full max-w-[740px] justify-center gap-1 px-1.5 py-0.5'
+            ? 'h-[30px] w-full max-w-[780px] justify-center gap-1 px-1.5 py-0.5'
             : 'gap-1 sm:gap-2 px-2 py-1.5'
         }`}
       >
@@ -689,15 +727,19 @@ export const BottomNavDock: React.FC<BottomNavDockProps> = ({
                   ? `${label} unlocks after the Auction concludes`
                   : label
               }
-              className={`relative neu-press flex items-center justify-center gap-1.5 rounded-full font-bold tracking-wider whitespace-nowrap transition-all ${
+              className={`relative neu-press flex items-center justify-center gap-1.5 rounded-full font-display font-bold tracking-wider whitespace-nowrap transition-all ${
                 compact
-                  ? 'flex-1 max-w-[140px] px-2 py-1 text-[10px]'
+                  ? 'flex-1 max-w-[146px] px-2 py-1 text-[10px]'
                   : 'shrink-0 px-3 py-1.5 text-[11px]'
               } ${
                 isDisabled
-                  ? 'text-slate-600 cursor-not-allowed'
+                  ? isVintage
+                    ? 'text-slate-500/75 cursor-not-allowed'
+                    : 'text-slate-600 cursor-not-allowed'
                   : isActive
-                    ? 'bg-[#221542] text-[#F5B82E] shadow-[inset_2px_2px_6px_#05040D]'
+                    ? isVintage
+                      ? 'bg-gradient-to-b from-[#2B2314] to-[#16130D] text-[#FBE497] border border-[#D4AF37]/55 shadow-[inset_0_1px_0_rgba(251,228,151,0.3)]'
+                      : 'bg-[#221542] text-[#F5B82E] shadow-[inset_2px_2px_6px_#05040D]'
                     : 'text-slate-400 hover:text-slate-100'
               }`}
             >
@@ -706,7 +748,11 @@ export const BottomNavDock: React.FC<BottomNavDockProps> = ({
               {isActive && (
                 <span
                   aria-hidden="true"
-                  className={`absolute bottom-0.5 left-1/2 -translate-x-1/2 rounded-full bg-[#F5B82E] shadow-[0_0_8px_#F5B82E] ${
+                  className={`absolute bottom-0.5 left-1/2 -translate-x-1/2 rounded-full ${
+                    isVintage
+                      ? 'bg-[#D4AF37] shadow-[0_0_8px_#D4AF37]'
+                      : 'bg-[#F5B82E] shadow-[0_0_8px_#F5B82E]'
+                  } ${
                     compact ? 'h-[2px] w-6' : 'h-[2.5px] w-7'
                   }`}
                 />

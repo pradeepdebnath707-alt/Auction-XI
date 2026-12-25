@@ -8,6 +8,12 @@ import {
   RunningBetweenWicketsState,
   ShotPowerMode,
 } from '../engine/interactiveMatchEngine';
+import {
+  AthletePose,
+  AthleteVisualInput,
+  drawCricketAthleteOnCanvas,
+  resolveAthleteKit,
+} from '../engine/athleteRig';
 import { BallOutcomeEvent, DeliveryType, PitchProfile, ShotIntent } from '../engine/types';
 
 export type InteractiveCanvasPhase = 'AIMING' | 'DELIVERING' | 'BALL_IN_PLAY';
@@ -52,6 +58,14 @@ export interface MatchPitchCanvasProps {
   runningStateRef?: React.MutableRefObject<RunningBetweenWicketsState | null>;
   dynamicPlacements?: FielderPlacement[] | null;
   botTargetPreview?: { targetX: number; targetY01: number; label?: string } | null;
+  /** Unified athlete visual identity props (same renderer as Auction Stage) */
+  battingTeamShortCode?: string | null;
+  bowlingTeamShortCode?: string | null;
+  strikerPlayer?: Partial<AthleteVisualInput> | null;
+  nonStrikerPlayer?: Partial<AthleteVisualInput> | null;
+  bowlerPlayer?: Partial<AthleteVisualInput> | null;
+  wicketKeeperPlayer?: Partial<AthleteVisualInput> | null;
+  fieldingPlayers?: Array<Partial<AthleteVisualInput> | null>;
 }
 
 interface DustParticle {
@@ -62,6 +76,7 @@ interface DustParticle {
   life: number;
   maxLife: number;
   size: number;
+  color?: string;
 }
 
 export const MatchPitchCanvas: React.FC<MatchPitchCanvasProps> = ({
@@ -84,6 +99,13 @@ export const MatchPitchCanvas: React.FC<MatchPitchCanvasProps> = ({
   runningStateRef,
   dynamicPlacements = null,
   botTargetPreview = null,
+  battingTeamShortCode = null,
+  bowlingTeamShortCode = null,
+  strikerPlayer = null,
+  nonStrikerPlayer = null,
+  bowlerPlayer = null,
+  wicketKeeperPlayer = null,
+  fieldingPlayers = [],
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -92,6 +114,13 @@ export const MatchPitchCanvas: React.FC<MatchPitchCanvasProps> = ({
     pitch,
     battingTeamColor,
     bowlingTeamColor,
+    battingTeamShortCode,
+    bowlingTeamShortCode,
+    strikerPlayer,
+    nonStrikerPlayer,
+    bowlerPlayer,
+    wicketKeeperPlayer,
+    fieldingPlayers,
     userSide,
     interactivePhase,
     fieldPresetId,
@@ -119,12 +148,20 @@ export const MatchPitchCanvas: React.FC<MatchPitchCanvasProps> = ({
     touchKey: 0,
     dust: [] as DustParticle[],
     bounceEmittedKey: -1,
+    sixSparkEmittedKey: -1,
   });
   const redrawRef = useRef<(() => void) | null>(null);
 
   stateRef.current.pitch = pitch;
   stateRef.current.battingTeamColor = battingTeamColor;
   stateRef.current.bowlingTeamColor = bowlingTeamColor;
+  stateRef.current.battingTeamShortCode = battingTeamShortCode;
+  stateRef.current.bowlingTeamShortCode = bowlingTeamShortCode;
+  stateRef.current.strikerPlayer = strikerPlayer;
+  stateRef.current.nonStrikerPlayer = nonStrikerPlayer;
+  stateRef.current.bowlerPlayer = bowlerPlayer;
+  stateRef.current.wicketKeeperPlayer = wicketKeeperPlayer;
+  stateRef.current.fieldingPlayers = fieldingPlayers;
   stateRef.current.userSide = userSide;
   stateRef.current.interactivePhase = interactivePhase;
   stateRef.current.fieldPresetId = fieldPresetId;
@@ -178,6 +215,13 @@ export const MatchPitchCanvas: React.FC<MatchPitchCanvasProps> = ({
     activeDelivery,
     dynamicPlacements,
     botTargetPreview,
+    battingTeamShortCode,
+    bowlingTeamShortCode,
+    strikerPlayer,
+    nonStrikerPlayer,
+    bowlerPlayer,
+    wicketKeeperPlayer,
+    fieldingPlayers,
     ballSequenceKey,
   ]);
 
@@ -212,129 +256,8 @@ export const MatchPitchCanvas: React.FC<MatchPitchCanvasProps> = ({
     };
     redrawRef.current = scheduleDraw;
 
-    const drawHumanFigure = (
-      x: number,
-      y: number,
-      scale: number,
-      jerseyColor: string,
-      opts: {
-        helmetColor?: string;
-        hasBat?: boolean;
-        batAngle?: number;
-        stridePhase?: number;
-        armAngle?: number;
-        crouched?: boolean;
-        umpireSignal?: 'NONE' | 'OUT' | 'BOUNDARY';
-        diving?: boolean;
-      } = {},
-    ) => {
-      ctx.save();
-      ctx.translate(x, y);
-      const s = scale;
-      if (opts.diving) {
-        ctx.rotate(0.55);
-      }
-
-      // Ground contact shadow
-      ctx.fillStyle = 'rgba(2, 6, 16, 0.42)';
-      ctx.beginPath();
-      ctx.ellipse(0, 2 * s, 8.5 * s, 3.2 * s, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      const stride = opts.stridePhase ? Math.sin(opts.stridePhase) * 4.5 * s : 0;
-      const crouchY = opts.crouched ? 5 * s : 0;
-
-      // Legs
-      ctx.strokeStyle = '#E2E8F0';
-      ctx.lineWidth = Math.max(1.8, 3 * s);
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(-2.5 * s, -6 * s + crouchY);
-      ctx.lineTo(-3.2 * s - stride * 0.5, 1.5 * s);
-      ctx.moveTo(2.5 * s, -6 * s + crouchY);
-      ctx.lineTo(3.2 * s + stride * 0.5, 1.5 * s);
-      ctx.stroke();
-
-      // Torso / Jersey
-      ctx.fillStyle = jerseyColor;
-      ctx.beginPath();
-      ctx.roundRect(
-        -5.2 * s,
-        -16.5 * s + crouchY,
-        10.4 * s,
-        11.2 * s - crouchY * 0.4,
-        3 * s,
-      );
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(255,255,255,0.42)';
-      ctx.lineWidth = Math.max(0.8, 1 * s);
-      ctx.stroke();
-
-      // Head / Helmet / Cap
-      ctx.fillStyle = opts.helmetColor ?? '#F8FAFC';
-      ctx.beginPath();
-      ctx.arc(0, -20.5 * s + crouchY, 4.1 * s, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(15, 23, 42, 0.55)';
-      ctx.stroke();
-
-      // Bowling / Umpire arm
-      if (opts.armAngle !== undefined) {
-        ctx.save();
-        ctx.translate(4.8 * s, -14.5 * s + crouchY);
-        ctx.rotate(opts.armAngle);
-        ctx.strokeStyle = jerseyColor;
-        ctx.lineWidth = Math.max(1.6, 2.4 * s);
-        ctx.beginPath();
-        ctx.moveTo(0, 0);
-        ctx.lineTo(0, -10.5 * s);
-        ctx.stroke();
-        ctx.restore();
-      }
-
-      if (opts.umpireSignal === 'OUT') {
-        ctx.strokeStyle = '#FDE047';
-        ctx.lineWidth = Math.max(1.8, 2.4 * s);
-        ctx.beginPath();
-        ctx.moveTo(4.5 * s, -15 * s);
-        ctx.lineTo(6.5 * s, -27 * s);
-        ctx.stroke();
-      } else if (opts.umpireSignal === 'BOUNDARY') {
-        ctx.strokeStyle = '#00E5FF';
-        ctx.lineWidth = Math.max(1.8, 2.4 * s);
-        ctx.beginPath();
-        ctx.moveTo(-4.5 * s, -14 * s);
-        ctx.lineTo(-11 * s, -20 * s);
-        ctx.moveTo(4.5 * s, -14 * s);
-        ctx.lineTo(11 * s, -20 * s);
-        ctx.stroke();
-      }
-
-      // Willow bat
-      if (opts.hasBat) {
-        ctx.save();
-        ctx.translate(3.5 * s, -11.5 * s + crouchY);
-        ctx.rotate(opts.batAngle ?? -0.42);
-        // Handle
-        ctx.strokeStyle = '#1E293B';
-        ctx.lineWidth = Math.max(1.5, 2.2 * s);
-        ctx.beginPath();
-        ctx.moveTo(0, 0);
-        ctx.lineTo(-3 * s, 3.5 * s);
-        ctx.stroke();
-        // Blade
-        ctx.fillStyle = '#F5DEB3';
-        ctx.strokeStyle = '#B45309';
-        ctx.lineWidth = Math.max(0.8, 1 * s);
-        ctx.beginPath();
-        ctx.roundRect(-5.4 * s, 3.2 * s, 4.2 * s, 12.5 * s, 1.2 * s);
-        ctx.fill();
-        ctx.stroke();
-        ctx.restore();
-      }
-
-      ctx.restore();
-    };
+    // All stadium athletes render via the shared drawCricketAthleteOnCanvas engine
+    // (same 7.5-head proportions, shading gradients, skinTone, bodyBuild, team jersey & Meme Lords kit).
 
     const drawStumps3D = (
       x: number,
@@ -472,6 +395,27 @@ export const MatchPitchCanvas: React.FC<MatchPitchCanvasProps> = ({
       const rx = Math.min(width * 0.43, height * 0.88);
       const ry = height * 0.40;
 
+      // 0. Floodlit Night Stadium Atmosphere (Towers, Halo Flares & Soft Volumetric Beams)
+      const towerCoords = [
+        { x: cx - rx * 0.88, y: cy - ry * 0.92 },
+        { x: cx + rx * 0.88, y: cy - ry * 0.92 },
+        { x: cx - rx * 1.06, y: cy - ry * 0.25 },
+        { x: cx + rx * 1.06, y: cy - ry * 0.25 },
+      ];
+      for (const tc of towerCoords) {
+        // Subtle volumetric light cone toward center wicket
+        ctx.save();
+        const beamGrad = ctx.createRadialGradient(tc.x, tc.y, 4, tc.x, tc.y, rx * 0.65);
+        beamGrad.addColorStop(0, 'rgba(224, 242, 254, 0.22)');
+        beamGrad.addColorStop(0.28, 'rgba(255, 247, 214, 0.08)');
+        beamGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+        ctx.fillStyle = beamGrad;
+        ctx.beginPath();
+        ctx.arc(tc.x, tc.y, rx * 0.65, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
       // 1. Checkered Alternating Turf Stadium Outfield
       ctx.save();
       ctx.beginPath();
@@ -481,14 +425,14 @@ export const MatchPitchCanvas: React.FC<MatchPitchCanvasProps> = ({
       const grassBase = ctx.createRadialGradient(
         cx,
         cy,
-        ry * 0.1,
+        ry * 0.08,
         cx,
         cy,
         Math.max(rx, ry),
       );
-      grassBase.addColorStop(0, 'rgba(22, 108, 56, 0.88)');
-      grassBase.addColorStop(0.55, 'rgba(15, 76, 42, 0.90)');
-      grassBase.addColorStop(1, 'rgba(9, 44, 28, 0.94)');
+      grassBase.addColorStop(0, 'rgba(26, 128, 66, 0.90)');
+      grassBase.addColorStop(0.55, 'rgba(16, 86, 46, 0.92)');
+      grassBase.addColorStop(1, 'rgba(8, 42, 26, 0.95)');
       ctx.fillStyle = grassBase;
       ctx.fillRect(cx - rx, cy - ry, rx * 2, ry * 2);
 
@@ -497,7 +441,7 @@ export const MatchPitchCanvas: React.FC<MatchPitchCanvasProps> = ({
       const stripeH = (ry * 2) / stripeCount;
       for (let i = 0; i < stripeCount; i++) {
         if (i % 2 === 0) {
-          ctx.fillStyle = 'rgba(110, 231, 183, 0.065)';
+          ctx.fillStyle = 'rgba(134, 239, 172, 0.085)';
           ctx.fillRect(cx - rx, cy - ry + i * stripeH, rx * 2, stripeH);
         }
       }
@@ -505,21 +449,22 @@ export const MatchPitchCanvas: React.FC<MatchPitchCanvasProps> = ({
       const colW = (rx * 2) / colCount;
       for (let j = 0; j < colCount; j++) {
         if (j % 2 === 1) {
-          ctx.fillStyle = 'rgba(2, 44, 34, 0.14)';
+          ctx.fillStyle = 'rgba(2, 44, 34, 0.16)';
           ctx.fillRect(cx - rx + j * colW, cy - ry, colW, ry * 2);
         }
       }
 
-      // Subtle stadium radial floodlight gleam
-      const gleam = ctx.createRadialGradient(cx, cy - ry * 0.2, 8, cx, cy, rx * 0.95);
-      gleam.addColorStop(0, 'rgba(255, 255, 255, 0.08)');
-      gleam.addColorStop(1, 'rgba(0, 0, 0, 0.18)');
+      // Floodlight night sheen centered on turf
+      const gleam = ctx.createRadialGradient(cx, cy - ry * 0.18, 10, cx, cy, rx * 0.92);
+      gleam.addColorStop(0, 'rgba(255, 250, 224, 0.12)');
+      gleam.addColorStop(0.55, 'rgba(56, 189, 248, 0.04)');
+      gleam.addColorStop(1, 'rgba(0, 0, 0, 0.24)');
       ctx.fillStyle = gleam;
       ctx.fillRect(cx - rx, cy - ry, rx * 2, ry * 2);
       ctx.restore();
 
       // 30-yard inner fielding circle
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.24)';
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
       ctx.lineWidth = 1.25;
       ctx.setLineDash([5, 5]);
       ctx.beginPath();
@@ -527,9 +472,14 @@ export const MatchPitchCanvas: React.FC<MatchPitchCanvasProps> = ({
       ctx.stroke();
       ctx.setLineDash([]);
 
-      // Boundary Rope (clean steady line, no jarring flash outline on 4/6)
-      ctx.strokeStyle = 'rgba(245, 184, 46, 0.36)';
-      ctx.lineWidth = 1.6;
+      // Illuminated Stadium Boundary LED Rope (deep gold + subtle outer halo)
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.20)';
+      ctx.lineWidth = 4.6;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, rx + 1.5, ry + 1.2, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(253, 224, 71, 0.58)';
+      ctx.lineWidth = 1.7;
       ctx.beginPath();
       ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
       ctx.stroke();
@@ -668,8 +618,19 @@ export const MatchPitchCanvas: React.FC<MatchPitchCanvasProps> = ({
         }
 
         const pt = ovalToCanvas(fx, fy);
-        drawHumanFigure(pt.x, pt.y, 0.62, s.bowlingTeamColor || '#3B82F6', {
-          helmetColor: '#F8FAFC',
+        const fPlayer =
+          s.fieldingPlayers.length > 0
+            ? s.fieldingPlayers[idx % s.fieldingPlayers.length]
+            : null;
+        const fPose: AthletePose =
+          animPhase === 'PLAY' && ad && idx === interceptIdx
+            ? 'field_sprint'
+            : 'field_ready';
+        drawCricketAthleteOnCanvas(ctx, pt.x, pt.y, 0.72, {
+          player: fPlayer,
+          teamCode: s.bowlingTeamShortCode,
+          fallbackColor: s.bowlingTeamColor || '#3B82F6',
+          pose: fPose,
           stridePhase: stride,
           diving,
         });
@@ -682,12 +643,13 @@ export const MatchPitchCanvas: React.FC<MatchPitchCanvasProps> = ({
           : animPhase === 'PLAY' && (ad?.isFour || ad?.isSix || lp?.isFour || lp?.isSix)
             ? 'BOUNDARY'
             : 'NONE';
-      drawHumanFigure(cx + topHalfW * 0.95, pitchTopY - 12, 0.68, '#DC2626', {
-        helmetColor: '#FFFFFF',
+      drawCricketAthleteOnCanvas(ctx, cx + topHalfW * 0.98, pitchTopY - 11, 0.76, {
+        pose: 'field_ready',
+        isUmpire: true,
         umpireSignal,
       });
 
-      // 5. Bowler Run-up & Arm Rotation
+      // 5. Bowler Run-up & Arm Windmill Rotation (Back/Three-Quarter View)
       const activeSide = ad ? ad.bowlerSide : s.bowlerSide;
       const sideSign = activeSide === 'OVER' ? -1 : 1;
       const runUpFrac =
@@ -705,8 +667,16 @@ export const MatchPitchCanvas: React.FC<MatchPitchCanvasProps> = ({
         animPhase === 'DELIVERY' && delT < 0.48
           ? -Math.PI + delT * 12
           : undefined;
-      drawHumanFigure(bowlerX, curBowlerY, 0.72, s.bowlingTeamColor || '#3B82F6', {
-        helmetColor: '#E2E8F0',
+      const bowlerPose: AthletePose =
+        animPhase === 'DELIVERY' && delT >= 0.34
+          ? 'bowl_release'
+          : 'bowl_runup';
+      drawCricketAthleteOnCanvas(ctx, bowlerX, curBowlerY, 0.84, {
+        player: s.bowlerPlayer,
+        teamCode: s.bowlingTeamShortCode,
+        fallbackColor: s.bowlingTeamColor || '#3B82F6',
+        pose: bowlerPose,
+        view: 'BACK',
         stridePhase: animPhase === 'DELIVERY' && delT < 0.42 ? now * 0.032 : 0,
         armAngle: bowlerArmAngle,
       });
@@ -717,10 +687,13 @@ export const MatchPitchCanvas: React.FC<MatchPitchCanvasProps> = ({
         ((ad?.isWicket && ad.plan.kind === 'WICKET_STUMPS') || Boolean(lp?.isWicket));
       drawStumps3D(cx, pitchTopY + 2, 0.64, false, 0);
 
-      // 7. Wicketkeeper crouching behind striker stumps
-      drawHumanFigure(cx, pitchBotY + 18, 0.85, s.bowlingTeamColor || '#3B82F6', {
-        helmetColor: '#FDE047',
-        crouched: true,
+      // 7. Wicketkeeper crouching behind striker stumps (with pads, gloves & helmet)
+      drawCricketAthleteOnCanvas(ctx, cx, pitchBotY + 20, 0.96, {
+        player: s.wicketKeeperPlayer,
+        teamCode: s.bowlingTeamShortCode,
+        fallbackColor: s.bowlingTeamColor || '#3B82F6',
+        pose: 'wk_crouch',
+        wearsHelmet: true,
       });
 
       // 8. Striker & Non-Striker (with Crease Offset + Shot Swing + Running Between Wickets!)
@@ -753,18 +726,15 @@ export const MatchPitchCanvas: React.FC<MatchPitchCanvasProps> = ({
       }
 
       // Draw Non-Striker
-      drawHumanFigure(
-        nonStrikerPosX,
-        nonStrikerPosY,
-        0.72,
-        s.battingTeamColor || '#F5B82E',
-        {
-          helmetColor: s.battingTeamColor || '#F5B82E',
-          hasBat: true,
-          batAngle: -0.25,
-          stridePhase: nonStrikerStride,
-        },
-      );
+      drawCricketAthleteOnCanvas(ctx, nonStrikerPosX, nonStrikerPosY, 0.84, {
+        player: s.nonStrikerPlayer,
+        teamCode: s.battingTeamShortCode,
+        fallbackColor: s.battingTeamColor || '#F5B82E',
+        pose: 'bat_stance',
+        batAngle: -0.25,
+        stridePhase: nonStrikerStride,
+        wearsHelmet: true,
+      });
 
       // Draw Near-End Stumps
       drawStumps3D(
@@ -775,29 +745,31 @@ export const MatchPitchCanvas: React.FC<MatchPitchCanvasProps> = ({
         isBowledOrRunOutImpact ? Math.min(1, playT * 2.1) : 0,
       );
 
-      // Draw Striker + Bat Swing Animation
+      // Draw Striker + Dynamic Bat Swing Pose (bat_stance / bat_drive / bat_loft)
       let batAngle = -0.55;
+      let strikerPose: AthletePose = 'bat_stance';
       if (animPhase === 'DELIVERY' && delT > 0.82) {
         const swingU = (delT - 0.82) / 0.18;
         batAngle = -0.55 + swingU * 1.45;
+        strikerPose =
+          ad?.powerMode === 'LOFT' || ad?.isSuperHit ? 'bat_loft' : 'bat_drive';
       } else if (animPhase === 'PLAY' && playT < 0.25) {
         const swingFinish = 1 - playT / 0.25;
-        const powerArc = ad?.powerMode === 'LOFT' || ad?.isSuperHit ? 1.55 : ad?.powerMode === 'DEFENSIVE' ? 0.55 : 1.1;
+        const isLoft = ad?.powerMode === 'LOFT' || ad?.isSuperHit || ad?.isSix;
+        const powerArc = isLoft ? 1.55 : ad?.powerMode === 'DEFENSIVE' ? 0.55 : 1.1;
         batAngle = -0.55 + swingFinish * powerArc;
+        strikerPose = isLoft ? 'bat_loft' : 'bat_drive';
       }
 
-      drawHumanFigure(
-        strikerPosX,
-        strikerPosY,
-        0.95,
-        s.battingTeamColor || '#F5B82E',
-        {
-          helmetColor: s.battingTeamColor || '#F5B82E',
-          hasBat: true,
-          batAngle,
-          stridePhase: strikerStride,
-        },
-      );
+      drawCricketAthleteOnCanvas(ctx, strikerPosX, strikerPosY, 1.08, {
+        player: s.strikerPlayer,
+        teamCode: s.battingTeamShortCode,
+        fallbackColor: s.battingTeamColor || '#F5B82E',
+        pose: strikerPose,
+        batAngle,
+        stridePhase: strikerStride,
+        wearsHelmet: true,
+      });
 
       // 9. Delivery Ball Flight + Pitch Bounce Dust + Post-Contact Ball Physics
       if (animPhase === 'DELIVERY') {
@@ -895,24 +867,90 @@ export const MatchPitchCanvas: React.FC<MatchPitchCanvasProps> = ({
               by = startPt.y + (landPt.y - startPt.y) * easeU;
               heightZ = Math.sin(u * Math.PI) * plan.peakHeight;
 
-              // Seam/Shot Trail
-              ctx.strokeStyle = ad.isSuperHit
-                ? 'rgba(253, 224, 71, 0.95)'
-                : ad.isSix
-                  ? 'rgba(245, 184, 46, 0.9)'
-                  : ad.isFour
-                    ? 'rgba(0, 229, 255, 0.85)'
-                    : 'rgba(255, 255, 255, 0.65)';
-              ctx.lineWidth = ad.isSuperHit ? 3.5 : ad.isSix || ad.isFour ? 2.5 : 1.6;
-              ctx.beginPath();
-              ctx.moveTo(startPt.x, startPt.y);
-              ctx.quadraticCurveTo(
-                (startPt.x + bx) * 0.5,
-                (startPt.y + by) * 0.5 - heightZ * 0.7,
-                bx,
-                by - heightZ,
-              );
-              ctx.stroke();
+              // Glowing Metallic-Gold Comet Trail (SIX / SUPER HIT) or Cyan Streak (FOUR)
+              const midX = (startPt.x + bx) * 0.5;
+              const midY = (startPt.y + by) * 0.5 - heightZ * 0.72;
+              if (ad.isSix || ad.isSuperHit) {
+                // Wide warm outer glow ribbon
+                ctx.strokeStyle = 'rgba(251, 191, 36, 0.34)';
+                ctx.lineWidth = ad.isSuperHit ? 10 : 8;
+                ctx.lineCap = 'round';
+                ctx.beginPath();
+                ctx.moveTo(startPt.x, startPt.y);
+                ctx.quadraticCurveTo(midX, midY, bx, by - heightZ);
+                ctx.stroke();
+
+                // Core metallic gold comet trail
+                const trailGrad = ctx.createLinearGradient(
+                  startPt.x,
+                  startPt.y,
+                  bx,
+                  by - heightZ,
+                );
+                trailGrad.addColorStop(0, 'rgba(251, 191, 36, 0.1)');
+                trailGrad.addColorStop(0.55, 'rgba(253, 224, 71, 0.85)');
+                trailGrad.addColorStop(1, 'rgba(255, 255, 255, 0.98)');
+                ctx.strokeStyle = trailGrad;
+                ctx.lineWidth = ad.isSuperHit ? 4.2 : 3.4;
+                ctx.beginPath();
+                ctx.moveTo(startPt.x, startPt.y);
+                ctx.quadraticCurveTo(midX, midY, bx, by - heightZ);
+                ctx.stroke();
+
+                // Spawn golden sparks once per SIX impact
+                if (s.sixSparkEmittedKey !== ad.key) {
+                  s.sixSparkEmittedKey = ad.key;
+                  for (let k = 0; k < 14; k++) {
+                    const ang = (k / 14) * Math.PI * 2;
+                    const spd = 28 + (k % 4) * 14;
+                    s.dust.push({
+                      x: startPt.x,
+                      y: startPt.y - 6,
+                      vx: Math.cos(ang) * spd,
+                      vy: Math.sin(ang) * spd - 18,
+                      life: 0,
+                      maxLife: 0.58 + (k % 3) * 0.12,
+                      size: 1.8 + (k % 3) * 0.8,
+                      color: k % 2 === 0 ? 'rgba(253, 224, 71, ' : 'rgba(255, 255, 255, ',
+                    });
+                  }
+                }
+                // Trailing micro-sparks while airborne
+                if (Math.random() < 0.55 && s.dust.length < 48) {
+                  s.dust.push({
+                    x: bx + (Math.random() - 0.5) * 4,
+                    y: by - heightZ + (Math.random() - 0.5) * 4,
+                    vx: (Math.random() - 0.5) * 18,
+                    vy: (Math.random() - 0.5) * 12 + 8,
+                    life: 0,
+                    maxLife: 0.34,
+                    size: 1.6,
+                    color: 'rgba(254, 240, 138, ',
+                  });
+                }
+              } else if (ad.isFour) {
+                ctx.strokeStyle = 'rgba(0, 229, 255, 0.28)';
+                ctx.lineWidth = 6;
+                ctx.lineCap = 'round';
+                ctx.beginPath();
+                ctx.moveTo(startPt.x, startPt.y);
+                ctx.quadraticCurveTo(midX, midY, bx, by - heightZ);
+                ctx.stroke();
+
+                ctx.strokeStyle = 'rgba(224, 252, 255, 0.92)';
+                ctx.lineWidth = 2.4;
+                ctx.beginPath();
+                ctx.moveTo(startPt.x, startPt.y);
+                ctx.quadraticCurveTo(midX, midY, bx, by - heightZ);
+                ctx.stroke();
+              } else {
+                ctx.strokeStyle = 'rgba(255, 255, 255, 0.65)';
+                ctx.lineWidth = 1.6;
+                ctx.beginPath();
+                ctx.moveTo(startPt.x, startPt.y);
+                ctx.quadraticCurveTo(midX, midY, bx, by - heightZ);
+                ctx.stroke();
+              }
             } else {
               // Outfielder overarm throw back to keeper stumps!
               const u = (playT - splitT) / (1 - splitT);
@@ -937,14 +975,14 @@ export const MatchPitchCanvas: React.FC<MatchPitchCanvasProps> = ({
             ctx.ellipse(bx, by + 2, 4, 2, 0, 0, Math.PI * 2);
             ctx.fill();
 
-            // White Cricket Ball + crisp halo
-            ctx.fillStyle = ad.isSix
-              ? 'rgba(245, 184, 46, 0.34)'
-              : 'rgba(0, 229, 255, 0.28)';
+            // White Cricket Ball + crisp golden/cyan halo
+            ctx.fillStyle = ad.isSix || ad.isSuperHit
+              ? 'rgba(253, 224, 71, 0.45)'
+              : 'rgba(0, 229, 255, 0.32)';
             ctx.beginPath();
-            ctx.arc(bx, by - heightZ, ad.isSix ? 7.6 : 6.4, 0, Math.PI * 2);
+            ctx.arc(bx, by - heightZ, ad.isSix ? 9.5 : 6.6, 0, Math.PI * 2);
             ctx.fill();
-            ctx.fillStyle = ad.isSuperHit ? '#FDE047' : '#FFFFFF';
+            ctx.fillStyle = ad.isSuperHit || ad.isSix ? '#FEF08A' : '#FFFFFF';
             ctx.beginPath();
             ctx.arc(bx, by - heightZ, ad.isSix ? 4.8 : 4.0, 0, Math.PI * 2);
             ctx.fill();
@@ -984,9 +1022,9 @@ export const MatchPitchCanvas: React.FC<MatchPitchCanvasProps> = ({
         p.x += p.vx * dt;
         p.y += p.vy * dt;
         const alpha = 1 - p.life / p.maxLife;
-        ctx.fillStyle = `rgba(229, 204, 165, ${alpha * 0.55})`;
+        ctx.fillStyle = `${p.color ?? 'rgba(229, 204, 165, '}${(alpha * (p.color ? 0.9 : 0.55)).toFixed(3)})`;
         ctx.beginPath();
-        ctx.arc(p.x, p.y, p.size * (1 + p.life * 2), 0, Math.PI * 2);
+        ctx.arc(p.x, p.y, p.color ? p.size * (1 - p.life * 0.6) : p.size * (1 + p.life * 2), 0, Math.PI * 2);
         ctx.fill();
       }
 
@@ -1023,9 +1061,17 @@ export const MatchPitchCanvas: React.FC<MatchPitchCanvasProps> = ({
     };
   }, []);
 
+  const strikerKit = resolveAthleteKit(strikerPlayer, battingTeamShortCode);
+  const bowlerKit = resolveAthleteKit(bowlerPlayer, bowlingTeamShortCode);
+
   return (
     <div
       ref={containerRef}
+      data-testid="match-pitch-canvas"
+      data-striker-kit={strikerKit.isMemeKit ? 'MEME_LORDS' : strikerKit.code}
+      data-bowler-kit={bowlerKit.isMemeKit ? 'MEME_LORDS' : bowlerKit.code}
+      data-striker-meme={strikerKit.isMemeKit ? 'true' : 'false'}
+      data-bowler-meme={bowlerKit.isMemeKit ? 'true' : 'false'}
       aria-label="2.5D Live Pitch & Ball Trajectory Canvas"
       className="relative w-full h-full min-h-[180px] flex items-center justify-center pointer-events-none"
     >

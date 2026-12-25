@@ -495,6 +495,9 @@ export function initializePlayerMetadata(raw: Partial<Player> & Pick<Player, 'id
     peakYear: yearData.peakYear,
     yearlyRatings: yearData.yearlyRatings,
     age,
+    previousTeam: raw.previousTeam ?? null,
+    skinTone: raw.skinTone ?? 'medium_tan',
+    bodyBuild: raw.bodyBuild ?? 'athletic',
   };
 }
 
@@ -646,6 +649,9 @@ export function generateDomesticRookiePlayer(params: {
     age: 18 + Math.floor(rng() * 5),
     isRookie: true,
     rookieOriginYear: year,
+    previousTeam: null,
+    skinTone: index % 5 === 0 ? 'fair' : index % 9 === 0 ? 'deep_dark' : 'medium_tan',
+    bodyBuild: index % 3 === 0 ? 'lean' : index % 3 === 1 ? 'athletic' : 'muscular',
     hiddenEngine: {
       hittingRate: Math.round((0.52 + rng() * 0.14) * 100) / 100,
       boundaryBias: Math.round((0.48 + rng() * 0.14) * 100) / 100,

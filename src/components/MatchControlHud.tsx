@@ -548,7 +548,7 @@ export const MatchControlHud: React.FC<MatchControlHudProps> = ({
 
       {/* LOWER PERIMETER ROW: BOTTOM-LEFT WHEEL/TARGET + BOTTOM-CENTER SIM/RUNNING + BOTTOM-RIGHT POWER/SPEEDOMETER */}
       {!isDisabled && (
-        <div className="flex items-end justify-between gap-2 pb-1">
+        <div className="flex items-end justify-between gap-2 pb-0.5 [@media(min-height:381px)]:pb-1">
           {/* BOTTOM-LEFT: RUN button during chase OR 8-Way Shot Wheel (Bat) OR Pitch Target + Swing Wheel (Bowl) */}
           {runningHudActive && userSide === 'BATTING' ? (
             <button
@@ -634,7 +634,7 @@ export const MatchControlHud: React.FC<MatchControlHudProps> = ({
                     if (e.buttons !== 1 && e.pointerType === 'mouse') return;
                     handlePitchPadPointer(e);
                   }}
-                  className="relative h-[74px] w-[54px] lg:h-[98px] lg:w-[68px] rounded-lg border-2 border-[#F5B82E]/55 bg-gradient-to-b from-[#9c7d50] to-[#c4a46d] shadow-[0_8px_22px_rgba(2,4,14,0.85)] touch-none cursor-crosshair overflow-hidden"
+                  className="relative h-[54px] w-[48px] [@media(min-height:381px)]:h-[74px] [@media(min-height:381px)]:w-[54px] lg:h-[98px] lg:w-[68px] rounded-lg border-2 border-[#F5B82E]/55 bg-gradient-to-b from-[#9c7d50] to-[#c4a46d] shadow-[0_8px_22px_rgba(2,4,14,0.85)] touch-none cursor-crosshair overflow-hidden"
                 >
                   {/* Zone Guidelines */}
                   <div className="absolute inset-x-0 top-[22%] border-t border-dashed border-white/35" />
@@ -676,7 +676,7 @@ export const MatchControlHud: React.FC<MatchControlHudProps> = ({
                     if (e.buttons !== 1 && e.pointerType === 'mouse') return;
                     handleWheelPointer(e, swingWheelRef, onChangeSwingAngle);
                   }}
-                  className="relative h-[74px] w-[74px] lg:h-[96px] lg:w-[96px] rounded-full border-2 border-purple-300/45 bg-[#070B18]/90 shadow-[0_8px_22px_rgba(2,4,14,0.85)] touch-none cursor-crosshair flex items-center justify-center"
+                  className="relative h-[56px] w-[56px] [@media(min-height:381px)]:h-[74px] [@media(min-height:381px)]:w-[74px] lg:h-[96px] lg:w-[96px] rounded-full border-2 border-purple-300/45 bg-[#070B18]/90 shadow-[0_8px_22px_rgba(2,4,14,0.85)] touch-none cursor-crosshair flex items-center justify-center"
                 >
                   <div className="h-[46%] w-[46%] rounded-full border border-white/15 bg-black/45 pointer-events-none" />
                   <span className="absolute top-1 text-[6px] lg:text-[6.5px] font-extrabold text-slate-300 pointer-events-none">

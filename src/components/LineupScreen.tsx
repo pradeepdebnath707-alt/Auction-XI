@@ -537,27 +537,30 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
                 aria-label="Horizontal Playing XI Tactical Grid"
                 className="neu-card overflow-hidden"
               >
-                {/* Header Strip */}
-                <div className="grid grid-cols-[44px_minmax(170px,1.5fr)_minmax(115px,1fr)_52px_96px_minmax(96px,0.9fr)_148px] items-center gap-2 border-b border-blue-400/20 bg-[#0F295C]/55 px-3 py-2 text-[10px] font-extrabold uppercase tracking-wider text-blue-100">
-                  <span>#</span>
-                  <span className="flex items-center gap-1.5">
-                    <span>Player</span>
-                    <span className="hidden sm:inline font-normal normal-case text-sky-300/80">
-                      (drag row to reorder)
-                    </span>
-                  </span>
-                  <span>Role / Rank</span>
-                  <span className="text-center">Bat</span>
-                  <span className="text-center">Bowl / Type</span>
-                  <span>Ability Tag</span>
-                  <span className="text-right">Order / Status</span>
-                </div>
+                {/* Shared Horizontally Scrollable Table Frame (header + rows stay aligned) */}
+                <div className="overflow-x-auto neu-scroll pr-[16px]">
+                  <div className="min-w-[720px]">
+                    {/* Header Strip */}
+                    <div className="lineup-row border-b border-blue-400/20 bg-[#0F295C]/55 text-[9.5px] lg:text-[10px] font-extrabold uppercase tracking-wider text-blue-100">
+                      <span>#</span>
+                      <span className="flex items-center gap-1.5 min-w-0">
+                        <span>Player</span>
+                        <span className="hidden sm:inline font-normal normal-case text-sky-300/80 truncate">
+                          (drag row to reorder)
+                        </span>
+                      </span>
+                      <span>Role / Rank</span>
+                      <span className="text-center">Bat</span>
+                      <span className="text-center">Bowl / Type</span>
+                      <span>Ability Tag</span>
+                      <span className="text-right">Order / Status</span>
+                    </div>
 
-                {/* GPU-Accelerated Drag-to-Reorder Row Cards */}
-                <div
-                  ref={dragContainerRef}
-                  className="divide-y divide-white/[0.06] overflow-x-auto neu-scroll p-1.5 space-y-1.5"
-                >
+                    {/* GPU-Accelerated Drag-to-Reorder Row Cards */}
+                    <div
+                      ref={dragContainerRef}
+                      className="divide-y divide-white/[0.06] py-1.5 pl-1.5 pr-1 space-y-1.5"
+                    >
                   {playingPlayers.map((p, idx) => {
                     const isCaptain = p.id === userFranchise.captainId;
                     const isWk = p.id === designatedWkId;
@@ -597,7 +600,7 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
                             ...dragStyle,
                             touchAction: 'pan-y',
                           }}
-                          className={`spring-reorder-item relative z-10 grid grid-cols-[44px_minmax(170px,1.5fr)_minmax(115px,1fr)_52px_96px_minmax(96px,0.9fr)_148px] items-center gap-2 rounded-xl pl-2.5 pr-[12px] py-2 select-none cursor-grab active:cursor-grabbing ${
+                          className={`spring-reorder-item lineup-row relative z-10 rounded-xl select-none cursor-grab active:cursor-grabbing ${
                             isDragging
                               ? 'is-dragging bg-[#15295B]'
                               : isCaptain
@@ -657,13 +660,37 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
                           </div>
 
                           {/* Role / Rank */}
-                          <div className="flex items-center gap-1.5 whitespace-nowrap">
+                          <div className="flex items-center gap-1 whitespace-nowrap min-w-0 pr-0.5">
                             <span
-                              className={`rounded border px-1.5 py-0.2 text-[10px] font-extrabold ${roleTag.bgClass} ${roleTag.textClass} ${roleTag.borderClass}`}
+                              className={`rounded border px-1 py-0.5 text-[9.5px] font-extrabold leading-none shrink-0 ${roleTag.bgClass} ${roleTag.textClass} ${roleTag.borderClass}`}
                             >
                               {roleTag.label}
                             </span>
-                            <RankOvrPill player={p} compact />
+                            {(() => {
+                              const tier = p.rank ?? p.rankTier ?? 'C';
+                              const living = getEffectivePlayerOvr(p);
+                              const badgeCls =
+                                tier === 'S'
+                                  ? 'rank-badge-s'
+                                  : tier === 'A'
+                                    ? 'rank-badge-a'
+                                    : tier === 'B'
+                                      ? 'rank-badge-b'
+                                      : 'rank-badge-c';
+                              const rankPrefix = p.isMemePlayer
+                                ? `CLASS ${tier}`
+                                : `RANK ${tier}`;
+                              return (
+                                <span
+                                  data-live-ovr={living}
+                                  className={`inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 font-mono-num text-[9.5px] font-extrabold uppercase tracking-tight leading-none whitespace-nowrap shrink-0 ${badgeCls}`}
+                                >
+                                  <span>{rankPrefix}</span>
+                                  <span className="opacity-65">·</span>
+                                  <span>{living}</span>
+                                </span>
+                              );
+                            })()}
                             {(() => {
                               const base = p.baseEraOvr ?? p.ovr ?? 72;
                               const living = getEffectivePlayerOvr(p);
@@ -673,7 +700,7 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
                                 <span
                                   data-living-ovr-delta="true"
                                   title={`Living OVR ${living} (Base ${base})`}
-                                  className={`rounded px-1 py-0.5 font-mono-num text-[9px] font-extrabold ${
+                                  className={`rounded px-1 py-0.5 font-mono-num text-[8.5px] font-extrabold leading-none shrink-0 ${
                                     diff > 0
                                       ? 'bg-emerald-500/20 text-emerald-300'
                                       : 'bg-rose-500/20 text-rose-300'
@@ -747,7 +774,7 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
                                   soundEngine.playButtonTouch();
                                   togglePlayer(p.id, p.isOverseas);
                                 }}
-                                className="neu-press inline-flex min-w-[72px] shrink-0 items-center justify-center rounded-lg border border-rose-400/70 bg-rose-900/75 px-[14px] py-[6px] text-[10px] font-extrabold uppercase tracking-wider text-rose-50 hover:bg-rose-600 hover:border-rose-300 whitespace-nowrap"
+                                className="lineup-bench-btn neu-press inline-flex items-center justify-center rounded-lg border border-rose-400/70 bg-rose-900/75 text-[10px] font-extrabold uppercase tracking-wider text-rose-50 hover:bg-rose-600 hover:border-rose-300"
                                 title="Move to Bench"
                               >
                                 BENCH
@@ -758,6 +785,8 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
                       </div>
                     );
                   })}
+                    </div>
+                  </div>
                 </div>
               </section>
 

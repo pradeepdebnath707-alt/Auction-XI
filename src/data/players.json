@@ -31,7 +31,10 @@
       "wickets": 15,
       "economy": 8.02,
       "catches": 108
-    }
+    },
+    "previousTeam": "MI",
+    "skinTone": "medium_tan",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p002",
@@ -65,7 +68,10 @@
       "wickets": 4,
       "economy": 8.8,
       "catches": 122
-    }
+    },
+    "previousTeam": "RCB",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p003",
@@ -99,7 +105,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 158
-    }
+    },
+    "previousTeam": "CSK",
+    "skinTone": "medium_tan",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p004",
@@ -133,7 +142,10 @@
       "wickets": 172,
       "economy": 7.64,
       "catches": 112
-    }
+    },
+    "previousTeam": "CSK",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p005",
@@ -167,7 +179,10 @@
       "wickets": 25,
       "economy": 7.39,
       "catches": 109
-    }
+    },
+    "previousTeam": "CSK",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p006",
@@ -200,7 +215,10 @@
       "wickets": 201,
       "economy": 6.71,
       "catches": 33
-    }
+    },
+    "previousTeam": "KKR",
+    "skinTone": "deep_dark",
+    "bodyBuild": "lean"
   },
   {
     "id": "p007",
@@ -234,7 +252,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 86
-    }
+    },
+    "previousTeam": "SRH",
+    "skinTone": "fair",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p008",
@@ -268,7 +289,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 118
-    }
+    },
+    "previousTeam": "RCB",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p009",
@@ -301,7 +325,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 82
-    }
+    },
+    "previousTeam": "MI",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p010",
@@ -334,7 +361,10 @@
       "wickets": 76,
       "economy": 8.95,
       "catches": 64
-    }
+    },
+    "previousTeam": "MI",
+    "skinTone": "medium_tan",
+    "bodyBuild": "lean"
   },
   {
     "id": "p011",
@@ -367,7 +397,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 84
-    }
+    },
+    "previousTeam": "LSG",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p012",
@@ -401,7 +434,10 @@
       "wickets": 192,
       "economy": 7.38,
       "catches": 22
-    }
+    },
+    "previousTeam": "MI",
+    "skinTone": "medium_tan",
+    "bodyBuild": "lean"
   },
   {
     "id": "p013",
@@ -435,7 +471,10 @@
       "wickets": 18,
       "economy": 7.9,
       "catches": 32
-    }
+    },
+    "previousTeam": "RCB",
+    "skinTone": "deep_dark",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p014",
@@ -467,7 +506,10 @@
       "wickets": 174,
       "economy": 6.92,
       "catches": 44
-    }
+    },
+    "previousTeam": "GT",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p015",
@@ -500,7 +542,10 @@
       "wickets": 123,
       "economy": 9.3,
       "catches": 43
-    }
+    },
+    "previousTeam": "KKR",
+    "skinTone": "deep_dark",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p016",
@@ -532,7 +577,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 88
-    }
+    },
+    "previousTeam": "DC",
+    "skinTone": "medium_tan",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p017",
@@ -564,7 +612,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 78
-    }
+    },
+    "previousTeam": "RR",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p018",
@@ -598,7 +649,10 @@
       "wickets": 170,
       "economy": 7.14,
       "catches": 19
-    }
+    },
+    "previousTeam": "MI",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p019",
@@ -630,7 +684,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 48
-    }
+    },
+    "previousTeam": "GT",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p020",
@@ -661,7 +718,10 @@
       "wickets": 82,
       "economy": 8.68,
       "catches": 24
-    }
+    },
+    "previousTeam": "SRH",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p021",
@@ -695,7 +755,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 147
-    }
+    },
+    "previousTeam": "RCB",
+    "skinTone": "deep_dark",
+    "bodyBuild": "lean"
   },
   {
     "id": "p022",
@@ -729,7 +792,10 @@
       "wickets": 4,
       "economy": 8.39,
       "catches": 99
-    }
+    },
+    "previousTeam": "PBKS",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p023",
@@ -763,7 +829,10 @@
       "wickets": 187,
       "economy": 7.2,
       "catches": 46
-    }
+    },
+    "previousTeam": "RR",
+    "skinTone": "deep_dark",
+    "bodyBuild": "lean"
   },
   {
     "id": "p024",
@@ -797,7 +866,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 92
-    }
+    },
+    "previousTeam": "KKR",
+    "skinTone": "medium_tan",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p025",
@@ -831,7 +903,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 64
-    }
+    },
+    "previousTeam": "CSK",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p026",
@@ -865,7 +940,10 @@
       "wickets": 1,
       "economy": 5,
       "catches": 78
-    }
+    },
+    "previousTeam": "RR",
+    "skinTone": "medium_tan",
+    "bodyBuild": "lean"
   },
   {
     "id": "p027",
@@ -899,7 +977,10 @@
       "wickets": 215,
       "economy": 7.58,
       "catches": 37
-    }
+    },
+    "previousTeam": "SRH",
+    "skinTone": "medium_tan",
+    "bodyBuild": "lean"
   },
   {
     "id": "p028",
@@ -934,7 +1015,10 @@
       "wickets": 192,
       "economy": 7.96,
       "catches": 43
-    }
+    },
+    "previousTeam": "MI",
+    "skinTone": "fair",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p029",
@@ -968,7 +1052,10 @@
       "wickets": 69,
       "economy": 8.79,
       "catches": 103
-    }
+    },
+    "previousTeam": "MI",
+    "skinTone": "deep_dark",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p030",
@@ -1001,7 +1088,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 104
-    }
+    },
+    "previousTeam": "RR",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p031",
@@ -1035,7 +1125,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 84
-    }
+    },
+    "previousTeam": "KKR",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p032",
@@ -1069,7 +1162,10 @@
       "wickets": 224,
       "economy": 7.84,
       "catches": 36
-    }
+    },
+    "previousTeam": "RR",
+    "skinTone": "fair",
+    "bodyBuild": "lean"
   },
   {
     "id": "p033",
@@ -1102,7 +1198,10 @@
       "wickets": 42,
       "economy": 7.4,
       "catches": 42
-    }
+    },
+    "previousTeam": "KKR",
+    "skinTone": "medium_tan",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p034",
@@ -1136,7 +1235,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 92
-    }
+    },
+    "previousTeam": "GT",
+    "skinTone": "medium_tan",
+    "bodyBuild": "lean"
   },
   {
     "id": "p035",
@@ -1169,7 +1271,10 @@
       "wickets": 142,
       "economy": 7.38,
       "catches": 68
-    }
+    },
+    "previousTeam": "DC",
+    "skinTone": "medium_tan",
+    "bodyBuild": "lean"
   },
   {
     "id": "p036",
@@ -1204,7 +1309,10 @@
       "wickets": 150,
       "economy": 7.05,
       "catches": 49
-    }
+    },
+    "previousTeam": "MI",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p037",
@@ -1239,7 +1347,10 @@
       "wickets": 174,
       "economy": 7.37,
       "catches": 25
-    }
+    },
+    "previousTeam": "DC",
+    "skinTone": "fair",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p038",
@@ -1273,7 +1384,10 @@
       "wickets": 183,
       "economy": 8.38,
       "catches": 80
-    }
+    },
+    "previousTeam": "CSK",
+    "skinTone": "deep_dark",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p039",
@@ -1306,7 +1420,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 81
-    }
+    },
+    "previousTeam": "RCB",
+    "skinTone": "fair",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p040",
@@ -1339,7 +1456,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 28
-    }
+    },
+    "previousTeam": "KKR",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p041",
@@ -1374,7 +1494,10 @@
       "wickets": 148,
       "economy": 8.48,
       "catches": 33
-    }
+    },
+    "previousTeam": "KKR",
+    "skinTone": "medium_tan",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p042",
@@ -1407,7 +1530,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 78
-    }
+    },
+    "previousTeam": "GT",
+    "skinTone": "fair",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p043",
@@ -1440,7 +1566,10 @@
       "wickets": 92,
       "economy": 7.93,
       "catches": 40
-    }
+    },
+    "previousTeam": "CSK",
+    "skinTone": "fair",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p044",
@@ -1471,7 +1600,10 @@
       "wickets": 92,
       "economy": 7.45,
       "catches": 49
-    }
+    },
+    "previousTeam": "LSG",
+    "skinTone": "medium_tan",
+    "bodyBuild": "lean"
   },
   {
     "id": "p045",
@@ -1505,7 +1637,10 @@
       "wickets": 154,
       "economy": 7.89,
       "catches": 25
-    }
+    },
+    "previousTeam": "RR",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p046",
@@ -1538,7 +1673,10 @@
       "wickets": 41,
       "economy": 8.3,
       "catches": 52
-    }
+    },
+    "previousTeam": "RCB",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p047",
@@ -1571,7 +1709,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 66
-    }
+    },
+    "previousTeam": "MI",
+    "skinTone": "medium_tan",
+    "bodyBuild": "lean"
   },
   {
     "id": "p048",
@@ -1604,7 +1745,10 @@
       "wickets": 36,
       "economy": 7.44,
       "catches": 29
-    }
+    },
+    "previousTeam": "PBKS",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p049",
@@ -1637,7 +1781,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 54
-    }
+    },
+    "previousTeam": "KKR",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p050",
@@ -1668,7 +1815,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 53
-    }
+    },
+    "previousTeam": "SRH",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p051",
@@ -1699,7 +1849,10 @@
       "wickets": 10,
       "economy": 8.47,
       "catches": 52
-    }
+    },
+    "previousTeam": "LSG",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p052",
@@ -1733,7 +1886,10 @@
       "wickets": 142,
       "economy": 8.46,
       "catches": 20
-    }
+    },
+    "previousTeam": "GT",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p053",
@@ -1766,7 +1922,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 91
-    }
+    },
+    "previousTeam": "LSG",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p054",
@@ -1797,7 +1956,10 @@
       "wickets": 11,
       "economy": 8.06,
       "catches": 36
-    }
+    },
+    "previousTeam": "KKR",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p055",
@@ -1831,7 +1993,10 @@
       "wickets": 141,
       "economy": 8.31,
       "catches": 37
-    }
+    },
+    "previousTeam": "RR",
+    "skinTone": "fair",
+    "bodyBuild": "lean"
   },
   {
     "id": "p056",
@@ -1863,7 +2028,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 68
-    }
+    },
+    "previousTeam": "MI",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p057",
@@ -1894,7 +2062,10 @@
       "wickets": 152,
       "economy": 8.72,
       "catches": 31
-    }
+    },
+    "previousTeam": "PBKS",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p058",
@@ -1929,7 +2100,10 @@
       "wickets": 101,
       "economy": 8.28,
       "catches": 23
-    }
+    },
+    "previousTeam": "DC",
+    "skinTone": "fair",
+    "bodyBuild": "lean"
   },
   {
     "id": "p059",
@@ -1962,7 +2136,10 @@
       "wickets": 134,
       "economy": 8.68,
       "catches": 24
-    }
+    },
+    "previousTeam": "GT",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p060",
@@ -1996,7 +2173,10 @@
       "wickets": 90,
       "economy": 7.73,
       "catches": 14
-    }
+    },
+    "previousTeam": "RCB",
+    "skinTone": "medium_tan",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p061",
@@ -2028,7 +2208,10 @@
       "wickets": 111,
       "economy": 8.94,
       "catches": 27
-    }
+    },
+    "previousTeam": "SRH",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p062",
@@ -2059,7 +2242,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 65
-    }
+    },
+    "previousTeam": "SRH",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p063",
@@ -2090,7 +2276,10 @@
       "wickets": 51,
       "economy": 9.36,
       "catches": 34
-    }
+    },
+    "previousTeam": "LSG",
+    "skinTone": "fair",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p064",
@@ -2121,7 +2310,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 42
-    }
+    },
+    "previousTeam": "PBKS",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p065",
@@ -2154,7 +2346,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 40
-    }
+    },
+    "previousTeam": "KKR",
+    "skinTone": "fair",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p066",
@@ -2187,7 +2382,10 @@
       "wickets": 116,
       "economy": 8.58,
       "catches": 24
-    }
+    },
+    "previousTeam": "RCB",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p067",
@@ -2218,7 +2416,10 @@
       "wickets": 34,
       "economy": 7.98,
       "catches": 38
-    }
+    },
+    "previousTeam": "GT",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p068",
@@ -2249,7 +2450,10 @@
       "wickets": 112,
       "economy": 9.24,
       "catches": 31
-    }
+    },
+    "previousTeam": "CSK",
+    "skinTone": "medium_tan",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p069",
@@ -2280,7 +2484,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 42
-    }
+    },
+    "previousTeam": "CSK",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p070",
@@ -2311,7 +2518,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 41
-    }
+    },
+    "previousTeam": "SRH",
+    "skinTone": "fair",
+    "bodyBuild": "lean"
   },
   {
     "id": "p071",
@@ -2343,7 +2553,10 @@
       "wickets": 105,
       "economy": 8.39,
       "catches": 29
-    }
+    },
+    "previousTeam": "RCB",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p072",
@@ -2375,7 +2588,10 @@
       "wickets": 6,
       "economy": 10.37,
       "catches": 34
-    }
+    },
+    "previousTeam": "DC",
+    "skinTone": "medium_tan",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p073",
@@ -2406,7 +2622,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 52
-    }
+    },
+    "previousTeam": "RPS",
+    "skinTone": "fair",
+    "bodyBuild": "lean"
   },
   {
     "id": "p074",
@@ -2439,7 +2658,10 @@
       "wickets": 80,
       "economy": 7.78,
       "catches": 21
-    }
+    },
+    "previousTeam": "PBKS",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p075",
@@ -2472,7 +2694,10 @@
       "wickets": 108,
       "economy": 8.04,
       "catches": 24
-    }
+    },
+    "previousTeam": "DC",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p076",
@@ -2504,7 +2729,10 @@
       "wickets": 95,
       "economy": 8.08,
       "catches": 23
-    }
+    },
+    "previousTeam": "CSK",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p077",
@@ -2538,7 +2766,10 @@
       "wickets": 102,
       "economy": 7.58,
       "catches": 21
-    }
+    },
+    "previousTeam": "MI",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p078",
@@ -2570,7 +2801,10 @@
       "wickets": 65,
       "economy": 7.89,
       "catches": 28
-    }
+    },
+    "previousTeam": "KKR",
+    "skinTone": "fair",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p079",
@@ -2601,7 +2835,10 @@
       "wickets": 1,
       "economy": 11.25,
       "catches": 43
-    }
+    },
+    "previousTeam": "RPS",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p080",
@@ -2632,7 +2869,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 17
-    }
+    },
+    "previousTeam": "CSK",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p081",
@@ -2663,7 +2903,10 @@
       "wickets": 0,
       "economy": 8.5,
       "catches": 31
-    }
+    },
+    "previousTeam": "CSK",
+    "skinTone": "medium_tan",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p082",
@@ -2694,7 +2937,10 @@
       "wickets": 22,
       "economy": 7.57,
       "catches": 27
-    }
+    },
+    "previousTeam": "RR",
+    "skinTone": "fair",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p083",
@@ -2725,7 +2971,10 @@
       "wickets": 71,
       "economy": 7.41,
       "catches": 23
-    }
+    },
+    "previousTeam": "KKR",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p084",
@@ -2758,7 +3007,10 @@
       "wickets": 148,
       "economy": 8.42,
       "catches": 26
-    }
+    },
+    "previousTeam": "PBKS",
+    "skinTone": "deep_dark",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p085",
@@ -2792,7 +3044,10 @@
       "wickets": 97,
       "economy": 6.91,
       "catches": 20
-    }
+    },
+    "previousTeam": "SRH",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p086",
@@ -2824,7 +3079,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 49
-    }
+    },
+    "previousTeam": "LSG",
+    "skinTone": "deep_dark",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p087",
@@ -2855,7 +3113,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 32
-    }
+    },
+    "previousTeam": "MI",
+    "skinTone": "medium_tan",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p088",
@@ -2887,7 +3148,10 @@
       "wickets": 1,
       "economy": 8.62,
       "catches": 34
-    }
+    },
+    "previousTeam": "GL",
+    "skinTone": "fair",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p089",
@@ -2918,7 +3182,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 39
-    }
+    },
+    "previousTeam": "RR",
+    "skinTone": "deep_dark",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p090",
@@ -2950,7 +3217,10 @@
       "wickets": 89,
       "economy": 7.76,
       "catches": 26
-    }
+    },
+    "previousTeam": "PBKS",
+    "skinTone": "fair",
+    "bodyBuild": "lean"
   },
   {
     "id": "p091",
@@ -2982,7 +3252,10 @@
       "wickets": 86,
       "economy": 8.3,
       "catches": 20
-    }
+    },
+    "previousTeam": "MI",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p092",
@@ -3014,7 +3287,10 @@
       "wickets": 89,
       "economy": 7.37,
       "catches": 17
-    }
+    },
+    "previousTeam": "MI",
+    "skinTone": "medium_tan",
+    "bodyBuild": "lean"
   },
   {
     "id": "p093",
@@ -3045,7 +3321,10 @@
       "wickets": 26,
       "economy": 8.96,
       "catches": 31
-    }
+    },
+    "previousTeam": "CSK",
+    "skinTone": "deep_dark",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p094",
@@ -3076,7 +3355,10 @@
       "wickets": 85,
       "economy": 8.22,
       "catches": 21
-    }
+    },
+    "previousTeam": "CSK",
+    "skinTone": "fair",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p095",
@@ -3108,7 +3390,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 23
-    }
+    },
+    "previousTeam": "RR",
+    "skinTone": "medium_tan",
+    "bodyBuild": "lean"
   },
   {
     "id": "p096",
@@ -3140,7 +3425,10 @@
       "wickets": 106,
       "economy": 7.54,
       "catches": 21
-    }
+    },
+    "previousTeam": "KKR",
+    "skinTone": "medium_tan",
+    "bodyBuild": "lean"
   },
   {
     "id": "p097",
@@ -3171,7 +3459,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 27
-    }
+    },
+    "previousTeam": "DC",
+    "skinTone": "medium_tan",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p098",
@@ -3205,7 +3496,10 @@
       "wickets": 106,
       "economy": 7.84,
       "catches": 19
-    }
+    },
+    "previousTeam": "SRH",
+    "skinTone": "fair",
+    "bodyBuild": "lean"
   },
   {
     "id": "p099",
@@ -3236,7 +3530,10 @@
       "wickets": 11,
       "economy": 8.92,
       "catches": 44
-    }
+    },
+    "previousTeam": "RR",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p100",
@@ -3267,7 +3564,10 @@
       "wickets": 23,
       "economy": 7.38,
       "catches": 29
-    }
+    },
+    "previousTeam": "DC",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p101",
@@ -3299,7 +3599,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 36
-    }
+    },
+    "previousTeam": "KKR",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p102",
@@ -3331,7 +3634,10 @@
       "wickets": 104,
       "economy": 8.89,
       "catches": 18
-    }
+    },
+    "previousTeam": "PBKS",
+    "skinTone": "medium_tan",
+    "bodyBuild": "lean"
   },
   {
     "id": "p103",
@@ -3362,7 +3668,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 42
-    }
+    },
+    "previousTeam": "CSK",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p104",
@@ -3393,7 +3702,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 34
-    }
+    },
+    "previousTeam": "RR",
+    "skinTone": "medium_tan",
+    "bodyBuild": "lean"
   },
   {
     "id": "p105",
@@ -3424,7 +3736,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 26
-    }
+    },
+    "previousTeam": "RR",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p106",
@@ -3456,7 +3771,10 @@
       "wickets": 94,
       "economy": 8.92,
       "catches": 16
-    }
+    },
+    "previousTeam": "RR",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p107",
@@ -3488,7 +3806,10 @@
       "wickets": 90,
       "economy": 7.9,
       "catches": 20
-    }
+    },
+    "previousTeam": "DCG",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p108",
@@ -3520,7 +3841,10 @@
       "wickets": 84,
       "economy": 7.88,
       "catches": 23
-    }
+    },
+    "previousTeam": "LSG",
+    "skinTone": "fair",
+    "bodyBuild": "lean"
   },
   {
     "id": "p109",
@@ -3551,7 +3875,10 @@
       "wickets": 6,
       "economy": 9.65,
       "catches": 28
-    }
+    },
+    "previousTeam": "CSK",
+    "skinTone": "fair",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p110",
@@ -3582,7 +3909,10 @@
       "wickets": 95,
       "economy": 7.99,
       "catches": 36
-    }
+    },
+    "previousTeam": "RR",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p111",
@@ -3614,7 +3944,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 51
-    }
+    },
+    "previousTeam": "DCG",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p112",
@@ -3646,7 +3979,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 32
-    }
+    },
+    "previousTeam": "KTK",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p113",
@@ -3677,7 +4013,10 @@
       "wickets": 13,
       "economy": 8.85,
       "catches": 31
-    }
+    },
+    "previousTeam": "SRH",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p114",
@@ -3708,7 +4047,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 36
-    }
+    },
+    "previousTeam": "SRH",
+    "skinTone": "fair",
+    "bodyBuild": "lean"
   },
   {
     "id": "p115",
@@ -3740,7 +4082,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 23
-    }
+    },
+    "previousTeam": "MI",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p116",
@@ -3771,7 +4116,10 @@
       "wickets": 9,
       "economy": 8.62,
       "catches": 31
-    }
+    },
+    "previousTeam": "GT",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p117",
@@ -3803,7 +4151,10 @@
       "wickets": 69,
       "economy": 8.22,
       "catches": 12
-    }
+    },
+    "previousTeam": "RPS",
+    "skinTone": "medium_tan",
+    "bodyBuild": "lean"
   },
   {
     "id": "p119",
@@ -3834,7 +4185,10 @@
       "wickets": 46,
       "economy": 7.64,
       "catches": 24
-    }
+    },
+    "previousTeam": "SRH",
+    "skinTone": "deep_dark",
+    "bodyBuild": "lean"
   },
   {
     "id": "p120",
@@ -3866,7 +4220,10 @@
       "wickets": 82,
       "economy": 8.84,
       "catches": 12
-    }
+    },
+    "previousTeam": "SRH",
+    "skinTone": "deep_dark",
+    "bodyBuild": "lean"
   },
   {
     "id": "p121",
@@ -3897,7 +4254,10 @@
       "wickets": 41,
       "economy": 7.09,
       "catches": 24
-    }
+    },
+    "previousTeam": "CSK",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p122",
@@ -3929,7 +4289,10 @@
       "wickets": 76,
       "economy": 8.04,
       "catches": 11
-    }
+    },
+    "previousTeam": "KKR",
+    "skinTone": "deep_dark",
+    "bodyBuild": "lean"
   },
   {
     "id": "p123",
@@ -3961,7 +4324,10 @@
       "wickets": 48,
       "economy": 7.56,
       "catches": 15
-    }
+    },
+    "previousTeam": "SRH",
+    "skinTone": "medium_tan",
+    "bodyBuild": "lean"
   },
   {
     "id": "p124",
@@ -3993,7 +4359,10 @@
       "wickets": 89,
       "economy": 8.72,
       "catches": 15
-    }
+    },
+    "previousTeam": "DC",
+    "skinTone": "medium_tan",
+    "bodyBuild": "lean"
   },
   {
     "id": "p125",
@@ -4026,7 +4395,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 26
-    }
+    },
+    "previousTeam": "PBKS",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p126",
@@ -4058,7 +4430,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 39
-    }
+    },
+    "previousTeam": "DCG",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p127",
@@ -4089,7 +4464,10 @@
       "wickets": 63,
       "economy": 7.44,
       "catches": 18
-    }
+    },
+    "previousTeam": "KKR",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p128",
@@ -4121,7 +4499,10 @@
       "wickets": 77,
       "economy": 7.69,
       "catches": 10
-    }
+    },
+    "previousTeam": "KKR",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p129",
@@ -4152,7 +4533,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 28
-    }
+    },
+    "previousTeam": "RR",
+    "skinTone": "medium_tan",
+    "bodyBuild": "lean"
   },
   {
     "id": "p130",
@@ -4183,7 +4567,10 @@
       "wickets": 29,
       "economy": 8.78,
       "catches": 25
-    }
+    },
+    "previousTeam": "SRH",
+    "skinTone": "medium_tan",
+    "bodyBuild": "lean"
   },
   {
     "id": "p131",
@@ -4214,7 +4601,10 @@
       "wickets": 5,
       "economy": 9.85,
       "catches": 24
-    }
+    },
+    "previousTeam": "KKR",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p132",
@@ -4246,7 +4636,10 @@
       "wickets": 74,
       "economy": 8.78,
       "catches": 14
-    }
+    },
+    "previousTeam": "RR",
+    "skinTone": "deep_dark",
+    "bodyBuild": "lean"
   },
   {
     "id": "p133",
@@ -4277,7 +4670,10 @@
       "wickets": 17,
       "economy": 7.91,
       "catches": 21
-    }
+    },
+    "previousTeam": "KTK",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p134",
@@ -4309,7 +4705,10 @@
       "wickets": 63,
       "economy": 6.68,
       "catches": 15
-    }
+    },
+    "previousTeam": "CSK",
+    "skinTone": "deep_dark",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p136",
@@ -4340,7 +4739,9 @@
       "wickets": 8,
       "economy": 8.98,
       "catches": 27
-    }
+    },
+    "previousTeam": "RCB",
+    "skinTone": "fair"
   },
   {
     "id": "p137",
@@ -4371,7 +4772,10 @@
       "wickets": 62,
       "economy": 9.54,
       "catches": 26
-    }
+    },
+    "previousTeam": "PBKS",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p138",
@@ -4402,7 +4806,10 @@
       "wickets": 2,
       "economy": 9.6,
       "catches": 26
-    }
+    },
+    "previousTeam": "SRH",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p139",
@@ -4434,7 +4841,10 @@
       "wickets": 74,
       "economy": 7.52,
       "catches": 14
-    }
+    },
+    "previousTeam": "MI",
+    "skinTone": "medium_tan",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p140",
@@ -4465,7 +4875,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 31
-    }
+    },
+    "previousTeam": "KKR",
+    "skinTone": "medium_tan",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p141",
@@ -4496,7 +4909,10 @@
       "wickets": 42,
       "economy": 8.33,
       "catches": 23
-    }
+    },
+    "previousTeam": "RR",
+    "skinTone": "fair",
+    "bodyBuild": "lean"
   },
   {
     "id": "p142",
@@ -4527,7 +4943,10 @@
       "wickets": 9,
       "economy": 8.63,
       "catches": 17
-    }
+    },
+    "previousTeam": "MI",
+    "skinTone": "medium_tan",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p143",
@@ -4558,7 +4977,10 @@
       "wickets": 59,
       "economy": 8.69,
       "catches": 18
-    }
+    },
+    "previousTeam": "RR",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p144",
@@ -4591,7 +5013,10 @@
       "wickets": 65,
       "economy": 8.13,
       "catches": 12
-    }
+    },
+    "previousTeam": "CSK",
+    "skinTone": "medium_tan",
+    "bodyBuild": "lean"
   },
   {
     "id": "p145",
@@ -4622,7 +5047,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 21
-    }
+    },
+    "previousTeam": "CSK",
+    "skinTone": "fair",
+    "bodyBuild": "lean"
   },
   {
     "id": "p146",
@@ -4653,7 +5081,10 @@
       "wickets": 8,
       "economy": 8.65,
       "catches": 29
-    }
+    },
+    "previousTeam": "SRH",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p147",
@@ -4685,7 +5116,10 @@
       "wickets": 10,
       "economy": 7.89,
       "catches": 22
-    }
+    },
+    "previousTeam": "PWI",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p148",
@@ -4717,7 +5151,10 @@
       "wickets": 82,
       "economy": 7.76,
       "catches": 14
-    }
+    },
+    "previousTeam": "CSK",
+    "skinTone": "medium_tan",
+    "bodyBuild": "lean"
   },
   {
     "id": "p150",
@@ -4749,7 +5186,10 @@
       "wickets": 42,
       "economy": 8.52,
       "catches": 24
-    }
+    },
+    "previousTeam": "DC",
+    "skinTone": "fair",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p151",
@@ -4780,7 +5220,10 @@
       "wickets": 6,
       "economy": 8.75,
       "catches": 24
-    }
+    },
+    "previousTeam": "LSG",
+    "skinTone": "fair",
+    "bodyBuild": "lean"
   },
   {
     "id": "p152",
@@ -4811,7 +5254,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 19
-    }
+    },
+    "previousTeam": "DC",
+    "skinTone": "fair",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p153",
@@ -4842,7 +5288,10 @@
       "wickets": 72,
       "economy": 8.48,
       "catches": 22
-    }
+    },
+    "previousTeam": "RR",
+    "skinTone": "deep_dark",
+    "bodyBuild": "lean"
   },
   {
     "id": "p154",
@@ -4874,7 +5323,10 @@
       "wickets": 59,
       "economy": 8.12,
       "catches": 18
-    }
+    },
+    "previousTeam": "RR",
+    "skinTone": "medium_tan",
+    "bodyBuild": "lean"
   },
   {
     "id": "p155",
@@ -4905,7 +5357,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 27
-    }
+    },
+    "previousTeam": "MI",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p156",
@@ -4936,7 +5391,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 38
-    }
+    },
+    "previousTeam": "PBKS",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p157",
@@ -4967,7 +5425,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 18
-    }
+    },
+    "previousTeam": "LSG",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p158",
@@ -4998,7 +5459,10 @@
       "wickets": 39,
       "economy": 7.76,
       "catches": 21
-    }
+    },
+    "previousTeam": "PBKS",
+    "skinTone": "medium_tan",
+    "bodyBuild": "lean"
   },
   {
     "id": "p159",
@@ -5031,7 +5495,10 @@
       "wickets": 73,
       "economy": 7.68,
       "catches": 16
-    }
+    },
+    "previousTeam": "MI",
+    "skinTone": "deep_dark",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p160",
@@ -5063,7 +5530,9 @@
       "wickets": 71,
       "economy": 8.49,
       "catches": 8
-    }
+    },
+    "previousTeam": "GT",
+    "skinTone": "fair"
   },
   {
     "id": "p161",
@@ -5094,7 +5563,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 21
-    }
+    },
+    "previousTeam": "RCB",
+    "skinTone": "medium_tan",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p163",
@@ -5126,7 +5598,10 @@
       "wickets": 57,
       "economy": 7.27,
       "catches": 16
-    }
+    },
+    "previousTeam": "RR",
+    "skinTone": "fair",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p164",
@@ -5158,7 +5633,10 @@
       "wickets": 31,
       "economy": 7.66,
       "catches": 14
-    }
+    },
+    "previousTeam": "PWI",
+    "skinTone": "medium_tan",
+    "bodyBuild": "lean"
   },
   {
     "id": "p165",
@@ -5190,7 +5668,10 @@
       "wickets": 58,
       "economy": 8.62,
       "catches": 10
-    }
+    },
+    "previousTeam": "SRH",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p166",
@@ -5221,7 +5702,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 25
-    }
+    },
+    "previousTeam": "MI",
+    "skinTone": "fair",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p167",
@@ -5252,7 +5736,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 21
-    }
+    },
+    "previousTeam": "GT",
+    "skinTone": "medium_tan",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p168",
@@ -5284,7 +5771,10 @@
       "wickets": 61,
       "economy": 8.29,
       "catches": 11
-    }
+    },
+    "previousTeam": "MI",
+    "skinTone": "fair",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p169",
@@ -5316,7 +5806,9 @@
       "wickets": 47,
       "economy": 8.67,
       "catches": 21
-    }
+    },
+    "previousTeam": "PBKS",
+    "skinTone": "fair"
   },
   {
     "id": "p170",
@@ -5347,7 +5839,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 34
-    }
+    },
+    "previousTeam": "SRH",
+    "skinTone": "fair",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p171",
@@ -5378,7 +5873,10 @@
       "wickets": 14,
       "economy": 8.85,
       "catches": 24
-    }
+    },
+    "previousTeam": "PBKS",
+    "skinTone": "fair",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p172",
@@ -5409,7 +5907,10 @@
       "wickets": 5,
       "economy": 8.05,
       "catches": 19
-    }
+    },
+    "previousTeam": "RCB",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p173",
@@ -5441,7 +5942,10 @@
       "wickets": 68,
       "economy": 8.48,
       "catches": 11
-    }
+    },
+    "previousTeam": "KKR",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p174",
@@ -5473,7 +5977,10 @@
       "wickets": 66,
       "economy": 8.94,
       "catches": 12
-    }
+    },
+    "previousTeam": "DC",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p175",
@@ -5505,7 +6012,10 @@
       "wickets": 44,
       "economy": 8.94,
       "catches": 9
-    }
+    },
+    "previousTeam": "GT",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p176",
@@ -5536,7 +6046,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 24
-    }
+    },
+    "previousTeam": "PBKS",
+    "skinTone": "medium_tan",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p177",
@@ -5568,7 +6081,10 @@
       "wickets": 58,
       "economy": 9.58,
       "catches": 10
-    }
+    },
+    "previousTeam": "CSK",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p178",
@@ -5599,7 +6115,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 32
-    }
+    },
+    "previousTeam": "PBKS",
+    "skinTone": "fair",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p179",
@@ -5630,7 +6149,10 @@
       "wickets": 34,
       "economy": 7.87,
       "catches": 17
-    }
+    },
+    "previousTeam": "CSK",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p180",
@@ -5661,7 +6183,10 @@
       "wickets": 27,
       "economy": 8.22,
       "catches": 18
-    }
+    },
+    "previousTeam": "PWI",
+    "skinTone": "medium_tan",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p181",
@@ -5692,7 +6217,10 @@
       "wickets": 38,
       "economy": 8.05,
       "catches": 19
-    }
+    },
+    "previousTeam": "RR",
+    "skinTone": "fair",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p183",
@@ -5724,7 +6252,10 @@
       "wickets": 51,
       "economy": 8.98,
       "catches": 11
-    }
+    },
+    "previousTeam": "DC",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p184",
@@ -5755,7 +6286,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 26
-    }
+    },
+    "previousTeam": "KKR",
+    "skinTone": "fair",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p185",
@@ -5786,7 +6320,10 @@
       "wickets": 1,
       "economy": 9.33,
       "catches": 23
-    }
+    },
+    "previousTeam": "MI",
+    "skinTone": "fair",
+    "bodyBuild": "lean"
   },
   {
     "id": "p187",
@@ -5817,7 +6354,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 19
-    }
+    },
+    "previousTeam": "GT",
+    "skinTone": "medium_tan",
+    "bodyBuild": "lean"
   },
   {
     "id": "p188",
@@ -5848,7 +6388,10 @@
       "wickets": 2,
       "economy": 8.9,
       "catches": 16
-    }
+    },
+    "previousTeam": "RCB",
+    "skinTone": "fair",
+    "bodyBuild": "lean"
   },
   {
     "id": "p189",
@@ -5880,7 +6423,10 @@
       "wickets": 48,
       "economy": 9.12,
       "catches": 10
-    }
+    },
+    "previousTeam": "RCB",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p190",
@@ -5911,7 +6457,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 21
-    }
+    },
+    "previousTeam": "RCB",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p191",
@@ -5942,7 +6491,10 @@
       "wickets": 28,
       "economy": 8.65,
       "catches": 22
-    }
+    },
+    "previousTeam": "RPS",
+    "skinTone": "fair",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p192",
@@ -5973,7 +6525,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 28
-    }
+    },
+    "previousTeam": "RR",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p194",
@@ -6005,7 +6560,10 @@
       "wickets": 40,
       "economy": 7.02,
       "catches": 8
-    }
+    },
+    "previousTeam": "PWI",
+    "skinTone": "fair",
+    "bodyBuild": "lean"
   },
   {
     "id": "p195",
@@ -6037,7 +6595,10 @@
       "wickets": 35,
       "economy": 7.98,
       "catches": 12
-    }
+    },
+    "previousTeam": "MI",
+    "skinTone": "deep_dark",
+    "bodyBuild": "lean"
   },
   {
     "id": "p196",
@@ -6069,7 +6630,10 @@
       "wickets": 40,
       "economy": 8.14,
       "catches": 6
-    }
+    },
+    "previousTeam": "KTK",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p197",
@@ -6100,7 +6664,10 @@
       "wickets": 26,
       "economy": 8.84,
       "catches": 18
-    }
+    },
+    "previousTeam": "RCB",
+    "skinTone": "fair",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p199",
@@ -6132,7 +6699,10 @@
       "wickets": 58,
       "economy": 7.92,
       "catches": 9
-    }
+    },
+    "previousTeam": "RCB",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p201",
@@ -6163,7 +6733,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 14
-    }
+    },
+    "previousTeam": "PBKS",
+    "skinTone": "fair",
+    "bodyBuild": "lean"
   },
   {
     "id": "p202",
@@ -6195,7 +6768,10 @@
       "wickets": 29,
       "economy": 8.83,
       "catches": 10
-    }
+    },
+    "previousTeam": "KKR",
+    "skinTone": "medium_tan",
+    "bodyBuild": "lean"
   },
   {
     "id": "p203",
@@ -6226,7 +6802,10 @@
       "wickets": 53,
       "economy": 8.24,
       "catches": 15
-    }
+    },
+    "previousTeam": "RCB",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p204",
@@ -6258,7 +6837,10 @@
       "wickets": 45,
       "economy": 6.58,
       "catches": 10
-    }
+    },
+    "previousTeam": "RCB",
+    "skinTone": "medium_tan",
+    "bodyBuild": "lean"
   },
   {
     "id": "p205",
@@ -6289,7 +6871,10 @@
       "wickets": 1,
       "economy": 9.5,
       "catches": 17
-    }
+    },
+    "previousTeam": "PBKS",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p207",
@@ -6320,7 +6905,9 @@
       "wickets": 0,
       "economy": 0,
       "catches": 16
-    }
+    },
+    "previousTeam": "MI",
+    "skinTone": "fair"
   },
   {
     "id": "p208",
@@ -6351,7 +6938,10 @@
       "wickets": 20,
       "economy": 7.7,
       "catches": 17
-    }
+    },
+    "previousTeam": "DCG",
+    "skinTone": "medium_tan",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p209",
@@ -6382,7 +6972,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 21
-    }
+    },
+    "previousTeam": "KKR",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p210",
@@ -6413,7 +7006,10 @@
       "wickets": 11,
       "economy": 8.95,
       "catches": 19
-    }
+    },
+    "previousTeam": "KKR",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p211",
@@ -6444,7 +7040,10 @@
       "wickets": 25,
       "economy": 7.98,
       "catches": 14
-    }
+    },
+    "previousTeam": "PBKS",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p212",
@@ -6476,7 +7075,10 @@
       "wickets": 48,
       "economy": 7.7,
       "catches": 12
-    }
+    },
+    "previousTeam": "MI",
+    "skinTone": "fair",
+    "bodyBuild": "lean"
   },
   {
     "id": "p213",
@@ -6508,7 +7110,10 @@
       "wickets": 49,
       "economy": 8.18,
       "catches": 10
-    }
+    },
+    "previousTeam": "GT",
+    "skinTone": "fair",
+    "bodyBuild": "lean"
   },
   {
     "id": "p214",
@@ -6540,7 +7145,10 @@
       "wickets": 44,
       "economy": 9.45,
       "catches": 8
-    }
+    },
+    "previousTeam": "DC",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p215",
@@ -6572,7 +7180,10 @@
       "wickets": 2,
       "economy": 8.85,
       "catches": 16
-    }
+    },
+    "previousTeam": "SRH",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p216",
@@ -6604,7 +7215,10 @@
       "wickets": 25,
       "economy": 7.46,
       "catches": 9
-    }
+    },
+    "previousTeam": "KKR",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p218",
@@ -6636,7 +7250,10 @@
       "wickets": 46,
       "economy": 8.92,
       "catches": 11
-    }
+    },
+    "previousTeam": "KKR",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p219",
@@ -6668,7 +7285,10 @@
       "wickets": 44,
       "economy": 8.22,
       "catches": 8
-    }
+    },
+    "previousTeam": "LSG",
+    "skinTone": "medium_tan",
+    "bodyBuild": "lean"
   },
   {
     "id": "p220",
@@ -6699,7 +7319,10 @@
       "wickets": 31,
       "economy": 8.72,
       "catches": 12
-    }
+    },
+    "previousTeam": "RPS",
+    "skinTone": "medium_tan",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p221",
@@ -6731,7 +7354,10 @@
       "wickets": 37,
       "economy": 8.92,
       "catches": 9
-    }
+    },
+    "previousTeam": "SRH",
+    "skinTone": "fair",
+    "bodyBuild": "lean"
   },
   {
     "id": "p222",
@@ -6762,7 +7388,10 @@
       "wickets": 7,
       "economy": 7.46,
       "catches": 14
-    }
+    },
+    "previousTeam": "DC",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p223",
@@ -6793,7 +7422,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 12
-    }
+    },
+    "previousTeam": "DCG",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p224",
@@ -6824,7 +7456,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 22
-    }
+    },
+    "previousTeam": "DC",
+    "skinTone": "medium_tan",
+    "bodyBuild": "lean"
   },
   {
     "id": "p225",
@@ -6856,7 +7491,10 @@
       "wickets": 39,
       "economy": 8.98,
       "catches": 8
-    }
+    },
+    "previousTeam": "KKR",
+    "skinTone": "fair",
+    "bodyBuild": "lean"
   },
   {
     "id": "p226",
@@ -6888,7 +7526,10 @@
       "wickets": 54,
       "economy": 8.25,
       "catches": 7
-    }
+    },
+    "previousTeam": "CSK",
+    "skinTone": "medium_tan",
+    "bodyBuild": "lean"
   },
   {
     "id": "p228",
@@ -6919,7 +7560,10 @@
       "wickets": 36,
       "economy": 9.2,
       "catches": 12
-    }
+    },
+    "previousTeam": "SRH",
+    "skinTone": "fair",
+    "bodyBuild": "lean"
   },
   {
     "id": "p229",
@@ -6950,7 +7594,10 @@
       "wickets": 4,
       "economy": 8.6,
       "catches": 19
-    }
+    },
+    "previousTeam": "DC",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p230",
@@ -6981,7 +7628,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 12
-    }
+    },
+    "previousTeam": "MI",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p231",
@@ -7012,7 +7662,10 @@
       "wickets": 2,
       "economy": 10.2,
       "catches": 16
-    }
+    },
+    "previousTeam": "RR",
+    "skinTone": "deep_dark",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p232",
@@ -7043,7 +7696,10 @@
       "wickets": 25,
       "economy": 6.92,
       "catches": 13
-    }
+    },
+    "previousTeam": "CSK",
+    "skinTone": "fair",
+    "bodyBuild": "lean"
   },
   {
     "id": "p233",
@@ -7074,7 +7730,10 @@
       "wickets": 28,
       "economy": 6.78,
       "catches": 8
-    }
+    },
+    "previousTeam": "RCB",
+    "skinTone": "fair",
+    "bodyBuild": "lean"
   },
   {
     "id": "p234",
@@ -7106,7 +7765,10 @@
       "wickets": 30,
       "economy": 9.53,
       "catches": 17
-    }
+    },
+    "previousTeam": "MI",
+    "skinTone": "deep_dark",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p236",
@@ -7138,7 +7800,10 @@
       "wickets": 35,
       "economy": 7.88,
       "catches": 9
-    }
+    },
+    "previousTeam": "RCB",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p237",
@@ -7170,7 +7835,10 @@
       "wickets": 28,
       "economy": 7.75,
       "catches": 7
-    }
+    },
+    "previousTeam": "RR",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p239",
@@ -7201,7 +7869,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 11
-    }
+    },
+    "previousTeam": "CSK",
+    "skinTone": "fair",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p241",
@@ -7232,7 +7903,10 @@
       "wickets": 31,
       "economy": 7.18,
       "catches": 14
-    }
+    },
+    "previousTeam": "CSK",
+    "skinTone": "fair",
+    "bodyBuild": "lean"
   },
   {
     "id": "p242",
@@ -7264,7 +7938,10 @@
       "wickets": 23,
       "economy": 8.85,
       "catches": 7
-    }
+    },
+    "previousTeam": "RR",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p243",
@@ -7296,7 +7973,10 @@
       "wickets": 33,
       "economy": 9.34,
       "catches": 7
-    }
+    },
+    "previousTeam": "GT",
+    "skinTone": "fair",
+    "bodyBuild": "lean"
   },
   {
     "id": "p244",
@@ -7327,7 +8007,10 @@
       "wickets": 9,
       "economy": 9.45,
       "catches": 14
-    }
+    },
+    "previousTeam": "SRH",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p245",
@@ -7358,7 +8041,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 17
-    }
+    },
+    "previousTeam": "RCB",
+    "skinTone": "fair",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p247",
@@ -7389,7 +8075,10 @@
       "wickets": 13,
       "economy": 7.94,
       "catches": 7
-    }
+    },
+    "previousTeam": "MI",
+    "skinTone": "medium_tan",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p248",
@@ -7420,7 +8109,9 @@
       "wickets": 11,
       "economy": 9.34,
       "catches": 12
-    }
+    },
+    "previousTeam": "MI",
+    "skinTone": "fair"
   },
   {
     "id": "p249",
@@ -7451,7 +8142,9 @@
       "wickets": 0,
       "economy": 0,
       "catches": 16
-    }
+    },
+    "previousTeam": "GT",
+    "skinTone": "fair"
   },
   {
     "id": "p250",
@@ -7482,7 +8175,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 9
-    }
+    },
+    "previousTeam": "CSK",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p251",
@@ -7514,7 +8210,10 @@
       "wickets": 42,
       "economy": 8.57,
       "catches": 7
-    }
+    },
+    "previousTeam": "RCB",
+    "skinTone": "fair",
+    "bodyBuild": "lean"
   },
   {
     "id": "p252",
@@ -7545,7 +8244,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 14
-    }
+    },
+    "previousTeam": "CSK",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p253",
@@ -7576,7 +8278,10 @@
       "wickets": 1,
       "economy": 11.33,
       "catches": 12
-    }
+    },
+    "previousTeam": "MI",
+    "skinTone": "deep_dark",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p254",
@@ -7607,7 +8312,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 13
-    }
+    },
+    "previousTeam": "RR",
+    "skinTone": "fair",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p255",
@@ -7638,7 +8346,10 @@
       "wickets": 8,
       "economy": 7.55,
       "catches": 9
-    }
+    },
+    "previousTeam": "DC",
+    "skinTone": "fair",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p256",
@@ -7669,7 +8380,9 @@
       "wickets": 2,
       "economy": 7.45,
       "catches": 11
-    }
+    },
+    "previousTeam": "MI",
+    "skinTone": "fair"
   },
   {
     "id": "p257",
@@ -7700,7 +8413,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 15
-    }
+    },
+    "previousTeam": "RR",
+    "skinTone": "medium_tan",
+    "bodyBuild": "lean"
   },
   {
     "id": "p259",
@@ -7732,7 +8448,10 @@
       "wickets": 28,
       "economy": 7.39,
       "catches": 4
-    }
+    },
+    "previousTeam": "RCB",
+    "skinTone": "fair",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p260",
@@ -7764,7 +8483,10 @@
       "wickets": 38,
       "economy": 8.26,
       "catches": 7
-    }
+    },
+    "previousTeam": "CSK",
+    "skinTone": "deep_dark",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p262",
@@ -7796,7 +8518,10 @@
       "wickets": 29,
       "economy": 8.42,
       "catches": 7
-    }
+    },
+    "previousTeam": "KKR",
+    "skinTone": "fair",
+    "bodyBuild": "lean"
   },
   {
     "id": "p263",
@@ -7827,7 +8552,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 11
-    }
+    },
+    "previousTeam": "LSG",
+    "skinTone": "deep_dark",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p264",
@@ -7858,7 +8586,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 11
-    }
+    },
+    "previousTeam": "PBKS",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p268",
@@ -7890,7 +8621,10 @@
       "wickets": 37,
       "economy": 7.22,
       "catches": 8
-    }
+    },
+    "previousTeam": "LSG",
+    "skinTone": "fair",
+    "bodyBuild": "lean"
   },
   {
     "id": "p269",
@@ -7921,7 +8655,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 12
-    }
+    },
+    "previousTeam": "KKR",
+    "skinTone": "fair",
+    "bodyBuild": "lean"
   },
   {
     "id": "p270",
@@ -7952,7 +8689,10 @@
       "wickets": 1,
       "economy": 9.33,
       "catches": 11
-    }
+    },
+    "previousTeam": "RCB",
+    "skinTone": "deep_dark",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p271",
@@ -7984,7 +8724,10 @@
       "wickets": 31,
       "economy": 8.52,
       "catches": 9
-    }
+    },
+    "previousTeam": "RCB",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p272",
@@ -8016,7 +8759,10 @@
       "wickets": 29,
       "economy": 7.88,
       "catches": 9
-    }
+    },
+    "previousTeam": "GT",
+    "skinTone": "medium_tan",
+    "bodyBuild": "lean"
   },
   {
     "id": "p273",
@@ -8047,7 +8793,10 @@
       "wickets": 6,
       "economy": 8.85,
       "catches": 10
-    }
+    },
+    "previousTeam": "GT",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p274",
@@ -8078,7 +8827,10 @@
       "wickets": 33,
       "economy": 7.89,
       "catches": 7
-    }
+    },
+    "previousTeam": "RR",
+    "skinTone": "deep_dark",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p276",
@@ -8109,7 +8861,10 @@
       "wickets": 9,
       "economy": 8.52,
       "catches": 12
-    }
+    },
+    "previousTeam": "RCB",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p277",
@@ -8140,7 +8895,10 @@
       "wickets": 1,
       "economy": 9,
       "catches": 11
-    }
+    },
+    "previousTeam": "MI",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p278",
@@ -8171,7 +8929,10 @@
       "wickets": 4,
       "economy": 9.45,
       "catches": 12
-    }
+    },
+    "previousTeam": "CSK",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p279",
@@ -8202,7 +8963,10 @@
       "wickets": 16,
       "economy": 9.92,
       "catches": 9
-    }
+    },
+    "previousTeam": "MI",
+    "skinTone": "deep_dark",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p280",
@@ -8233,7 +8997,10 @@
       "wickets": 1,
       "economy": 6.5,
       "catches": 9
-    }
+    },
+    "previousTeam": "DC",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p282",
@@ -8264,7 +9031,10 @@
       "wickets": 12,
       "economy": 7.18,
       "catches": 8
-    }
+    },
+    "previousTeam": "GT",
+    "skinTone": "fair",
+    "bodyBuild": "lean"
   },
   {
     "id": "p283",
@@ -8297,7 +9067,10 @@
       "wickets": 25,
       "economy": 8.16,
       "catches": 5
-    }
+    },
+    "previousTeam": "PBKS",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p286",
@@ -8328,7 +9101,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 8
-    }
+    },
+    "previousTeam": "RR",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p287",
@@ -8359,7 +9135,10 @@
       "wickets": 7,
       "economy": 8.16,
       "catches": 5
-    }
+    },
+    "previousTeam": "PBKS",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p288",
@@ -8390,7 +9169,10 @@
       "wickets": 4,
       "economy": 8.75,
       "catches": 10
-    }
+    },
+    "previousTeam": "MI",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p289",
@@ -8421,7 +9203,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 9
-    }
+    },
+    "previousTeam": "RR",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p290",
@@ -8452,7 +9237,10 @@
       "wickets": 29,
       "economy": 7.87,
       "catches": 5
-    }
+    },
+    "previousTeam": "PBKS",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p295",
@@ -8483,7 +9271,10 @@
       "wickets": 6,
       "economy": 8.45,
       "catches": 14
-    }
+    },
+    "previousTeam": "SRH",
+    "skinTone": "fair",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p297",
@@ -8514,7 +9305,10 @@
       "wickets": 11,
       "economy": 8.58,
       "catches": 9
-    }
+    },
+    "previousTeam": "SRH",
+    "skinTone": "deep_dark",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p299",
@@ -8547,7 +9341,10 @@
       "wickets": 21,
       "economy": 9.55,
       "catches": 5
-    }
+    },
+    "previousTeam": "RCB",
+    "skinTone": "deep_dark",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p300",
@@ -8578,7 +9375,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 9
-    }
+    },
+    "previousTeam": "RR",
+    "skinTone": "medium_tan",
+    "bodyBuild": "lean"
   },
   {
     "id": "p301",
@@ -8610,7 +9410,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 10
-    }
+    },
+    "previousTeam": "LSG",
+    "skinTone": "fair",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p302",
@@ -8641,7 +9444,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 10
-    }
+    },
+    "previousTeam": "DC",
+    "skinTone": "fair",
+    "bodyBuild": "lean"
   },
   {
     "id": "p303",
@@ -8672,7 +9478,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 8
-    }
+    },
+    "previousTeam": "MI",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p304",
@@ -8704,7 +9513,9 @@
       "wickets": 10,
       "economy": 9.16,
       "catches": 10
-    }
+    },
+    "previousTeam": "MI",
+    "skinTone": "fair"
   },
   {
     "id": "p306",
@@ -8736,7 +9547,10 @@
       "wickets": 23,
       "economy": 7.48,
       "catches": 5
-    }
+    },
+    "previousTeam": "KKR",
+    "skinTone": "fair",
+    "bodyBuild": "lean"
   },
   {
     "id": "p307",
@@ -8768,7 +9582,10 @@
       "wickets": 23,
       "economy": 7.76,
       "catches": 4
-    }
+    },
+    "previousTeam": "CSK",
+    "skinTone": "fair",
+    "bodyBuild": "lean"
   },
   {
     "id": "p309",
@@ -8799,7 +9616,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 11
-    }
+    },
+    "previousTeam": "DCG",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p310",
@@ -8831,7 +9651,10 @@
       "wickets": 29,
       "economy": 7.74,
       "catches": 4
-    }
+    },
+    "previousTeam": "RR",
+    "skinTone": "fair",
+    "bodyBuild": "lean"
   },
   {
     "id": "p312",
@@ -8862,7 +9685,10 @@
       "wickets": 16,
       "economy": 8.88,
       "catches": 7
-    }
+    },
+    "previousTeam": "GT",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p313",
@@ -8893,7 +9719,10 @@
       "wickets": 21,
       "economy": 8.92,
       "catches": 6
-    }
+    },
+    "previousTeam": "RR",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p314",
@@ -8924,7 +9753,10 @@
       "wickets": 25,
       "economy": 8.24,
       "catches": 7
-    }
+    },
+    "previousTeam": "MI",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p315",
@@ -8956,7 +9788,10 @@
       "wickets": 24,
       "economy": 9.62,
       "catches": 5
-    }
+    },
+    "previousTeam": "MI",
+    "skinTone": "fair",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p316",
@@ -8988,7 +9823,10 @@
       "wickets": 21,
       "economy": 9.42,
       "catches": 4
-    }
+    },
+    "previousTeam": "RCB",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p319",
@@ -9020,7 +9858,10 @@
       "wickets": 26,
       "economy": 7.98,
       "catches": 4
-    }
+    },
+    "previousTeam": "LSG",
+    "skinTone": "fair",
+    "bodyBuild": "lean"
   },
   {
     "id": "p320",
@@ -9052,7 +9893,10 @@
       "wickets": 23,
       "economy": 8.95,
       "catches": 4
-    }
+    },
+    "previousTeam": "MI",
+    "skinTone": "medium_tan",
+    "bodyBuild": "lean"
   },
   {
     "id": "p322",
@@ -9083,7 +9927,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 7
-    }
+    },
+    "previousTeam": "PBKS",
+    "skinTone": "fair",
+    "bodyBuild": "lean"
   },
   {
     "id": "p323",
@@ -9114,7 +9961,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 12
-    }
+    },
+    "previousTeam": null,
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p325",
@@ -9145,7 +9995,10 @@
       "wickets": 3,
       "economy": 9.8,
       "catches": 9
-    }
+    },
+    "previousTeam": "MI",
+    "skinTone": "fair",
+    "bodyBuild": "lean"
   },
   {
     "id": "p327",
@@ -9176,7 +10029,10 @@
       "wickets": 9,
       "economy": 8.79,
       "catches": 6
-    }
+    },
+    "previousTeam": "RR",
+    "skinTone": "fair",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p328",
@@ -9208,7 +10064,10 @@
       "wickets": 21,
       "economy": 8.54,
       "catches": 4
-    }
+    },
+    "previousTeam": "RR",
+    "skinTone": "fair",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p332",
@@ -9240,7 +10099,10 @@
       "wickets": 19,
       "economy": 8.68,
       "catches": 4
-    }
+    },
+    "previousTeam": "SRH",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p333",
@@ -9272,7 +10134,10 @@
       "wickets": 22,
       "economy": 7.73,
       "catches": 4
-    }
+    },
+    "previousTeam": "LSG",
+    "skinTone": "fair",
+    "bodyBuild": "lean"
   },
   {
     "id": "p334",
@@ -9303,7 +10168,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 5
-    }
+    },
+    "previousTeam": "PBKS",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p336",
@@ -9334,7 +10202,9 @@
       "wickets": 0,
       "economy": 0,
       "catches": 12
-    }
+    },
+    "previousTeam": "RCB",
+    "skinTone": "medium_tan"
   },
   {
     "id": "p337",
@@ -9365,7 +10235,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 10
-    }
+    },
+    "previousTeam": "DC",
+    "skinTone": "deep_dark",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p340",
@@ -9396,7 +10269,10 @@
       "wickets": 13,
       "economy": 8.88,
       "catches": 6
-    }
+    },
+    "previousTeam": "SRH",
+    "skinTone": "deep_dark",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p341",
@@ -9427,7 +10303,10 @@
       "wickets": 14,
       "economy": 9.36,
       "catches": 6
-    }
+    },
+    "previousTeam": "PBKS",
+    "skinTone": "fair",
+    "bodyBuild": "lean"
   },
   {
     "id": "p344",
@@ -9458,7 +10337,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 8
-    }
+    },
+    "previousTeam": null,
+    "skinTone": "fair",
+    "bodyBuild": "lean"
   },
   {
     "id": "p345",
@@ -9489,7 +10371,10 @@
       "wickets": 6,
       "economy": 8.95,
       "catches": 6
-    }
+    },
+    "previousTeam": "GT",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p346",
@@ -9520,7 +10405,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 6
-    }
+    },
+    "previousTeam": "KKR",
+    "skinTone": "fair",
+    "bodyBuild": "lean"
   },
   {
     "id": "p347",
@@ -9551,7 +10439,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 12
-    }
+    },
+    "previousTeam": "RCB",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p352",
@@ -9582,7 +10473,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 9
-    }
+    },
+    "previousTeam": null,
+    "skinTone": "fair",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p353",
@@ -9613,7 +10507,10 @@
       "wickets": 2,
       "economy": 8.8,
       "catches": 7
-    }
+    },
+    "previousTeam": "MI",
+    "skinTone": "fair",
+    "bodyBuild": "lean"
   },
   {
     "id": "p359",
@@ -9644,7 +10541,10 @@
       "wickets": 15,
       "economy": 8.03,
       "catches": 6
-    }
+    },
+    "previousTeam": "SRH",
+    "skinTone": "deep_dark",
+    "bodyBuild": "lean"
   },
   {
     "id": "p364",
@@ -9676,7 +10576,10 @@
       "wickets": 12,
       "economy": 6.61,
       "catches": 2
-    }
+    },
+    "previousTeam": "DC",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p366",
@@ -9707,7 +10610,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 7
-    }
+    },
+    "previousTeam": "SRH",
+    "skinTone": "fair",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p369",
@@ -9738,7 +10644,10 @@
       "wickets": 11,
       "economy": 6.54,
       "catches": 6
-    }
+    },
+    "previousTeam": "MI",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p370",
@@ -9770,7 +10679,10 @@
       "wickets": 18,
       "economy": 7.55,
       "catches": 2
-    }
+    },
+    "previousTeam": "DCG",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p371",
@@ -9801,7 +10713,10 @@
       "wickets": 19,
       "economy": 6.97,
       "catches": 4
-    }
+    },
+    "previousTeam": "RCB",
+    "skinTone": "fair",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p372",
@@ -9833,7 +10748,10 @@
       "wickets": 9,
       "economy": 8.73,
       "catches": 3
-    }
+    },
+    "previousTeam": "LSG",
+    "skinTone": "medium_tan",
+    "bodyBuild": "lean"
   },
   {
     "id": "p374",
@@ -9865,7 +10783,10 @@
       "wickets": 17,
       "economy": 7.95,
       "catches": 3
-    }
+    },
+    "previousTeam": "KKR",
+    "skinTone": "fair",
+    "bodyBuild": "lean"
   },
   {
     "id": "p376",
@@ -9897,7 +10818,10 @@
       "wickets": 19,
       "economy": 9.76,
       "catches": 3
-    }
+    },
+    "previousTeam": "MI",
+    "skinTone": "fair",
+    "bodyBuild": "lean"
   },
   {
     "id": "p377",
@@ -9929,7 +10853,9 @@
       "wickets": 12,
       "economy": 9,
       "catches": 2
-    }
+    },
+    "previousTeam": "DC",
+    "skinTone": "fair"
   },
   {
     "id": "p379",
@@ -9960,7 +10886,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 4
-    }
+    },
+    "previousTeam": "PBKS",
+    "skinTone": "medium_tan",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p381",
@@ -9992,7 +10921,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 7
-    }
+    },
+    "previousTeam": null,
+    "skinTone": "fair",
+    "bodyBuild": "lean"
   },
   {
     "id": "p387",
@@ -10023,7 +10955,10 @@
       "wickets": 8,
       "economy": 7.69,
       "catches": 3
-    }
+    },
+    "previousTeam": "DCG",
+    "skinTone": "fair",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p389",
@@ -10055,7 +10990,10 @@
       "wickets": 16,
       "economy": 7.5,
       "catches": 3
-    }
+    },
+    "previousTeam": "RCB",
+    "skinTone": "medium_tan",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p391",
@@ -10087,7 +11025,10 @@
       "wickets": 11,
       "economy": 7.38,
       "catches": 3
-    }
+    },
+    "previousTeam": "RCB",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p396",
@@ -10118,7 +11059,9 @@
       "wickets": 0,
       "economy": 0,
       "catches": 4
-    }
+    },
+    "previousTeam": "KKR",
+    "skinTone": "fair"
   },
   {
     "id": "p397",
@@ -10149,7 +11092,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 5
-    }
+    },
+    "previousTeam": "RR",
+    "skinTone": "fair",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p400",
@@ -10180,7 +11126,9 @@
       "wickets": 6,
       "economy": 7.73,
       "catches": 4
-    }
+    },
+    "previousTeam": "DC",
+    "skinTone": "fair"
   },
   {
     "id": "p401",
@@ -10212,7 +11160,10 @@
       "wickets": 22,
       "economy": 6.46,
       "catches": 4
-    }
+    },
+    "previousTeam": "RR",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p406",
@@ -10244,7 +11195,10 @@
       "wickets": 8,
       "economy": 7.5,
       "catches": 2
-    }
+    },
+    "previousTeam": "KKR",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p409",
@@ -10275,7 +11229,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 4
-    }
+    },
+    "previousTeam": "CSK",
+    "skinTone": "fair",
+    "bodyBuild": "lean"
   },
   {
     "id": "p411",
@@ -10306,7 +11263,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 3
-    }
+    },
+    "previousTeam": "MI",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p413",
@@ -10337,7 +11297,10 @@
       "wickets": 9,
       "economy": 7.5,
       "catches": 5
-    }
+    },
+    "previousTeam": "DCG",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p415",
@@ -10369,7 +11332,10 @@
       "wickets": 7,
       "economy": 9.63,
       "catches": 2
-    }
+    },
+    "previousTeam": "GT",
+    "skinTone": "fair",
+    "bodyBuild": "lean"
   },
   {
     "id": "p416",
@@ -10400,7 +11366,10 @@
       "wickets": 8,
       "economy": 9.72,
       "catches": 3
-    }
+    },
+    "previousTeam": "RCB",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p419",
@@ -10433,7 +11402,10 @@
       "wickets": 11,
       "economy": 9.76,
       "catches": 1
-    }
+    },
+    "previousTeam": "MI",
+    "skinTone": "deep_dark",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p423",
@@ -10464,7 +11436,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 4
-    }
+    },
+    "previousTeam": null,
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p430",
@@ -10496,7 +11471,10 @@
       "wickets": 7,
       "economy": 7.17,
       "catches": 2
-    }
+    },
+    "previousTeam": "CSK",
+    "skinTone": "deep_dark",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p440",
@@ -10527,7 +11505,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 2
-    }
+    },
+    "previousTeam": "RCB",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p442",
@@ -10558,7 +11539,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 4
-    }
+    },
+    "previousTeam": null,
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p445",
@@ -10589,7 +11573,10 @@
       "wickets": 2,
       "economy": 6.5,
       "catches": 3
-    }
+    },
+    "previousTeam": null,
+    "skinTone": "medium_tan",
+    "bodyBuild": "lean"
   },
   {
     "id": "p448",
@@ -10621,7 +11608,10 @@
       "wickets": 11,
       "economy": 9.44,
       "catches": 2
-    }
+    },
+    "previousTeam": "RR",
+    "skinTone": "deep_dark",
+    "bodyBuild": "lean"
   },
   {
     "id": "p450",
@@ -10653,7 +11643,10 @@
       "wickets": 8,
       "economy": 9.25,
       "catches": 1
-    }
+    },
+    "previousTeam": null,
+    "skinTone": "medium_tan",
+    "bodyBuild": "lean"
   },
   {
     "id": "p452",
@@ -10685,7 +11678,10 @@
       "wickets": 6,
       "economy": 7.66,
       "catches": 2
-    }
+    },
+    "previousTeam": "CSK",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p453",
@@ -10716,7 +11712,9 @@
       "wickets": 0,
       "economy": 0,
       "catches": 2
-    }
+    },
+    "previousTeam": null,
+    "skinTone": "medium_tan"
   },
   {
     "id": "p458",
@@ -10747,7 +11745,10 @@
       "wickets": 2,
       "economy": 10,
       "catches": 3
-    }
+    },
+    "previousTeam": null,
+    "skinTone": "fair",
+    "bodyBuild": "lean"
   },
   {
     "id": "p462",
@@ -10778,7 +11779,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 2
-    }
+    },
+    "previousTeam": "KKR",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p463",
@@ -10809,7 +11813,9 @@
       "wickets": 6,
       "economy": 9.55,
       "catches": 3
-    }
+    },
+    "previousTeam": "KKR",
+    "skinTone": "medium_tan"
   },
   {
     "id": "p467",
@@ -10841,7 +11847,10 @@
       "wickets": 6,
       "economy": 7.95,
       "catches": 2
-    }
+    },
+    "previousTeam": "RR",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p470",
@@ -10872,7 +11881,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 3
-    }
+    },
+    "previousTeam": "GT",
+    "skinTone": "fair",
+    "bodyBuild": "lean"
   },
   {
     "id": "p471",
@@ -10903,7 +11915,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 5
-    }
+    },
+    "previousTeam": null,
+    "skinTone": "deep_dark",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p472",
@@ -10934,7 +11949,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 2
-    }
+    },
+    "previousTeam": "RPS",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p473",
@@ -10965,7 +11983,9 @@
       "wickets": 2,
       "economy": 6.75,
       "catches": 2
-    }
+    },
+    "previousTeam": "PBKS",
+    "skinTone": "fair"
   },
   {
     "id": "p480",
@@ -10997,7 +12017,10 @@
       "wickets": 12,
       "economy": 8.33,
       "catches": 2
-    }
+    },
+    "previousTeam": null,
+    "skinTone": "medium_tan",
+    "bodyBuild": "lean"
   },
   {
     "id": "p484",
@@ -11029,7 +12052,10 @@
       "wickets": 5,
       "economy": 6.52,
       "catches": 1
-    }
+    },
+    "previousTeam": "DCG",
+    "skinTone": "deep_dark",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p487",
@@ -11061,7 +12087,10 @@
       "wickets": 6,
       "economy": 8.8,
       "catches": 2
-    }
+    },
+    "previousTeam": "PBKS",
+    "skinTone": "deep_dark",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p488",
@@ -11092,7 +12121,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 4
-    }
+    },
+    "previousTeam": "LSG",
+    "skinTone": "fair",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p490",
@@ -11123,7 +12155,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 3
-    }
+    },
+    "previousTeam": "MI",
+    "skinTone": "fair",
+    "bodyBuild": "lean"
   },
   {
     "id": "p492",
@@ -11154,7 +12189,9 @@
       "wickets": 0,
       "economy": 0,
       "catches": 3
-    }
+    },
+    "previousTeam": null,
+    "skinTone": "fair"
   },
   {
     "id": "p501",
@@ -11185,7 +12222,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 2
-    }
+    },
+    "previousTeam": "PBKS",
+    "skinTone": "medium_tan",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p506",
@@ -11216,7 +12256,9 @@
       "wickets": 0,
       "economy": 0,
       "catches": 1
-    }
+    },
+    "previousTeam": null,
+    "skinTone": "fair"
   },
   {
     "id": "p510",
@@ -11247,7 +12289,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 2
-    }
+    },
+    "previousTeam": "DC",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p511",
@@ -11278,7 +12323,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 2
-    }
+    },
+    "previousTeam": "KKR",
+    "skinTone": "deep_dark",
+    "bodyBuild": "lean"
   },
   {
     "id": "p515",
@@ -11310,7 +12358,10 @@
       "wickets": 3,
       "economy": 10.64,
       "catches": 1
-    }
+    },
+    "previousTeam": "GT",
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p518",
@@ -11341,7 +12392,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 1
-    }
+    },
+    "previousTeam": null,
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p522",
@@ -11373,7 +12427,10 @@
       "wickets": 5,
       "economy": 7.71,
       "catches": 0
-    }
+    },
+    "previousTeam": "KKR",
+    "skinTone": "fair",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p525",
@@ -11404,7 +12461,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 1
-    }
+    },
+    "previousTeam": null,
+    "skinTone": "deep_dark",
+    "bodyBuild": "lean"
   },
   {
     "id": "p527",
@@ -11435,7 +12495,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 1
-    }
+    },
+    "previousTeam": "RR",
+    "skinTone": "fair",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p532",
@@ -11466,7 +12529,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 1
-    }
+    },
+    "previousTeam": null,
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   },
   {
     "id": "p535",
@@ -11497,7 +12563,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 1
-    }
+    },
+    "previousTeam": null,
+    "skinTone": "fair",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p540",
@@ -11529,7 +12598,10 @@
       "wickets": 2,
       "economy": 7.71,
       "catches": 0
-    }
+    },
+    "previousTeam": null,
+    "skinTone": "fair",
+    "bodyBuild": "lean"
   },
   {
     "id": "p541",
@@ -11560,7 +12632,9 @@
       "wickets": 0,
       "economy": 0,
       "catches": 0
-    }
+    },
+    "previousTeam": null,
+    "skinTone": "fair"
   },
   {
     "id": "p542",
@@ -11591,7 +12665,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 0
-    }
+    },
+    "previousTeam": null,
+    "skinTone": "fair",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p545",
@@ -11622,7 +12699,9 @@
       "wickets": 0,
       "economy": 0,
       "catches": 0
-    }
+    },
+    "previousTeam": null,
+    "skinTone": "fair"
   },
   {
     "id": "p547",
@@ -11653,7 +12732,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 0
-    }
+    },
+    "previousTeam": "KKR",
+    "skinTone": "medium_tan",
+    "bodyBuild": "lean"
   },
   {
     "id": "p548",
@@ -11684,7 +12766,9 @@
       "wickets": 0,
       "economy": 0,
       "catches": 1
-    }
+    },
+    "previousTeam": null,
+    "skinTone": "medium_tan"
   },
   {
     "id": "p549",
@@ -11716,7 +12800,10 @@
       "wickets": 0,
       "economy": 14.5,
       "catches": 0
-    }
+    },
+    "previousTeam": "KKR",
+    "skinTone": "medium_tan",
+    "bodyBuild": "muscular"
   },
   {
     "id": "p550",
@@ -11747,7 +12834,10 @@
       "wickets": 0,
       "economy": 0,
       "catches": 0
-    }
+    },
+    "previousTeam": "MI",
+    "skinTone": "medium_tan",
+    "bodyBuild": "lean"
   },
   {
     "id": "p554",
@@ -11779,6 +12869,9 @@
       "wickets": 1,
       "economy": 10.33,
       "catches": 0
-    }
+    },
+    "previousTeam": null,
+    "skinTone": "fair",
+    "bodyBuild": "athletic"
   }
 ]

@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { matchSfx } from '../utils/matchSfx';
+import { soundEngine } from '../utils/soundEngine';
+import { resolvePlayerKitColors } from '../components/AuctionPlayerCharacter';
 import {
   addCr,
   assignAllBotCaptains,
@@ -5097,5 +5100,146 @@ test('Rulebook & Meme Lords Engine: 77 players, pool modes, Microsoft King +12% 
   const restoredRatings = loadSavedSlot1PlayerRatings(mockStorage);
   assert.deepEqual(restoredRatings, ratingsMap);
 });
+
+test('matchSfx exports all required cues, syncs mute state with soundEngine, and degrades safely without DOM', () => {
+  const prevMuted = soundEngine.muted;
+  try {
+    soundEngine.muted = false;
+    assert.equal(matchSfx.isMuted(), false, 'matchSfx should mirror unmuted soundEngine state');
+
+    soundEngine.muted = true;
+    assert.equal(matchSfx.isMuted(), true, 'matchSfx should mirror muted soundEngine state');
+
+    // Should execute cleanly without throwing in headless Node (no window.AudioContext)
+    assert.doesNotThrow(() => {
+      matchSfx.playSix();
+      matchSfx.playFour();
+      matchSfx.playWicket();
+      matchSfx.playBidTick(2);
+      matchSfx.playSoldGavel();
+    });
+
+    soundEngine.muted = false;
+    assert.doesNotThrow(() => {
+      matchSfx.playSix();
+      matchSfx.playFour();
+      matchSfx.playWicket();
+      matchSfx.playBidTick(3);
+      matchSfx.playSoldGavel();
+    });
+  } finally {
+    soundEngine.muted = prevMuted;
+  }
+});
+
+test('all 448 players carry valid visual metadata and kit resolver maps franchise jerseys accurately', async () => {
+  const { getMemePlayers } = await import('./memePlayers');
+  const realPlayers = loadCuratedPlayers();
+  const memePlayers = getMemePlayers();
+  const allPlayers = [...realPlayers, ...memePlayers];
+
+  assert.equal(realPlayers.length, 371, 'Expected 371 curated real players');
+  assert.equal(memePlayers.length, 77, 'Expected 77 Meme Lords');
+  assert.equal(allPlayers.length, 448, 'Expected 448 total players with visual metadata');
+
+  const validSkinTones = new Set(['fair', 'medium_tan', 'deep_dark']);
+  const validBodyBuilds = new Set(['lean', 'athletic', 'muscular']);
+
+  for (const p of allPlayers) {
+    assert.ok(
+      validSkinTones.has(p.skinTone ?? ''),
+      `Player ${p.name} missing valid skinTone (got ${String(p.skinTone)})`,
+    );
+    assert.ok(
+      validBodyBuilds.has(p.bodyBuild ?? ''),
+      `Player ${p.name} missing valid bodyBuild (got ${String(p.bodyBuild)})`,
+    );
+    assert.ok(
+      p.previousTeam === null || (typeof p.previousTeam === 'string' && p.previousTeam.trim().length > 0),
+      `Player ${p.name} has invalid previousTeam: ${String(p.previousTeam)}`,
+    );
+  }
+
+  // Kit resolution checks
+  const mi = resolvePlayerKitColors('MI');
+  assert.equal(mi.isWhiteKit, false);
+  assert.equal(mi.code, 'MI');
+  assert.equal(mi.primary, '#004BA0');
+  assert.equal(mi.secondary, '#D4AF37');
+
+  const kkr = resolvePlayerKitColors('KKR');
+  assert.equal(kkr.isWhiteKit, false);
+  assert.equal(kkr.code, 'KKR');
+  assert.equal(kkr.primary, '#3A225D');
+  assert.equal(kkr.secondary, '#E2BE57');
+
+  const srh = resolvePlayerKitColors('SRH');
+  assert.equal(srh.isWhiteKit, false);
+  assert.equal(srh.code, 'SRH');
+  assert.equal(srh.primary, '#F26522');
+  assert.equal(srh.secondary, '#17191E');
+
+  const dec = resolvePlayerKitColors('DEC');
+  assert.equal(dec.isWhiteKit, false);
+  assert.equal(dec.code, 'DCG');
+
+  const whiteNull = resolvePlayerKitColors(null);
+  assert.equal(whiteNull.isWhiteKit, true);
+  assert.equal(whiteNull.primary, '#E8EDF3');
+
+  const whiteUnknown = resolvePlayerKitColors('NO_SUCH_CLUB');
+  assert.equal(whiteUnknown.isWhiteKit, true);
+});
+
+test('unified athleteRig enforces matte-black MEME LORDS kit + helmet for all 77 Meme players and switches real player kits between Auction and Live Match', async () => {
+  const { resolveAthleteKit, MEME_LORDS_KIT, BUILD_METRICS } = await import('./athleteRig');
+  const { getMemePlayers } = await import('./memePlayers');
+
+  const memes = getMemePlayers();
+  assert.equal(memes.length, 77);
+  for (const m of memes) {
+    // Auction Stage (no live team override)
+    const auctionKit = resolveAthleteKit(m);
+    assert.equal(auctionKit.isMemeKit, true);
+    assert.equal(auctionKit.hasMandatoryHelmet, true);
+    assert.equal(auctionKit.primary, MEME_LORDS_KIT.primary);
+    assert.equal(auctionKit.primary, '#0D0F12');
+    assert.equal(auctionKit.chestLabel, 'MEME LORDS');
+
+    // Live Match override (must STILL stay all-black MEME LORDS + mandatory helmet!)
+    const matchKit = resolveAthleteKit(m, 'SRH');
+    assert.equal(matchKit.isMemeKit, true);
+    assert.equal(matchKit.hasMandatoryHelmet, true);
+    assert.equal(matchKit.primary, '#0D0F12');
+    assert.equal(matchKit.chestLabel, 'MEME LORDS');
+  }
+
+  // Real player: previousTeam on Auction Stage -> switches to current franchise in Live Match
+  const realPlayer = { previousTeam: 'MI', isMemePlayer: false };
+  const auctionReal = resolveAthleteKit(realPlayer);
+  assert.equal(auctionReal.code, 'MI');
+  assert.equal(auctionReal.hasMandatoryHelmet, false);
+  assert.equal(auctionReal.isMemeKit, false);
+
+  const matchReal = resolveAthleteKit(realPlayer, 'KKR');
+  assert.equal(matchReal.code, 'KKR');
+  assert.equal(matchReal.primary, '#3A225D');
+
+  // Unattached real player wears crisp white kit
+  const whiteReal = resolveAthleteKit({ previousTeam: null, isMemePlayer: false });
+  assert.equal(whiteReal.isWhiteKit, true);
+  assert.equal(whiteReal.chestLabel, 'CRICKET');
+
+  // Verify 7.5-head athletic proportions (crown→cleat ≈ 304, head height = 2 * headHalfH)
+  for (const build of ['lean', 'athletic', 'muscular'] as const) {
+    const heads = 304 / (BUILD_METRICS[build].headHalfH * 2);
+    assert.ok(heads >= 7.1 && heads <= 8.0, `Expected ~7.5-head ratio for ${build}, got ${heads.toFixed(2)}`);
+  }
+  assert.ok(BUILD_METRICS.muscular.shoulderHalf > BUILD_METRICS.athletic.shoulderHalf);
+  assert.ok(BUILD_METRICS.athletic.shoulderHalf > BUILD_METRICS.lean.shoulderHalf);
+});
+
+
+
 
 

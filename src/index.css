@@ -432,12 +432,15 @@
 .s-rank-golden-card {
   position: relative;
   background:
-    linear-gradient(145deg, rgba(46, 30, 8, 0.94) 0%, rgba(16, 24, 52, 0.96) 54%, rgba(10, 12, 26, 0.98) 100%);
-  border: 2px solid #F59E0B;
+    radial-gradient(ellipse 90% 55% at 50% -10%, rgba(255, 215, 0, 0.2), transparent 62%),
+    linear-gradient(155deg, rgba(24, 17, 7, 0.96) 0%, rgba(8, 11, 22, 0.98) 48%, rgba(5, 7, 14, 0.99) 100%);
+  border: 2px solid #F5B82E;
   box-shadow:
-    0 0 28px rgba(255, 215, 0, 0.28),
-    0 12px 30px rgba(3, 4, 12, 0.9),
-    inset 0 1px 0 rgba(255, 232, 120, 0.42);
+    0 0 34px rgba(255, 204, 41, 0.34),
+    0 0 8px rgba(253, 224, 71, 0.35),
+    0 14px 36px rgba(2, 3, 10, 0.92),
+    inset 0 1px 0 rgba(254, 240, 138, 0.52),
+    inset 0 -16px 32px rgba(245, 158, 11, 0.08);
 }
 
 .s-rank-golden-card::before {
@@ -446,9 +449,9 @@
   inset: -2px;
   border-radius: inherit;
   padding: 2px;
-  background: linear-gradient(120deg, #FFD700, #F59E0B, #FEF08A, #D97706, #FFD700);
+  background: linear-gradient(120deg, #FFE066, #F59E0B, #FFF3B0, #B45309, #FFD700);
   background-size: 260% 260%;
-  animation: sRankShimmer 3.6s linear infinite;
+  animation: sRankShimmer 3.2s linear infinite;
   -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
   -webkit-mask-composite: xor;
   mask-composite: exclude;
@@ -460,15 +463,15 @@
   inset: 0;
   background:
     conic-gradient(
-      from 140deg at 50% -15%,
-      transparent 0deg 22deg,
-      rgba(255, 215, 0, 0.055) 28deg 44deg,
-      transparent 52deg 68deg,
-      rgba(245, 158, 11, 0.05) 74deg 90deg,
-      transparent 98deg 360deg
+      from 140deg at 50% -18%,
+      transparent 0deg 20deg,
+      rgba(255, 220, 90, 0.08) 26deg 42deg,
+      transparent 50deg 66deg,
+      rgba(245, 158, 11, 0.07) 72deg 88deg,
+      transparent 96deg 360deg
     ),
-    radial-gradient(ellipse 85% 60% at 50% 15%, rgba(255, 215, 0, 0.18), transparent 72%);
-  animation: sRankRaysPulse 5s ease-in-out infinite;
+    radial-gradient(ellipse 85% 58% at 50% 8%, rgba(255, 215, 0, 0.24), transparent 72%);
+  animation: sRankRaysPulse 4.6s ease-in-out infinite;
   pointer-events: none;
 }
 
@@ -561,6 +564,227 @@
   box-shadow:
     0 14px 30px rgba(2, 4, 14, 0.86),
     0 0 20px rgba(245, 184, 46, 0.16);
+}
+
+/* =========================================================================
+   Vintage IPL-Style Auction Hall Theme (Scoped — Match Sim unaffected)
+   Palette: Deep Charcoal #0E1014 | Midnight Navy #131A26 |
+            Antique Gold #D4AF37 | Brushed Bronze #9C7A3C | Soft Cloud #F1F5F9
+   ========================================================================= */
+.vintage-hall-shell {
+  background-color: #0E1014;
+  background-image:
+    radial-gradient(ellipse 65% 45% at 50% -5%, rgba(212, 175, 55, 0.22), transparent 65%),
+    radial-gradient(ellipse 50% 55% at 32% 48%, rgba(212, 175, 55, 0.14), transparent 70%),
+    radial-gradient(ellipse 75% 65% at 50% 105%, rgba(19, 26, 38, 0.92), transparent 70%),
+    linear-gradient(180deg, #0E1014 0%, #131A26 55%, #090B0E 100%);
+}
+
+.vintage-hall-scrim {
+  background:
+    radial-gradient(ellipse 46% 62% at 34% 48%, rgba(212, 175, 55, 0.10) 0%, rgba(14, 16, 20, 0.42) 55%, rgba(9, 11, 14, 0.80) 100%),
+    linear-gradient(180deg, rgba(10, 12, 16, 0.78) 0%, rgba(14, 16, 20, 0.44) 24%, rgba(14, 16, 20, 0.56) 72%, rgba(8, 10, 14, 0.92) 100%);
+}
+
+.vintage-panel {
+  position: relative;
+  background: linear-gradient(160deg, rgba(19, 26, 38, 0.86) 0%, rgba(14, 16, 20, 0.92) 58%, rgba(10, 12, 16, 0.95) 100%);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-radius: 0.75rem;
+  border: 1px solid rgba(156, 122, 60, 0.58);
+  box-shadow:
+    0 12px 28px rgba(0, 0, 0, 0.68),
+    inset 0 1px 0 rgba(245, 210, 106, 0.24),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.65);
+}
+
+.vintage-panel-gold {
+  position: relative;
+  background: linear-gradient(155deg, rgba(28, 26, 24, 0.90) 0%, rgba(19, 26, 38, 0.92) 48%, rgba(11, 13, 17, 0.96) 100%);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-radius: 0.75rem;
+  border: 1.5px solid rgba(212, 175, 55, 0.82);
+  box-shadow:
+    0 14px 32px rgba(0, 0, 0, 0.75),
+    0 0 22px rgba(212, 175, 55, 0.16),
+    inset 0 1px 0 rgba(245, 210, 106, 0.36),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.72);
+}
+
+.vintage-panel-corners::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background:
+    linear-gradient(#D4AF37, #D4AF37) top left / 14px 2px no-repeat,
+    linear-gradient(#D4AF37, #D4AF37) top left / 2px 14px no-repeat,
+    linear-gradient(#D4AF37, #D4AF37) top right / 14px 2px no-repeat,
+    linear-gradient(#D4AF37, #D4AF37) top right / 2px 14px no-repeat,
+    linear-gradient(#D4AF37, #D4AF37) bottom left / 14px 2px no-repeat,
+    linear-gradient(#D4AF37, #D4AF37) bottom left / 2px 14px no-repeat,
+    linear-gradient(#D4AF37, #D4AF37) bottom right / 14px 2px no-repeat,
+    linear-gradient(#D4AF37, #D4AF37) bottom right / 2px 14px no-repeat;
+  opacity: 0.85;
+}
+
+.vintage-inset {
+  background: rgba(8, 10, 14, 0.78);
+  border-radius: 0.5rem;
+  border: 1px solid rgba(156, 122, 60, 0.32);
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.65);
+}
+
+.vintage-bronze-pill {
+  background: linear-gradient(145deg, rgba(24, 29, 39, 0.94), rgba(12, 14, 18, 0.96));
+  border-radius: 9999px;
+  border: 1px solid rgba(156, 122, 60, 0.52);
+  box-shadow:
+    0 3px 10px rgba(0, 0, 0, 0.55),
+    inset 0 1px 0 rgba(245, 210, 106, 0.16);
+}
+
+.vintage-gold-btn {
+  background-image: linear-gradient(135deg, #F5D26A 0%, #D4AF37 52%, #9C7A3C 100%);
+  color: #0E1014;
+  border: 1px solid rgba(255, 243, 196, 0.65);
+  box-shadow:
+    0 6px 18px rgba(212, 175, 55, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.52);
+}
+
+.vintage-gold-btn:hover:not(:disabled) {
+  filter: brightness(1.07);
+}
+
+.vintage-gold-text {
+  background-image: linear-gradient(135deg, #FBE497 0%, #D4AF37 56%, #B48A3E 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.vintage-crimson-btn {
+  background-image: linear-gradient(135deg, #E11D48 0%, #BE123C 55%, #7F1D1D 100%);
+  color: #F1F5F9;
+  border: 1px solid rgba(253, 164, 175, 0.42);
+  box-shadow:
+    0 6px 18px rgba(190, 18, 60, 0.34),
+    inset 0 1px 0 rgba(255, 255, 255, 0.25);
+}
+
+.vintage-crimson-btn:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.vintage-leader-row {
+  border: 1px solid rgba(212, 175, 55, 0.88);
+  border-left: 3.5px solid #D4AF37;
+  background: linear-gradient(90deg, rgba(212, 175, 55, 0.24) 0%, rgba(156, 122, 60, 0.14) 55%, rgba(14, 16, 20, 0.86) 100%);
+  box-shadow: 0 0 14px rgba(212, 175, 55, 0.24);
+}
+
+.vintage-spotlight-beam {
+  background: linear-gradient(
+    180deg,
+    rgba(245, 210, 106, 0.26) 0%,
+    rgba(212, 175, 55, 0.12) 48%,
+    rgba(212, 175, 55, 0.02) 100%
+  );
+  clip-path: polygon(28% 0%, 72% 0%, 98% 100%, 2% 100%);
+  pointer-events: none;
+}
+
+.vintage-meme-beam {
+  background: linear-gradient(
+    180deg,
+    rgba(192, 132, 252, 0.24) 0%,
+    rgba(212, 175, 55, 0.12) 52%,
+    rgba(14, 16, 20, 0.02) 100%
+  );
+  clip-path: polygon(28% 0%, 72% 0%, 98% 100%, 2% 100%);
+  pointer-events: none;
+}
+
+@keyframes podiumRingPulse {
+  0% {
+    opacity: 0.9;
+    transform: scale(0.92);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.24);
+  }
+}
+
+.animate-podium-pulse {
+  animation: podiumRingPulse 520ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes crestFloat {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+.animate-crest-float {
+  animation: crestFloat 4.2s ease-in-out infinite;
+}
+
+@keyframes vintageHallHaloSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.animate-vintage-halo {
+  animation: vintageHallHaloSpin 22s linear infinite;
+}
+
+.vintage-scroll::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+.vintage-scroll::-webkit-scrollbar-track {
+  background: rgba(10, 12, 16, 0.72);
+  border-radius: 9999px;
+}
+
+.vintage-scroll::-webkit-scrollbar-thumb {
+  background: rgba(156, 122, 60, 0.45);
+  border-radius: 9999px;
+}
+
+.vintage-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(212, 175, 55, 0.75);
+}
+
+.lineup-row {
+  display: grid;
+  grid-template-columns: 52px minmax(150px, 1.5fr) 150px 56px 96px minmax(80px, 1fr) 115px;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 720px;
+}
+
+.lineup-bench-btn {
+  min-width: 72px;
+  padding: 6px 12px;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 @media (prefers-reduced-motion: reduce) {

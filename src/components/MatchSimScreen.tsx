@@ -106,6 +106,7 @@ import {
   subscribeLeagueHistory,
 } from '../utils/leagueHistory';
 import { useSaveSystem } from '../utils/SaveSlotsContext';
+import { matchSfx } from '../utils/matchSfx';
 import { soundEngine } from '../utils/soundEngine';
 import { getBattingSlotTag, useDragReorder } from './BattingOrderDragControls';
 import { BrandLogo } from './BrandLogo';
@@ -1363,7 +1364,7 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
     }
 
     if (latest.isWicket) {
-      soundEngine.playWicket();
+      matchSfx.playWicket();
       triggerShake();
       setEventCallout({
         id: nowId,
@@ -1381,7 +1382,7 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
         );
       }
     } else if (latest.isBoundarySix) {
-      soundEngine.playSix();
+      matchSfx.playSix();
       triggerShake();
       setEventCallout({
         id: nowId,
@@ -1399,7 +1400,7 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
         );
       }
     } else if (latest.isBoundaryFour) {
-      soundEngine.playFour();
+      matchSfx.playFour();
       setEventCallout({
         id: nowId,
         kind: 'FOUR',
@@ -2188,6 +2189,48 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
     );
   }, [bowlingTeam.squad, currentBowler]);
 
+  const currentNonStrikerPlayer = useMemo(() => {
+    if (!nonStriker) return null;
+    return (
+      battingTeam.squad.find((s) => s.player.id === nonStriker.playerId)?.player ??
+      null
+    );
+  }, [battingTeam.squad, nonStriker]);
+
+  const currentWicketKeeperPlayer = useMemo(() => {
+    const wkId = bowlingLineup.designatedWkId;
+    if (wkId) {
+      const byId = bowlingTeam.squad.find((s) => s.player.id === wkId)?.player;
+      if (byId) return byId;
+    }
+    return (
+      bowlingTeam.squad.find((s) => s.player.role === 'WK')?.player ??
+      bowlingTeam.squad[0]?.player ??
+      null
+    );
+  }, [bowlingLineup.designatedWkId, bowlingTeam.squad]);
+
+  const currentFieldingPlayers = useMemo(() => {
+    const activeIds = bowlingLineup.playingIds?.length
+      ? bowlingLineup.playingIds
+      : bowlingTeam.squad.map((s) => s.player.id);
+    const exclude = new Set<string>();
+    if (currentBowler?.playerId) exclude.add(currentBowler.playerId);
+    if (currentWicketKeeperPlayer?.id) exclude.add(currentWicketKeeperPlayer.id);
+    const xiPlayers = activeIds
+      .map((id: string) => bowlingTeam.squad.find((s) => s.player.id === id)?.player ?? null)
+      .filter((p): p is NonNullable<typeof p> => Boolean(p) && !exclude.has(p!.id));
+    if (xiPlayers.length > 0) return xiPlayers;
+    return bowlingTeam.squad
+      .map((s) => s.player)
+      .filter((p) => !exclude.has(p.id));
+  }, [
+    bowlingLineup.playingIds,
+    bowlingTeam.squad,
+    currentBowler?.playerId,
+    currentWicketKeeperPlayer?.id,
+  ]);
+
   const allowedDeliveries = useMemo(() => {
     return getAllowedDeliveriesForBowler(
       currentBowlerPlayer ?? {
@@ -2560,7 +2603,7 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
 
     const tContact = window.setTimeout(() => {
       if (preview.outcome === 'W' && plan.kind === 'WICKET_STUMPS') {
-        soundEngine.playWicket();
+        matchSfx.playWicket();
       } else if (powerMode === 'DEFENSIVE') {
         soundEngine.playBatContact('BLOCK');
       } else if (timingQualityForSfx >= 0.8) {
@@ -2871,6 +2914,13 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
             lastSuperHit={lastSuperHit}
             battingTeamColor={battingTeam.accentHex}
             bowlingTeamColor={bowlingTeam.accentHex}
+            battingTeamShortCode={battingTeam.shortCode}
+            bowlingTeamShortCode={bowlingTeam.shortCode}
+            strikerPlayer={currentStrikerPlayer}
+            nonStrikerPlayer={currentNonStrikerPlayer}
+            bowlerPlayer={currentBowlerPlayer}
+            wicketKeeperPlayer={currentWicketKeeperPlayer}
+            fieldingPlayers={currentFieldingPlayers}
             userSide={userSide}
             interactivePhase={interactivePhase}
             fieldPresetId={effectiveFieldPresetId}
@@ -3723,9 +3773,9 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
         </div>
       )}
 
-      {/* Stadium LED Decision Board beside sightscreen (upper-right, zero control overlap) */}
-      {!matchResult && !isInningsBreak && (
-        <div className="pointer-events-none fixed right-2.5 sm:right-4 top-[50px] z-20 hidden md:block">
+      {/* Stadium LED Decision Board beside sightscreen (top-center on active calls, zero control overlap) */}
+      {!matchResult && !isInningsBreak && decisionBoard && (
+        <div className="pointer-events-none fixed left-1/2 -translate-x-1/2 top-[48px] z-30 hidden sm:block">
           <StadiumDecisionBoard
             decision={decisionBoard}
             captionChemistryBadge={userCaptainChem.badgeLabel}
@@ -3818,7 +3868,7 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
           <div className="flex items-center gap-1.5 whitespace-nowrap shrink-0">
             <span
               data-h2h-badge="true"
-              className="hidden sm:inline-flex items-center rounded-md border border-[#F5B82E]/35 bg-[#F5B82E]/10 px-1.5 py-0.5 text-[9.5px] font-bold text-[#FDE047]"
+              className="hidden sm:inline-flex items-center rounded-md border border-[#F5B82E]/35 bg-[#F5B82E]/10 px-1.5 py-0.5 text-[9px] lg:text-[9.5px] font-bold text-[#FDE047] whitespace-nowrap"
               title={
                 franchiseSeasonH2H.played > 0
                   ? `${batterVsBowlerH2H.label} · Season ${franchiseSeasonH2H.label}`

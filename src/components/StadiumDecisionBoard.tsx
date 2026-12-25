@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Sparkles, CheckCircle2, XCircle, AlertCircle } from 'lucide-react';
 import { DecisionBoardState } from '../engine/decisionBoardEngine';
 
@@ -78,6 +78,24 @@ export const StadiumDecisionBoard: React.FC<StadiumDecisionBoardProps> = ({
   captionChemistryBadge,
   compact = false,
 }) => {
+  const isActiveDrs = decision?.kind === 'REVIEW_PENDING';
+  const [isVisible, setIsVisible] = useState<boolean>(Boolean(decision));
+
+  useEffect(() => {
+    if (!decision) {
+      setIsVisible(false);
+      return;
+    }
+    setIsVisible(true);
+    if (isActiveDrs) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setIsVisible(false);
+    }, 1800);
+    return () => window.clearTimeout(timer);
+  }, [decision?.id, isActiveDrs]);
+
   const style = decision
     ? ACCENT_STYLES[decision.accent]
     : {
@@ -93,7 +111,14 @@ export const StadiumDecisionBoard: React.FC<StadiumDecisionBoardProps> = ({
     <aside
       aria-label="Stadium Decision Board"
       data-stadium-decision-board="true"
-      className={`pointer-events-none select-none rounded-xl border bg-gradient-to-br px-2.5 py-1.5 backdrop-blur-md transition-all duration-300 ${style.border} ${style.bg} ${style.glow} ${
+      data-decision-visible={isVisible ? 'true' : 'false'}
+      data-decision-drs-hold={isActiveDrs ? 'true' : 'false'}
+      style={{
+        opacity: isVisible ? 1 : 0,
+        transition: 'opacity 250ms ease',
+        pointerEvents: 'none',
+      }}
+      className={`pointer-events-none select-none rounded-xl border bg-gradient-to-br px-2.5 py-1.5 backdrop-blur-md ${style.border} ${style.bg} ${style.glow} ${
         compact ? 'w-[186px] sm:w-[218px]' : 'w-[205px] sm:w-[248px]'
       }`}
     >

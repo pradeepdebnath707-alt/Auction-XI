@@ -408,6 +408,9 @@ export interface Player {
   isMemePlayer?: boolean;
   quote?: string;
   memeSpecialty?: string;
+  previousTeam?: string | null;
+  skinTone?: 'fair' | 'medium_tan' | 'deep_dark';
+  bodyBuild?: 'lean' | 'athletic' | 'muscular';
   hiddenEngine: HiddenEngine;
 }
 
