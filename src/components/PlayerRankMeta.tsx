@@ -25,6 +25,7 @@ export const RankOvrPill: React.FC<{
   const profile = getPlayerRankProfile(player);
   const officialTag = getOfficialAbilityTag(player);
   const tier = player.rank ?? player.rankTier ?? profile.rankTier;
+  const displayTier = player.customClassLabel ?? tier;
   const memeClass = player.isMemePlayer ? getMemeClassByName(player.name) : null;
   const ovr =
     playerRatings?.[player.id] ??
@@ -32,7 +33,10 @@ export const RankOvrPill: React.FC<{
     player.ovr ??
     profile.ovr;
   const title = officialTag?.title ?? '';
-  const badgeClass = RANK_BADGE_CLASSES[tier] ?? RANK_BADGE_CLASSES.C;
+  const badgeClass =
+    player.customClassLabel === 'D'
+      ? 'border border-slate-500/60 bg-slate-800/85 text-slate-300'
+      : RANK_BADGE_CLASSES[tier] ?? RANK_BADGE_CLASSES.C;
   const ovrModeLabel = showOvrMode ? player.ovrModeLabel : undefined;
 
   return (
@@ -51,12 +55,14 @@ export const RankOvrPill: React.FC<{
           </>
         ) : compact ? (
           <>
-            <span className="lg:hidden">{tier} · {ovr}</span>
-            <span className="hidden lg:inline">RANK {tier} · OVR {ovr}</span>
+            <span className="lg:hidden">{displayTier} · {ovr}</span>
+            <span className="hidden lg:inline">
+              {player.customClassLabel ? `CLASS ${displayTier}` : `RANK ${displayTier}`} · OVR {ovr}
+            </span>
           </>
         ) : (
           <>
-            <span>RANK {tier}</span>
+            <span>{player.customClassLabel ? `CLASS ${displayTier}` : `RANK ${displayTier}`}</span>
             <span className="opacity-70">·</span>
             <span>OVR {ovr}</span>
           </>

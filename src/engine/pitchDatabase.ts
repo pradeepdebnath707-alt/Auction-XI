@@ -1,4 +1,4 @@
-import { Franchise, PitchId, PitchProfile } from './types';
+import { CustomGroundProfile, Franchise, PitchId, PitchProfile } from './types';
 
 export const PITCH_DATABASE: readonly PitchProfile[] = [
   {
@@ -205,7 +205,70 @@ export const NEUTRAL_CHAMPIONSHIP_PITCH: PitchProfile = {
   isNeutralChampionship: true,
 };
 
-export function getPitchById(id?: PitchId | string | null): PitchProfile {
+export function buildCustomGroundPitch(profile: CustomGroundProfile): PitchProfile {
+  const spinPct = Math.max(0, Math.min(100, Math.round(profile.spinPct)));
+  const pacePct = Math.max(0, Math.min(100, Math.round(profile.pacePct)));
+  const battingPct = Math.max(0, Math.min(100, Math.round(profile.battingPct)));
+  const groundName = profile.name.trim().slice(0, 38) || 'Custom Home Fortress';
+
+  const spinMultiplier = Number((0.78 + (spinPct / 100) * 0.56).toFixed(3));
+  const paceMultiplier = Number((0.78 + (pacePct / 100) * 0.52).toFixed(3));
+  const batMultiplier = Number((0.80 + (battingPct / 100) * 0.44).toFixed(3));
+  const sixBoundaryFactor = Number((0.76 + (battingPct / 100) * 0.50).toFixed(3));
+  const rawWicket =
+    1.22 - (battingPct / 100) * 0.24 + ((spinPct + pacePct - 100) / 200) * 0.16;
+  const wicketFactor = Number(Math.max(0.82, Math.min(1.28, rawWicket)).toFixed(3));
+  const outfieldSpeed = Math.max(50, Math.min(96, Math.round(52 + battingPct * 0.42)));
+
+  let pitchType: PitchProfile['pitchType'] = 'BALANCED';
+  if (battingPct >= 70 && battingPct >= Math.max(spinPct, pacePct)) {
+    pitchType = 'BATTING_PARADISE';
+  } else if (Math.max(spinPct, pacePct) >= 70 && battingPct < 60) {
+    pitchType = 'BOWLER_FRIENDLY';
+  }
+
+  const dominantTag =
+    spinPct >= pacePct && spinPct >= battingPct && spinPct >= 65
+      ? 'Custom Spin Fortress'
+      : pacePct >= spinPct && pacePct >= battingPct && pacePct >= 65
+        ? 'Custom Pace Track'
+        : battingPct >= 65
+          ? 'Custom Batting Deck'
+          : 'Custom Balanced Strip';
+
+  return {
+    id: 'custom_home',
+    name: groundName,
+    city: 'Home Fortress',
+    tagline: dominantTag,
+    description: `Spin ${spinPct}% · Pace ${pacePct}% · Batting ${battingPct}% (Active on your franchise home matches).`,
+    pitchType,
+    batMultiplier,
+    paceMultiplier,
+    spinMultiplier,
+    wicketFactor,
+    spinTurn: spinPct,
+    paceBounce: pacePct,
+    battingFlatness: battingPct,
+    outfieldSpeed,
+    sixBoundaryFactor,
+    isCustomGround: true,
+    customGround: {
+      name: groundName,
+      spinPct,
+      pacePct,
+      battingPct,
+    },
+  };
+}
+
+export function getPitchById(
+  id?: PitchId | string | null,
+  customGround?: CustomGroundProfile | null,
+): PitchProfile {
+  if (id === 'custom_home' && customGround) {
+    return buildCustomGroundPitch(customGround);
+  }
   if (id === 'neutral_championship') return NEUTRAL_CHAMPIONSHIP_PITCH;
   return PITCH_DATABASE.find((p) => p.id === id) ?? PITCH_DATABASE[4];
 }
@@ -240,20 +303,36 @@ export function assignHomePitchesToFranchises(
   franchises: Franchise[],
   userFranchiseId: string,
   userHomePitchId?: PitchId,
+  userCustomGround?: CustomGroundProfile | null,
 ): Franchise[] {
   const taken = new Set<PitchId>();
+  const userObj = franchises.find((f) => f.id === userFranchiseId);
   const resolvedUserPitch =
     userHomePitchId && userHomePitchId !== 'neutral_championship'
       ? userHomePitchId
-      : franchises.find((f) => f.id === userFranchiseId)?.homePitchId ?? 'wankhede';
+      : userObj?.homePitchId ?? 'wankhede';
+  const resolvedCustomGround =
+    resolvedUserPitch === 'custom_home'
+      ? userCustomGround ?? userObj?.customGround ?? null
+      : null;
 
-  taken.add(resolvedUserPitch);
+  if (resolvedUserPitch !== 'custom_home') {
+    taken.add(resolvedUserPitch);
+  }
 
   return franchises.map((f, idx) => {
     if (f.id === userFranchiseId) {
-      return { ...f, homePitchId: resolvedUserPitch };
+      return {
+        ...f,
+        homePitchId: resolvedUserPitch,
+        customGround: resolvedCustomGround,
+      };
     }
-    if (f.homePitchId && f.homePitchId !== 'neutral_championship') {
+    if (
+      f.homePitchId &&
+      f.homePitchId !== 'neutral_championship' &&
+      f.homePitchId !== 'custom_home'
+    ) {
       taken.add(f.homePitchId);
       return f;
     }

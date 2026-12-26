@@ -9,14 +9,26 @@ import {
   SKIN_PALETTES,
   stableAthleteHash,
 } from '../engine/athleteRig';
+import { JERSEY_FONTS } from '../engine/jerseyStudioEngine';
+import {
+  CustomFranchiseConfig,
+  INDIAN_ARMY_NAVY_TRIBUTE_BADGE,
+  JerseyKitConfig,
+} from '../engine/types';
 
 export type { AthletePose, PlayerSkinTone, PlayerBodyBuild };
 
 export interface CricketAthleteRigProps {
   player: AthleteVisualInput;
   pose?: AthletePose;
-  /** Live match franchise override (overrides auction previousTeam for real players; ignored for Meme Lords). */
+  /** Buying/live franchise override (applies to ALL players, including Meme Lords — keeping helmet in team colors). */
   teamCode?: string | null;
+  /** Optional custom tribute franchise definition for instant live preview or custom team override. */
+  customFranchise?: CustomFranchiseConfig | null;
+  /** v1.3 Career Dynasty Mode ONLY: custom kit studio override */
+  customJerseyKit?: JerseyKitConfig | null;
+  /** Front or Back view (Back renders jersey number + name in custom studio font) */
+  view?: 'FRONT' | 'BACK';
   /** Highlight rim lighting for Marquee / S-Rank Auction players. */
   isRankS?: boolean;
   /** Force helmet on real players (always forced true for all 77 Meme Lords players). */
@@ -28,31 +40,56 @@ export interface CricketAthleteRigProps {
  * Unified 7.5-head realistic athletic cricket character rig shared across Auction Stage & Squad cards.
  * Uses multi-stop directional lighting gradients (top-left overhead spotlight + warm rim light),
  * sculpted jersey folds, collarbone shading, tapered muscular forearms, and grounded spiked boots.
- * Automatically equips the matte-black "MEME LORDS" kit + metallic-grille helmet for all Meme players.
+ * Automatically recolors bought Meme Lords in their purchasing team colors (keeping their helmet),
+ * and renders large custom team name + "INDIAN ARMY • NAVY" badge for tribute franchises.
  */
 export const CricketAthleteRig: React.FC<CricketAthleteRigProps> = ({
   player,
   pose = 'auction_idle',
   teamCode = null,
+  customFranchise = null,
+  customJerseyKit = null,
+  view = 'FRONT',
   isRankS = false,
   wearsHelmet = false,
   className = '',
 }) => {
   const uid = useId().replace(/:/g, '');
-  const kit = resolveAthleteKit(player, teamCode);
+  const baseKit = resolveAthleteKit(player, teamCode, customFranchise);
+  const kit = customJerseyKit
+    ? {
+        ...baseKit,
+        primary: customJerseyKit.primaryHex,
+        primaryLight: customJerseyKit.primaryHex,
+        primaryMid: customJerseyKit.primaryHex,
+        primaryDark: '#0B0B0D',
+        secondary: customJerseyKit.secondaryHex,
+        trim: customJerseyKit.accentHex,
+        collar: customJerseyKit.accentHex,
+        chestText: customJerseyKit.prestigeGoldFoil
+          ? '#F5B041'
+          : customJerseyKit.secondaryHex,
+        shoeAccent: customJerseyKit.secondaryHex,
+      }
+    : baseKit;
+  const activeFont =
+    JERSEY_FONTS.find((f) => f.id === customJerseyKit?.fontId) ?? JERSEY_FONTS[0];
   const skinKey: PlayerSkinTone = player.skinTone ?? 'medium_tan';
   const buildKey: PlayerBodyBuild = player.bodyBuild ?? 'athletic';
   const skin = SKIN_PALETTES[skinKey] ?? SKIN_PALETTES.medium_tan;
   const m = BUILD_METRICS[buildKey] ?? BUILD_METRICS.athletic;
   const h = stableAthleteHash(player.id + player.name);
+  const jerseyNumber = player.jerseyNumber ?? ((h % 99) + 1);
+  const appearance = player.appearance;
 
   const showHelmet =
-    kit.hasMandatoryHelmet ||
-    wearsHelmet ||
-    pose === 'bat_stance' ||
-    pose === 'bat_drive' ||
-    pose === 'bat_loft' ||
-    pose === 'wk_crouch';
+    view === 'FRONT' &&
+    (kit.hasMandatoryHelmet ||
+      wearsHelmet ||
+      pose === 'bat_stance' ||
+      pose === 'bat_drive' ||
+      pose === 'bat_loft' ||
+      pose === 'wk_crouch');
 
   const isBatting =
     pose === 'bat_stance' || pose === 'bat_drive' || pose === 'bat_loft';
@@ -60,8 +97,19 @@ export const CricketAthleteRig: React.FC<CricketAthleteRigProps> = ({
   const isCrouch = pose === 'wk_crouch';
   const isSprint = pose === 'field_sprint';
 
-  const hairStyle = h % 3;
-  const hasBeard = h % 2 === 0 && !player.name.toLowerCase().includes('sooryavanshi');
+  const hairStyle =
+    appearance?.hairStyle === 'fade_pomp'
+      ? 1
+      : appearance?.hairStyle === 'slick_back'
+        ? 2
+        : appearance?.hairStyle === 'curly_volume'
+          ? 1
+          : appearance?.hairStyle === 'buzz'
+            ? 2
+            : h % 3;
+  const hasBeard = appearance
+    ? appearance.beardStyle !== 'clean'
+    : h % 2 === 0 && !player.name.toLowerCase().includes('sooryavanshi');
   const hairColor = skinKey === 'fair' && h % 4 === 0 ? '#4A3628' : '#161212';
 
   // Authentic ~7.5-head human landmark coordinates (total crown→cleat ~304px, head ~40.5px)
@@ -113,13 +161,24 @@ export const CricketAthleteRig: React.FC<CricketAthleteRigProps> = ({
       data-pose={pose}
       data-kit-code={kit.isMemeKit ? 'MEME_LORDS' : kit.isWhiteKit ? 'WHITE' : kit.code}
       data-meme-kit={kit.isMemeKit ? 'true' : 'false'}
+      data-tribute-kit={kit.isCustomTribute ? 'true' : 'false'}
+      data-tribute-badge={kit.tributeBadge ?? ''}
       data-has-helmet={showHelmet ? 'true' : 'false'}
+      data-helmet-color={kit.helmetShell}
       data-skin-tone={skinKey}
       data-body-build={buildKey}
       viewBox="0 0 220 340"
       preserveAspectRatio="xMidYMax meet"
       role="img"
-      aria-label={`${player.name} in ${kit.isMemeKit ? 'MEME LORDS black kit and helmet' : kit.isWhiteKit ? 'white cricket kit' : `${kit.code} kit`}`}
+      aria-label={`${player.name} in ${
+        kit.isMemeKit
+          ? 'MEME LORDS black kit and helmet'
+          : kit.isCustomTribute
+            ? `${kit.customTeamName ?? kit.code} ${kit.tributeBadge ?? INDIAN_ARMY_NAVY_TRIBUTE_BADGE} tribute kit`
+            : kit.isWhiteKit
+              ? 'white cricket kit'
+              : `${kit.code} kit`
+      }`}
       className={`select-none overflow-visible drop-shadow-[0_4px_10px_rgba(0,0,0,0.48)] ${className}`}
     >
       <defs>
@@ -504,14 +563,16 @@ export const CricketAthleteRig: React.FC<CricketAthleteRigProps> = ({
           opacity="0.92"
         />
 
-        {/* Subtle Sculpted Jersey Folds & Chest Piping */}
-        <path
-          d={`M ${sL + 9} ${pecY + 5} L ${cx} ${pecY + 18} L ${sR - 9} ${pecY + 5}`}
-          fill="none"
-          stroke={`url(#str-${uid})`}
-          strokeWidth={kit.isMemeKit ? '1.8' : kit.isWhiteKit ? '1.5' : '2.3'}
-          strokeOpacity={kit.isWhiteKit ? '0.62' : '0.88'}
-        />
+        {/* Subtle Sculpted Jersey Folds & Chest Piping (front chevron skipped on BACK) */}
+        {view !== 'BACK' && (
+          <path
+            d={`M ${sL + 9} ${pecY + 5} L ${cx} ${pecY + 18} L ${sR - 9} ${pecY + 5}`}
+            fill="none"
+            stroke={`url(#str-${uid})`}
+            strokeWidth={kit.isMemeKit ? '1.8' : kit.isWhiteKit ? '1.5' : '2.3'}
+            strokeOpacity={kit.isWhiteKit ? '0.62' : '0.88'}
+          />
+        )}
         <path
           d={`M ${wL + 6} ${waistY - 12} Q ${cx - 8} ${waistY - 8} ${cx - 4} ${hipY - 8}
               M ${wR - 6} ${waistY - 12} Q ${cx + 8} ${waistY - 8} ${cx + 4} ${hipY - 8}`}
@@ -521,46 +582,236 @@ export const CricketAthleteRig: React.FC<CricketAthleteRigProps> = ({
           strokeLinecap="round"
         />
 
-        {/* Crisp V-Neck Collar */}
-        <path
-          d={`M ${cx - m.neckHalf - 4.5} ${shoulderY - 8}
-              L ${cx} ${shoulderY + 13}
-              L ${cx + m.neckHalf + 4.5} ${shoulderY - 8}
-              L ${cx + m.neckHalf} ${shoulderY - 12}
-              L ${cx} ${shoulderY + 6}
-              L ${cx - m.neckHalf} ${shoulderY - 12} Z`}
-          fill={kit.collar}
-          stroke={kit.isMemeKit ? '#F5D26A' : 'rgba(255,255,255,0.22)'}
-          strokeWidth={kit.isMemeKit ? '0.65' : '0.4'}
-        />
-
-        {/* Chest Wordmark — Bold Metallic Gold "MEME LORDS" for all 77 Meme Premier League players */}
-        <text
-          x={cx}
-          y={kit.isMemeKit ? pecY - 5 : pecY - 2}
-          textAnchor="middle"
-          fontFamily="Space Grotesk, sans-serif"
-          fontWeight="900"
-          fontSize={kit.isMemeKit ? '7.2' : '11.2'}
-          letterSpacing={kit.isMemeKit ? '0.45' : '1.4'}
-          fill={kit.chestText}
-          opacity={kit.isWhiteKit ? 0.56 : 0.96}
-        >
-          {kit.chestLabel}
-        </text>
-        {kit.isMemeKit && (
-          <line
-            x1={cx - 18}
-            y1={pecY - 1.5}
-            x2={cx + 18}
-            y2={pecY - 1.5}
-            stroke="#F5D26A"
-            strokeWidth="0.65"
-            strokeOpacity="0.72"
+        {/* Crisp Collar (High Crew Arc on BACK, V-Neck on FRONT) */}
+        {view === 'BACK' ? (
+          <path
+            d={`M ${cx - m.neckHalf - 4.5} ${shoulderY - 8}
+                Q ${cx} ${shoulderY - 1} ${cx + m.neckHalf + 4.5} ${shoulderY - 8}
+                L ${cx + m.neckHalf + 1.5} ${shoulderY - 12}
+                Q ${cx} ${shoulderY - 7} ${cx - m.neckHalf - 1.5} ${shoulderY - 12} Z`}
+            fill={kit.collar}
+            stroke={kit.isMemeKit ? '#F5D26A' : 'rgba(255,255,255,0.22)'}
+            strokeWidth={kit.isMemeKit ? '0.65' : '0.4'}
+          />
+        ) : (
+          <path
+            d={`M ${cx - m.neckHalf - 4.5} ${shoulderY - 8}
+                L ${cx} ${shoulderY + 13}
+                L ${cx + m.neckHalf + 4.5} ${shoulderY - 8}
+                L ${cx + m.neckHalf} ${shoulderY - 12}
+                L ${cx} ${shoulderY + 6}
+                L ${cx - m.neckHalf} ${shoulderY - 12} Z`}
+            fill={kit.collar}
+            stroke={kit.isMemeKit ? '#F5D26A' : 'rgba(255,255,255,0.22)'}
+            strokeWidth={kit.isMemeKit ? '0.65' : '0.4'}
           />
         )}
 
-        {/* Waist Belt & Metallic Buckle */}
+        {/* v1.3 Career Dynasty Jersey Studio Pattern Overlays (15 distinct styles) */}
+        {customJerseyKit && customJerseyKit.styleId !== 'classic_solid' && (
+          <g opacity="0.9">
+            {customJerseyKit.styleId === 'dual_tone_split' && (
+              <rect x={cx} y={shoulderY - 4} width={m.shoulderHalf + 4} height={hipY - shoulderY + 6} fill={customJerseyKit.secondaryHex} opacity="0.34" />
+            )}
+            {customJerseyKit.styleId === 'heritage_pinstripe' && (
+              <g stroke={customJerseyKit.secondaryHex} strokeWidth="0.9" opacity="0.55">
+                {[-22, -14, -6, 2, 10, 18, 26].map((dx) => (
+                  <line key={dx} x1={cx + dx} y1={shoulderY + 2} x2={cx + dx} y2={hipY - 2} />
+                ))}
+              </g>
+            )}
+            {customJerseyKit.styleId === 'diagonal_sash' && (
+              <polygon points={`${sL + 4},${shoulderY + 8} ${sL + 20},${shoulderY + 2} ${hR - 2},${hipY - 6} ${hR - 18},${hipY - 2}`} fill={customJerseyKit.secondaryHex} opacity="0.52" />
+            )}
+            {customJerseyKit.styleId === 'gradient_fade' && (
+              <rect x={sL} y={pecY} width={m.shoulderHalf * 2} height={hipY - pecY} fill={customJerseyKit.accentHex} opacity="0.28" />
+            )}
+            {customJerseyKit.styleId === 'chevron_wave' && (
+              <g fill="none" stroke={customJerseyKit.secondaryHex} strokeWidth="3.2" opacity="0.65">
+                <path d={`M ${sL + 6} ${pecY + 4} L ${cx} ${pecY + 20} L ${sR - 6} ${pecY + 4}`} />
+                <path d={`M ${sL + 8} ${pecY + 18} L ${cx} ${pecY + 34} L ${sR - 8} ${pecY + 18}`} />
+                <path d={`M ${sL + 10} ${pecY + 32} L ${cx} ${pecY + 48} L ${sR - 10} ${pecY + 32}`} />
+              </g>
+            )}
+            {customJerseyKit.styleId === 'camo_pulse' && (
+              <g fill={customJerseyKit.accentHex} opacity="0.34">
+                <rect x={cx - 24} y={pecY - 8} width="16" height="9" rx="2" />
+                <rect x={cx + 8} y={pecY + 12} width="18" height="10" rx="2" />
+                <rect x={cx - 18} y={waistY - 12} width="22" height="9" rx="2" />
+              </g>
+            )}
+            {customJerseyKit.styleId === 'lightning_bolt' && (
+              <polygon points={`${cx + 8},${shoulderY + 4} ${cx - 10},${pecY + 18} ${cx + 2},${pecY + 18} ${cx - 8},${hipY - 8} ${cx + 14},${pecY + 10} ${cx + 2},${pecY + 10}`} fill={customJerseyKit.secondaryHex} opacity="0.72" />
+            )}
+            {customJerseyKit.styleId === 'royal_crown' && (
+              <path d={`M ${cx - 22} ${pecY + 14} L ${cx - 14} ${pecY + 4} L ${cx} ${pecY + 12} L ${cx + 14} ${pecY + 4} L ${cx + 22} ${pecY + 14}`} fill="none" stroke={customJerseyKit.secondaryHex} strokeWidth="2.4" opacity="0.82" />
+            )}
+            {customJerseyKit.styleId === 'neon_circuit' && (
+              <g fill="none" stroke={customJerseyKit.accentHex} strokeWidth="1.2" opacity="0.72">
+                <path d={`M ${sL + 6} ${pecY + 2} L ${cx - 10} ${pecY + 2} L ${cx - 10} ${waistY - 4}`} />
+                <path d={`M ${sR - 6} ${pecY + 2} L ${cx + 10} ${pecY + 2} L ${cx + 10} ${waistY - 4}`} />
+                <circle cx={cx - 10} cy={waistY - 4} r="2.2" fill={customJerseyKit.secondaryHex} />
+                <circle cx={cx + 10} cy={waistY - 4} r="2.2" fill={customJerseyKit.secondaryHex} />
+              </g>
+            )}
+            {customJerseyKit.styleId === 'tribal_armor' && (
+              <g fill={customJerseyKit.secondaryHex} opacity="0.38">
+                <polygon points={`${sL + 4},${shoulderY + 12} ${cx},${pecY + 12} ${sR - 4},${shoulderY + 12} ${cx},${pecY + 22}`} />
+                <polygon points={`${sL + 9},${pecY + 16} ${cx},${waistY + 2} ${sR - 9},${pecY + 16} ${cx},${waistY + 10}`} />
+              </g>
+            )}
+            {customJerseyKit.styleId === 'horizon_sunrise' && (
+              <g>
+                <rect x={sL + 2} y={waistY - 12} width={m.shoulderHalf * 2 - 4} height="5" fill="#F5B041" opacity="0.92" />
+                <rect x={sL + 4} y={waistY - 5} width={m.shoulderHalf * 2 - 8} height="3" fill="#D9822B" opacity="0.82" />
+                <path d={`M ${cx - 20} ${waistY - 12} A 20 14 0 0 1 ${cx + 20} ${waistY - 12}`} fill="#F5B041" opacity="0.45" />
+              </g>
+            )}
+            {customJerseyKit.styleId === 'elemental_ember' && (
+              <g fill="none" stroke="#E85D3F" strokeWidth="2.2" opacity="0.78">
+                <path d={`M ${cx - 24} ${hipY - 4} Q ${cx - 8} ${waistY - 16} ${cx - 2} ${pecY + 18}`} />
+                <path d={`M ${cx + 24} ${hipY - 4} Q ${cx + 8} ${waistY - 16} ${cx + 2} ${pecY + 18}`} />
+              </g>
+            )}
+            {customJerseyKit.styleId === 'storm_vortex' && (
+              <ellipse cx={cx} cy={pecY + 24} rx="22" ry="14" fill="none" stroke="#8B5CF6" strokeWidth="3.2" strokeDasharray="8 4" opacity="0.78" />
+            )}
+            {customJerseyKit.styleId === 'dynasty_legend' && (
+              <g>
+                <path d={`M ${sL + 4} ${shoulderY + 8} L ${cx} ${waistY + 12} L ${sR - 4} ${shoulderY + 8}`} fill="none" stroke="#F5B041" strokeWidth="3" opacity="0.9" />
+                <polygon points={`${cx - 10},${shoulderY + 16} ${cx},${shoulderY + 8} ${cx + 10},${shoulderY + 16}`} fill="#F5B041" />
+              </g>
+            )}
+          </g>
+        )}
+
+        {/* Material Sheen Overlay */}
+        {customJerseyKit?.materialId === 'glossy' && (
+          <path d={`M ${sL + 4} ${shoulderY + 6} L ${cx - 4} ${hipY - 6} L ${cx + 6} ${hipY - 6} L ${sL + 22} ${shoulderY + 2} Z`} fill="#FFFFFF" opacity="0.16" />
+        )}
+        {customJerseyKit?.materialId === 'metallic' && (
+          <path d={`M ${sL + 4} ${shoulderY + 6} L ${cx + 12} ${hipY - 6} L ${cx + 26} ${hipY - 6} L ${sL + 22} ${shoulderY + 2} Z`} fill="#F5B041" opacity="0.22" />
+        )}
+
+        {/* Sleeve Trim / Collar Style Overrides */}
+        {customJerseyKit && customJerseyKit.collarId !== 'classic_v_neck' && (
+          <rect
+            x={cx - m.neckHalf - 4}
+            y={shoulderY - 10}
+            width={(m.neckHalf + 4) * 2}
+            height={customJerseyKit.collarId === 'folded_polo' ? 10 : 6}
+            rx={customJerseyKit.collarId === 'mandarin_band' ? 3 : 1}
+            fill={customJerseyKit.accentHex}
+            stroke={customJerseyKit.prestigeGoldFoil ? '#F5B041' : 'rgba(255,255,255,0.22)'}
+            strokeWidth="0.7"
+          />
+        )}
+
+        {/* Chest Wordmark (FRONT) or Custom Name & Jersey Number (BACK) */}
+        {view === 'BACK' ? (
+          <g data-testid="jersey-back-view">
+            <text
+              x={cx}
+              y={pecY - 8}
+              textAnchor="middle"
+              fontFamily={activeFont.cssFamily}
+              fontWeight="800"
+              fontSize="7.8"
+              letterSpacing={activeFont.letterSpacing}
+              fill={customJerseyKit?.prestigeGoldFoil ? '#F5B041' : '#F8F6F0'}
+            >
+              {(player.appearance?.nickname || player.name.split(' ').pop() || player.name).toUpperCase().slice(0, 12)}
+            </text>
+            <text
+              x={cx}
+              y={pecY + 31}
+              textAnchor="middle"
+              fontFamily={activeFont.cssFamily}
+              fontWeight="900"
+              fontSize="33"
+              letterSpacing="0.02em"
+              fill={customJerseyKit?.prestigeGoldFoil ? '#F5B041' : kit.chestText}
+              stroke={customJerseyKit?.prestigeGoldFoil ? '#D9822B' : '#0B0B0D'}
+              strokeWidth={customJerseyKit?.prestigeGoldFoil ? '1.3' : '0.9'}
+            >
+              {jerseyNumber}
+            </text>
+          </g>
+        ) : kit.isCustomTribute ? (
+          <g data-testid="tribute-chest-branding">
+            <text
+              x={cx}
+              y={pecY - 4.4}
+              textAnchor="middle"
+              fontFamily="Space Grotesk, sans-serif"
+              fontWeight="900"
+              fontSize={
+                (kit.customTeamName?.length ?? 0) > 15
+                  ? '5.0'
+                  : (kit.customTeamName?.length ?? 0) > 11
+                    ? '5.9'
+                    : '7.0'
+              }
+              letterSpacing="0.2"
+              fill="#FFFFFF"
+              opacity="0.98"
+            >
+              {(kit.customTeamName || kit.chestLabel).toUpperCase().slice(0, 18)}
+            </text>
+            <rect
+              x={cx - 22.5}
+              y={pecY - 1.6}
+              width="45"
+              height="5.6"
+              rx="1.6"
+              fill="#071324"
+              fillOpacity="0.92"
+              stroke="#F5D26A"
+              strokeWidth="0.5"
+            />
+            <text
+              x={cx}
+              y={pecY + 2.35}
+              textAnchor="middle"
+              fontFamily="JetBrains Mono, monospace"
+              fontWeight="800"
+              fontSize="2.8"
+              letterSpacing="0.22"
+              fill="#FBE497"
+            >
+              {kit.tributeBadge || INDIAN_ARMY_NAVY_TRIBUTE_BADGE}
+            </text>
+          </g>
+        ) : (
+          <>
+            <text
+              x={cx}
+              y={kit.isMemeKit ? pecY - 5 : pecY - 2}
+              textAnchor="middle"
+              fontFamily={customJerseyKit ? activeFont.cssFamily : 'Space Grotesk, sans-serif'}
+              fontWeight="900"
+              fontSize={kit.isMemeKit ? '7.2' : '11.2'}
+              letterSpacing={kit.isMemeKit ? '0.45' : '1.4'}
+              fill={customJerseyKit?.prestigeGoldFoil ? '#F5B041' : kit.chestText}
+              opacity={kit.isWhiteKit ? 0.56 : 0.96}
+            >
+              {kit.chestLabel}
+            </text>
+            {kit.isMemeKit && (
+              <line
+                x1={cx - 18}
+                y1={pecY - 1.5}
+                x2={cx + 18}
+                y2={pecY - 1.5}
+                stroke="#F5D26A"
+                strokeWidth="0.65"
+                strokeOpacity="0.72"
+              />
+            )}
+          </>
+        )}
+
+        {/* Waist Belt & Metallic Buckle (buckle hidden on BACK view) */}
         <rect
           x={hL + 1}
           y={hipY - 5}
@@ -569,20 +820,61 @@ export const CricketAthleteRig: React.FC<CricketAthleteRigProps> = ({
           rx="1.5"
           fill={kit.isMemeKit ? '#1A1E26' : '#0E1118'}
         />
-        <rect
-          x={cx - 6}
-          y={hipY - 6}
-          width="12"
-          height="8"
-          rx="1.4"
-          fill={kit.isMemeKit ? '#F5D26A' : '#D4AF37'}
-          stroke="#7A5D26"
-          strokeWidth="0.75"
-        />
+        {view !== 'BACK' && (
+          <rect
+            x={cx - 6}
+            y={hipY - 6}
+            width="12"
+            height="8"
+            rx="1.4"
+            fill={kit.isMemeKit ? '#F5D26A' : '#D4AF37'}
+            stroke="#7A5D26"
+            strokeWidth="0.75"
+          />
+        )}
       </g>
 
       {/* ==================== POSE-DRIVEN ARMS & PROPS ==================== */}
-      {pose === 'auction_idle' && (
+      {pose === 'auction_idle' && view === 'BACK' && (
+        <g data-testid="jersey-back-arms">
+          {/* Relaxed rear sleeves & arms so back name + number stay 100% unobstructed */}
+          <path
+            d={`M ${sL + 3} ${shoulderY + 3}
+                Q ${sL - m.bicepR * 0.65} ${shoulderY + 12} ${sL - m.bicepR * 0.8} ${shoulderY + 36}
+                L ${sL + m.bicepR * 0.35} ${shoulderY + 34}
+                L ${sL + 9} ${shoulderY + 18} Z`}
+            fill={`url(#jrs-${uid})`}
+            stroke={rimColor}
+            strokeOpacity="0.28"
+            strokeWidth="0.8"
+          />
+          <path
+            d={`M ${sR - 3} ${shoulderY + 3}
+                Q ${sR + m.bicepR * 0.65} ${shoulderY + 12} ${sR + m.bicepR * 0.8} ${shoulderY + 36}
+                L ${sR - m.bicepR * 0.35} ${shoulderY + 34}
+                L ${sR - 9} ${shoulderY + 18} Z`}
+            fill={`url(#jrs-${uid})`}
+            stroke={rimColor}
+            strokeOpacity="0.28"
+            strokeWidth="0.8"
+          />
+          <path
+            d={`M ${sL - m.bicepR * 0.72} ${shoulderY + 35}
+                L ${sL - m.bicepR * 0.55} ${hipY + 6}
+                L ${sL + m.bicepR * 0.15} ${hipY + 5}
+                L ${sL + m.bicepR * 0.28} ${shoulderY + 34} Z`}
+            fill={`url(#arm-${uid})`}
+          />
+          <path
+            d={`M ${sR + m.bicepR * 0.72} ${shoulderY + 35}
+                L ${sR + m.bicepR * 0.55} ${hipY + 6}
+                L ${sR - m.bicepR * 0.15} ${hipY + 5}
+                L ${sR - m.bicepR * 0.28} ${shoulderY + 34} Z`}
+            fill={`url(#arm-${uid})`}
+          />
+        </g>
+      )}
+      {pose === 'auction_idle' && view !== 'BACK' && (
         <g>
           {/* Left & Right Sculpted Sleeves */}
           <path
@@ -804,7 +1096,30 @@ export const CricketAthleteRig: React.FC<CricketAthleteRigProps> = ({
 
       {/* ==================== HEAD: MANDATORY MEME HELMET OR REALISTIC PORTRAIT ==================== */}
       <g>
-        {showHelmet ? (
+        {view === 'BACK' ? (
+          <g data-testid="head-back-view">
+            {/* Ears peeking from rear */}
+            <ellipse cx={cx - m.headHalfW - 1} cy={headY + 3} rx="2.8" ry="4.5" fill={skin.shadow} />
+            <ellipse cx={cx + m.headHalfW + 1} cy={headY + 3} rx="2.8" ry="4.5" fill={skin.shadow} />
+            {/* Rear neck/head base */}
+            <path
+              d={`M ${cx - m.headHalfW + 1} ${headY + 6}
+                  L ${cx + m.headHalfW - 1} ${headY + 6}
+                  L ${cx + m.headHalfW - 3} ${headY + 21}
+                  Q ${cx} ${headY + 24} ${cx - m.headHalfW + 3} ${headY + 21} Z`}
+              fill={skin.shadow}
+            />
+            {/* Clean rear hair or helmet dome */}
+            <path
+              d={`M ${cx - m.headHalfW - 0.8} ${headY + 11}
+                  C ${cx - m.headHalfW - 2.5} ${headY - m.headHalfH - 5}, ${cx + m.headHalfW + 2.5} ${headY - m.headHalfH - 5}, ${cx + m.headHalfW + 0.8} ${headY + 11}
+                  Q ${cx} ${headY + 17} ${cx - m.headHalfW - 0.8} ${headY + 11} Z`}
+              fill={showHelmet ? `url(#helm-${uid})` : hairColor}
+              stroke={showHelmet ? 'rgba(255,255,255,0.22)' : 'none'}
+              strokeWidth={showHelmet ? '0.9' : '0'}
+            />
+          </g>
+        ) : showHelmet ? (
           <g>
             {/* Neck base visible beneath helmet chin guard */}
             <path
@@ -982,6 +1297,24 @@ export const CricketAthleteRig: React.FC<CricketAthleteRigProps> = ({
               strokeLinecap="round"
               opacity="0.72"
             />
+            {/* Styling Salon Specs / Eyewear */}
+            {appearance?.specsStyle === 'aviator_shades' && (
+              <g fill="#0B0B0D" stroke="#F5B041" strokeWidth="0.8">
+                <ellipse cx={cx - 5.2} cy={headY + 2.2} rx="4.2" ry="2.8" />
+                <ellipse cx={cx + 5.2} cy={headY + 2.2} rx="4.2" ry="2.8" />
+                <line x1={cx - 1} y1={headY + 1.5} x2={cx + 1} y2={headY + 1.5} />
+              </g>
+            )}
+            {appearance?.specsStyle === 'sport_visor' && (
+              <rect x={cx - 10} y={headY - 0.5} width="20" height="4.8" rx="2" fill="#38BDF8" fillOpacity="0.78" stroke="#0F172A" strokeWidth="0.8" />
+            )}
+            {appearance?.specsStyle === 'classic_frames' && (
+              <g fill="none" stroke="#F8F6F0" strokeWidth="0.9">
+                <rect x={cx - 9} y={headY - 0.2} width="7.2" height="4.6" rx="1" />
+                <rect x={cx + 1.8} y={headY - 0.2} width="7.2" height="4.6" rx="1" />
+                <line x1={cx - 1.8} y1={headY + 1.8} x2={cx + 1.8} y2={headY + 1.8} />
+              </g>
+            )}
           </g>
         )}
       </g>

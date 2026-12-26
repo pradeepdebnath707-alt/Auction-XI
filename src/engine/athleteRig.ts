@@ -1,4 +1,9 @@
-import { OFFICIAL_IPL_FRANCHISES, Player } from './types';
+import {
+  CustomFranchiseConfig,
+  INDIAN_ARMY_NAVY_TRIBUTE_BADGE,
+  OFFICIAL_IPL_FRANCHISES,
+  Player,
+} from './types';
 
 export type PlayerSkinTone = 'fair' | 'medium_tan' | 'deep_dark';
 export type PlayerBodyBuild = 'lean' | 'athletic' | 'muscular';
@@ -17,7 +22,11 @@ export type AthletePose =
 export type AthleteVisualInput = Pick<
   Player,
   'id' | 'name' | 'previousTeam' | 'skinTone' | 'bodyBuild' | 'isMemePlayer'
->;
+> & {
+  currentTeamId?: string | null;
+  jerseyNumber?: number;
+  appearance?: Player['appearance'];
+};
 
 export interface SkinPalette {
   highlight: string;
@@ -49,6 +58,9 @@ export interface ResolvedAthleteKit {
   isWhiteKit: boolean;
   isMemeKit: boolean;
   hasMandatoryHelmet: boolean;
+  isCustomTribute?: boolean;
+  tributeBadge?: string;
+  customTeamName?: string;
   primary: string;
   primaryLight: string;
   primaryMid: string;
@@ -320,43 +332,59 @@ const KIT_SPECIALS: Record<string, Partial<ResolvedAthleteKit>> = {
   },
 };
 
-export function resolveAthleteKit(
-  player?: Partial<Pick<Player, 'previousTeam' | 'isMemePlayer'>> | null,
-  contextTeamCode?: string | null,
+const customFranchiseKitRegistry = new Map<string, CustomFranchiseConfig>();
+
+export function registerCustomFranchiseKit(
+  franchise: CustomFranchiseConfig | null | undefined,
+): void {
+  if (!franchise) return;
+  customFranchiseKitRegistry.set(franchise.id.toUpperCase(), franchise);
+  customFranchiseKitRegistry.set(franchise.shortCode.toUpperCase(), franchise);
+  customFranchiseKitRegistry.set(franchise.name.toUpperCase(), franchise);
+}
+
+export function clearCustomFranchiseKits(): void {
+  customFranchiseKitRegistry.clear();
+}
+
+export function findRegisteredCustomFranchise(
+  key?: string | null,
+): CustomFranchiseConfig | null {
+  if (!key) return null;
+  return customFranchiseKitRegistry.get(key.trim().toUpperCase()) ?? null;
+}
+
+function buildFranchiseKit(
+  code: string,
+  primaryRaw: string,
+  secondaryRaw: string,
+  opts?: {
+    hasMandatoryHelmet?: boolean;
+    isCustomTribute?: boolean;
+    tributeBadge?: string;
+    customTeamName?: string;
+  },
 ): ResolvedAthleteKit {
-  // Rule 1: ALL 77 Meme Lords players ALWAYS wear the all-black stealth uniform + mandatory helmet
-  if (player?.isMemePlayer === true) {
-    return MEME_LORDS_KIT;
-  }
-
-  // Rule 2: Use live match team code when provided; otherwise Auction Stage previousTeam
-  const rawTeam = contextTeamCode?.trim() || player?.previousTeam?.trim() || '';
-  if (!rawTeam) {
-    return WHITE_KIT_FALLBACK;
-  }
-
-  const normalized = rawTeam.toUpperCase();
-  const aliased = normalized === 'DEC' ? 'DCG' : normalized;
-  const matched = OFFICIAL_IPL_FRANCHISES.find(
-    (f) => f.shortCode.toUpperCase() === aliased || f.id.toUpperCase() === aliased,
-  );
-  if (!matched) {
-    return WHITE_KIT_FALLBACK;
-  }
-
-  const code = matched.shortCode.toUpperCase();
-  const special = KIT_SPECIALS[code];
-  const primary = special?.primary ?? matched.primaryHex;
-  const secondary = special?.secondary ?? matched.secondaryHex;
+  const upperCode = code.toUpperCase();
+  const special = opts?.isCustomTribute ? undefined : KIT_SPECIALS[upperCode];
+  const primary = special?.primary ?? primaryRaw;
+  const secondary = special?.secondary ?? secondaryRaw;
   const trouser = special?.trouser ?? adjustHex(primary, -34);
   const helmetShell = special?.helmetShell ?? adjustHex(primary, -28);
 
   return {
-    code,
-    chestLabel: code,
+    code: upperCode,
+    chestLabel: opts?.isCustomTribute && opts.customTeamName
+      ? opts.customTeamName.toUpperCase()
+      : upperCode,
     isWhiteKit: false,
     isMemeKit: false,
-    hasMandatoryHelmet: false,
+    hasMandatoryHelmet: Boolean(opts?.hasMandatoryHelmet),
+    isCustomTribute: Boolean(opts?.isCustomTribute),
+    tributeBadge: opts?.isCustomTribute
+      ? opts.tributeBadge ?? INDIAN_ARMY_NAVY_TRIBUTE_BADGE
+      : undefined,
+    customTeamName: opts?.customTeamName,
     primary,
     primaryLight: adjustHex(primary, 42),
     primaryMid: adjustHex(primary, 8),
@@ -371,7 +399,9 @@ export function resolveAthleteKit(
     shoeHighlight: '#FFFFFF',
     shoeAccent: special?.shoeAccent ?? secondary,
     shoeSole: '#12161E',
-    chestText: special?.chestText ?? (isLightColor(primary) ? '#0D1320' : '#FBE497'),
+    chestText:
+      special?.chestText ??
+      (isLightColor(primary) ? '#0D1320' : '#FBE497'),
     padColor: isLightColor(primary) ? '#F1F5F9' : adjustHex(primary, -12),
     padTrim: secondary,
     gloveColor: '#F8FAFC',
@@ -380,6 +410,110 @@ export function resolveAthleteKit(
     helmetVisor: adjustHex(helmetShell, -28),
     grilleColor: '#B8C2D1',
   };
+}
+
+function resolveTeamKey(
+  rawKey: string,
+  customOverride?: CustomFranchiseConfig | null,
+  hasMandatoryHelmet = false,
+): ResolvedAthleteKit | null {
+  const normalized = rawKey.trim().toUpperCase();
+  if (!normalized) return null;
+
+  // Check explicit custom override first
+  if (
+    customOverride &&
+    (customOverride.shortCode.toUpperCase() === normalized ||
+      customOverride.id.toUpperCase() === normalized ||
+      customOverride.name.toUpperCase() === normalized)
+  ) {
+    return buildFranchiseKit(
+      customOverride.shortCode,
+      customOverride.primaryHex,
+      customOverride.secondaryHex,
+      {
+        hasMandatoryHelmet,
+        isCustomTribute: true,
+        tributeBadge: customOverride.tributeBadge || INDIAN_ARMY_NAVY_TRIBUTE_BADGE,
+        customTeamName: customOverride.name,
+      },
+    );
+  }
+
+  // Check registered custom tribute franchises
+  const regCustom = findRegisteredCustomFranchise(normalized);
+  if (regCustom) {
+    return buildFranchiseKit(
+      regCustom.shortCode,
+      regCustom.primaryHex,
+      regCustom.secondaryHex,
+      {
+        hasMandatoryHelmet,
+        isCustomTribute: true,
+        tributeBadge: regCustom.tributeBadge || INDIAN_ARMY_NAVY_TRIBUTE_BADGE,
+        customTeamName: regCustom.name,
+      },
+    );
+  }
+
+  // Match official IPL franchises
+  const aliased = normalized === 'DEC' ? 'DCG' : normalized;
+  const matched = OFFICIAL_IPL_FRANCHISES.find(
+    (f) =>
+      f.shortCode.toUpperCase() === aliased ||
+      f.id.toUpperCase() === aliased ||
+      f.name.toUpperCase() === aliased,
+  );
+  if (!matched) return null;
+
+  return buildFranchiseKit(
+    matched.shortCode,
+    matched.primaryHex,
+    matched.secondaryHex,
+    { hasMandatoryHelmet },
+  );
+}
+
+export function resolveAthleteKit(
+  player?: Partial<
+    Pick<Player, 'previousTeam' | 'isMemePlayer' | 'currentTeamId'>
+  > | null,
+  contextTeamCode?: string | null,
+  customFranchiseOverride?: CustomFranchiseConfig | null,
+): ResolvedAthleteKit {
+  const isMeme = player?.isMemePlayer === true;
+
+  // Priority 1: Active/Purchased Franchise Override (applies to ALL players, including Meme Lords!)
+  // Meme Lords KEEP their helmet, recolored cleanly in the buying franchise's team colors.
+  const purchasedCode =
+    contextTeamCode?.trim() || player?.currentTeamId?.trim() || '';
+  if (purchasedCode) {
+    const resolvedPurchased = resolveTeamKey(
+      purchasedCode,
+      customFranchiseOverride,
+      isMeme,
+    );
+    if (resolvedPurchased) {
+      return resolvedPurchased;
+    }
+  }
+
+  // Priority 2: Unsold Meme Lords on the Auction Block wear the matte-black MEME LORDS helmeted kit
+  if (isMeme) {
+    return MEME_LORDS_KIT;
+  }
+
+  // Priority 3: Unsold real players wear their previousTeam kit
+  const prevTeam = player?.previousTeam?.trim() || '';
+  if (prevTeam) {
+    const resolvedPrev = resolveTeamKey(prevTeam, customFranchiseOverride, false);
+    if (resolvedPrev) {
+      return resolvedPrev;
+    }
+  }
+
+  // Priority 4: Unattached player wears crisp all-white cricket kit
+  return WHITE_KIT_FALLBACK;
 }
 
 export function stableAthleteHash(input: string): number {
@@ -642,18 +776,33 @@ export function drawCricketAthleteOnCanvas(
   ctx.closePath();
   ctx.fill();
 
-  // Bold Chest Wordmark (especially MEME LORDS!)
+  // Bold Chest Wordmark (Custom Tribute Team Name + INDIAN ARMY • NAVY badge, MEME LORDS, or Franchise Code)
   if (!isBackView) {
-    ctx.fillStyle = kit.chestText;
-    ctx.font = kit.isMemeKit
-      ? '900 10.5px "Space Grotesk", sans-serif'
-      : '800 13px "Space Grotesk", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(kit.chestLabel, 0, shoulderY + 38);
+    if (kit.isCustomTribute) {
+      const displayName = (kit.customTeamName || kit.chestLabel || kit.code).toUpperCase();
+      const fontSize = displayName.length > 14 ? 8.2 : displayName.length > 10 ? 9.5 : 11;
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = `900 ${fontSize}px "Space Grotesk", sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(displayName, 0, shoulderY + 34, build.chestHalf * 1.62);
+      // Small crisp tribute badge beneath custom team name
+      const badgeText = kit.tributeBadge || INDIAN_ARMY_NAVY_TRIBUTE_BADGE;
+      ctx.fillStyle = '#FBE497';
+      ctx.font = '800 4.6px "JetBrains Mono", monospace';
+      ctx.fillText(badgeText, 0, shoulderY + 45, build.chestHalf * 1.66);
+    } else {
+      ctx.fillStyle = kit.chestText;
+      ctx.font = kit.isMemeKit
+        ? '900 10.5px "Space Grotesk", sans-serif'
+        : '800 13px "Space Grotesk", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(kit.chestLabel, 0, shoulderY + 38);
+    }
   } else {
     // Jersey back number glint for bowlers/back-view athletes
-    ctx.fillStyle = kit.isMemeKit ? '#F5D26A' : 'rgba(255,255,255,0.85)';
+    ctx.fillStyle = kit.isMemeKit || kit.isCustomTribute ? '#F5D26A' : 'rgba(255,255,255,0.85)';
     ctx.font = '800 18px "JetBrains Mono", monospace';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';

@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Gavel,
   MapPin,
+  Plus,
   ShieldCheck,
   Sparkles,
   Wallet,
@@ -19,10 +20,13 @@ import {
   loadCuratedPlayers,
 } from '../engine/playerLoader';
 import { getPitchBadges, getPitchById } from '../engine/pitchDatabase';
+import { registerCustomFranchiseKit } from '../engine/athleteRig';
 import {
   ActiveRulesConfig,
+  CustomFranchiseConfig,
   DEFAULT_ACTIVE_RULES,
   EraPool,
+  INDIAN_ARMY_NAVY_TRIBUTE_BADGE,
   OFFICIAL_IPL_FRANCHISES,
   OfficialFranchise,
   PitchId,
@@ -35,6 +39,7 @@ import {
   yearsToEraPools,
 } from '../engine/types';
 import { soundEngine } from '../utils/soundEngine';
+import { CustomTeamModal, TributeNotificationModal } from './CustomTeamModal';
 import { TopHudBar } from './GameHudChrome';
 import { RulebookModal } from './RulebookModal';
 
@@ -88,6 +93,7 @@ export interface FranchiseSelectScreenProps {
     seasonEraId: SeasonEraPresetId,
     selectedYears: number[],
     activeRules: ActiveRulesConfig,
+    customFranchise?: CustomFranchiseConfig | null,
   ) => void;
 }
 
@@ -97,20 +103,38 @@ export const FranchiseSelectScreen: React.FC<FranchiseSelectScreenProps> = ({
   onBack,
   onConfirmAndEnterAuction,
 }) => {
-  const activeClubs = useMemo(
-    () =>
-      ACTIVE_FRANCHISE_CODES.map((code) =>
-        OFFICIAL_IPL_FRANCHISES.find((f) => f.shortCode === code),
-      ).filter((f): f is OfficialFranchise => Boolean(f)),
-    [],
+  const [customFranchise, setCustomFranchise] = useState<CustomFranchiseConfig | null>(
+    pendingConfig.customFranchise ?? null,
   );
+  const [customTeamModalOpen, setCustomTeamModalOpen] = useState(false);
+  const [tributePopupOpen, setTributePopupOpen] = useState(false);
+
+  const activeClubs = useMemo(() => {
+    const base = ACTIVE_FRANCHISE_CODES.map((code) =>
+      OFFICIAL_IPL_FRANCHISES.find((f) => f.shortCode === code),
+    ).filter((f): f is OfficialFranchise => Boolean(f));
+    if (customFranchise) {
+      base.push({
+        id: customFranchise.id,
+        name: customFranchise.name,
+        shortCode: customFranchise.shortCode,
+        homeFortress: 'Custom Fortress',
+        primaryHex: customFranchise.primaryHex,
+        secondaryHex: customFranchise.secondaryHex,
+        status: 'ACTIVE',
+        isCustomTribute: true,
+        tributeBadge: customFranchise.tributeBadge || INDIAN_ARMY_NAVY_TRIBUTE_BADGE,
+      });
+    }
+    return base;
+  }, [customFranchise]);
 
   const modeSpec = useMemo(() => resolveModeSpec(pendingConfig), [pendingConfig]);
 
   const allCuratedPlayers = useMemo(() => loadCuratedPlayers(), []);
   const memeCount = useMemo(() => getMemePlayers().length, []);
 
-  // Rulebook state synced to active mode (Impact Player & Power Surge removed)
+  // Rulebook state synced to active mode
   const [activeRules, setActiveRules] = useState<ActiveRulesConfig>(() =>
     normalizeActiveRules(
       pendingConfig.activeRules ?? DEFAULT_ACTIVE_RULES,
@@ -146,24 +170,26 @@ export const FranchiseSelectScreen: React.FC<FranchiseSelectScreenProps> = ({
       ).length,
     [selectedYears, allCuratedPlayers, activeEras],
   );
+  const customPlayerCount = activeRules.customPlayers?.length ?? 0;
   const matchingPoolCount = useMemo(() => {
     if (
       activeRules.memeLordsEnabled &&
       activeRules.memePoolType === 'ALL_MEME_BLITZ' &&
       pendingConfig.mode === 'BLITZ'
     ) {
-      return memeCount;
+      return memeCount + customPlayerCount;
     }
     if (activeRules.memeLordsEnabled && activeRules.memePoolType === 'MIXED') {
-      return realPoolCount + memeCount;
+      return realPoolCount + memeCount + customPlayerCount;
     }
-    return realPoolCount;
-  }, [activeRules, pendingConfig.mode, memeCount, realPoolCount]);
+    return realPoolCount + customPlayerCount;
+  }, [activeRules, pendingConfig.mode, memeCount, realPoolCount, customPlayerCount]);
   const activeRulesCount =
     (activeRules.impactPlayer ? 1 : 0) +
     (activeRules.bashBoost ? 1 : 0) +
     (activeRules.blazeOver ? 1 : 0) +
-    (activeRules.memeLordsEnabled ? 1 : 0);
+    (activeRules.memeLordsEnabled ? 1 : 0) +
+    (customPlayerCount > 0 ? 1 : 0);
 
   const toggleAllEras = () => {
     soundEngine.playButtonTouch();
@@ -193,7 +219,11 @@ export const FranchiseSelectScreen: React.FC<FranchiseSelectScreenProps> = ({
   const [confirmedFranchiseId, setConfirmedFranchiseId] = useState<string | null>(null);
   const dragStartXRef = useRef<number | null>(null);
 
-  const focusedClub = activeClubs[focusedIndex] ?? activeClubs[0];
+  // Carousel viewport includes all active clubs PLUS the "+ CREATE YOUR TEAM" sentinel at the end
+  const totalSlots = activeClubs.length + 1;
+  const createSlotIndex = activeClubs.length;
+
+  const focusedClub = activeClubs[focusedIndex] ?? null;
   const selectedClub =
     activeClubs.find((f) => f.id === selectedFranchiseId) ?? null;
   const confirmedClub =
@@ -201,7 +231,7 @@ export const FranchiseSelectScreen: React.FC<FranchiseSelectScreenProps> = ({
 
   const shiftFocus = (delta: number) => {
     soundEngine.playCardSlide();
-    setFocusedIndex((prev) => (prev + delta + activeClubs.length) % activeClubs.length);
+    setFocusedIndex((prev) => (prev + delta + totalSlots) % totalSlots);
   };
 
   const handleCardClick = (club: OfficialFranchise, idx: number) => {
@@ -211,6 +241,25 @@ export const FranchiseSelectScreen: React.FC<FranchiseSelectScreenProps> = ({
     if (confirmedFranchiseId && confirmedFranchiseId !== club.id) {
       setConfirmedFranchiseId(null);
     }
+  };
+
+  const handleOpenCreateTeam = () => {
+    soundEngine.playButtonTouch();
+    setFocusedIndex(createSlotIndex);
+    setCustomTeamModalOpen(true);
+  };
+
+  const handleConfirmCustomTeam = (created: CustomFranchiseConfig) => {
+    registerCustomFranchiseKit(created);
+    setCustomFranchise(created);
+    setCustomTeamModalOpen(false);
+    setSelectedFranchiseId(created.id);
+    setConfirmedFranchiseId(created.id);
+    // Focus newly appended custom club card
+    setFocusedIndex(
+      customFranchise ? activeClubs.length - 1 : activeClubs.length,
+    );
+    setTributePopupOpen(true);
   };
 
   const handleConfirmFranchise = () => {
@@ -223,12 +272,20 @@ export const FranchiseSelectScreen: React.FC<FranchiseSelectScreenProps> = ({
   const handleEnterAuction = () => {
     if (!confirmedClub) return;
     soundEngine.playScreenSlide();
+    const activeCustom =
+      confirmedClub.isCustomTribute && customFranchise
+        ? customFranchise
+        : null;
+    if (activeCustom) {
+      registerCustomFranchiseKit(activeCustom);
+    }
     onConfirmAndEnterAuction(
       confirmedClub,
       activeEras,
       selectedEraPresetId,
       selectedYears,
       normalizeActiveRules(activeRules, pendingConfig.mode),
+      activeCustom,
     );
   };
 
@@ -247,9 +304,9 @@ export const FranchiseSelectScreen: React.FC<FranchiseSelectScreenProps> = ({
 
   const getRelativeOffset = (idx: number): number => {
     let diff = idx - focusedIndex;
-    const half = Math.floor(activeClubs.length / 2);
-    if (diff > half) diff -= activeClubs.length;
-    if (diff < -half) diff += activeClubs.length;
+    const half = Math.floor(totalSlots / 2);
+    if (diff > half) diff -= totalSlots;
+    if (diff < -half) diff += totalSlots;
     return diff;
   };
 
@@ -597,6 +654,55 @@ export const FranchiseSelectScreen: React.FC<FranchiseSelectScreenProps> = ({
               </button>
             );
           })}
+
+          {/* "+ CREATE YOUR TEAM" Card at End of Carousel Slider */}
+          {(() => {
+            const offset = getRelativeOffset(createSlotIndex);
+            const absOff = Math.abs(offset);
+            if (absOff > 2) return null;
+            const isFocused = offset === 0;
+            const translateX = offset * 278;
+            const translateZ = isFocused ? 50 : -absOff * 70;
+            const rotateY = offset === 0 ? 0 : offset > 0 ? -16 : 16;
+            const scale = isFocused ? 1.0 : absOff === 1 ? 0.82 : 0.68;
+            const opacity = isFocused ? 1 : absOff === 1 ? 0.92 : 0.65;
+            return (
+              <button
+                key="create-your-team-card"
+                type="button"
+                data-create-team-card="true"
+                onClick={handleOpenCreateTeam}
+                className={`absolute w-[228px] sm:w-[264px] h-[168px] sm:h-[208px] [@media(max-height:500px)]:h-[168px] rounded-2xl border-2 border-dashed p-3 sm:p-4 text-left flex flex-col items-center justify-center gap-2 transition-all duration-300 cursor-pointer overflow-hidden ${
+                  isFocused
+                    ? 'border-[#D4AF37] shadow-[0_0_32px_rgba(212,175,55,0.4)]'
+                    : 'border-[#D4AF37]/55 shadow-[0_14px_30px_rgba(2,4,14,0.82)]'
+                }`}
+                style={{
+                  transform: `translateX(${translateX}px) translateZ(${translateZ}px) rotateY(${rotateY}deg) scale(${scale})`,
+                  opacity,
+                  filter: isFocused ? 'none' : absOff === 1 ? 'brightness(0.8)' : 'brightness(0.55)',
+                  zIndex: 20 - absOff,
+                  background:
+                    'linear-gradient(155deg, rgba(11,31,58,0.92) 0%, rgba(16,24,36,0.95) 52%, rgba(47,93,58,0.88) 100%)',
+                }}
+              >
+                <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-[#D4AF37]/80 bg-[#0B1F3A]/85 text-[#FBE497] shadow-lg">
+                  <Plus className="h-6 w-6" />
+                </div>
+                <div className="text-center">
+                  <div className="font-display text-base sm:text-lg font-extrabold uppercase tracking-wider text-white">
+                    + Create Your Team
+                  </div>
+                  <div className="mt-0.5 font-mono-num text-[9px] font-extrabold uppercase tracking-wider text-[#F5D26A]">
+                    {INDIAN_ARMY_NAVY_TRIBUTE_BADGE}
+                  </div>
+                  <p className="mt-1 text-[10px] text-slate-300">
+                    Navy &amp; Army Green default · editable colors
+                  </p>
+                </div>
+              </button>
+            );
+          })()}
         </div>
 
         <button
@@ -636,6 +742,14 @@ export const FranchiseSelectScreen: React.FC<FranchiseSelectScreenProps> = ({
                 </button>
               );
             })}
+            <button
+              type="button"
+              data-create-team-chip="true"
+              onClick={handleOpenCreateTeam}
+              className="rounded-lg border border-dashed border-[#D4AF37]/75 bg-[#0B1F3A]/75 px-2 py-1 text-[9.5px] sm:text-[10px] font-extrabold uppercase text-[#FBE497] hover:border-[#F5D26A] hover:bg-[#2F5D3A]/60 whitespace-nowrap shrink-0 transition"
+            >
+              + CREATE YOUR TEAM
+            </button>
           </div>
 
           {/* 2-Step Confirmation Action Bar */}
@@ -681,7 +795,7 @@ export const FranchiseSelectScreen: React.FC<FranchiseSelectScreenProps> = ({
         </div>
         {!confirmedClub && (
           <div className="mx-auto max-w-[1280px] text-right mt-1 text-[10px] font-semibold text-slate-400 [@media(max-height:500px)]:hidden">
-            Active club focus: {focusedClub.name} — tap any card and confirm to unlock Enter Auction.
+            Active focus: {focusedClub ? focusedClub.name : '+ Create Your Team'} — tap any card and confirm to unlock Enter Auction.
           </div>
         )}
       </footer>
@@ -692,6 +806,22 @@ export const FranchiseSelectScreen: React.FC<FranchiseSelectScreenProps> = ({
         mode={pendingConfig.mode}
         activeRules={activeRules}
         onChangeRules={setActiveRules}
+      />
+
+      <CustomTeamModal
+        open={customTeamModalOpen}
+        onClose={() => setCustomTeamModalOpen(false)}
+        initialFranchise={customFranchise}
+        onConfirmTeam={handleConfirmCustomTeam}
+      />
+
+      <TributeNotificationModal
+        open={tributePopupOpen && Boolean(customFranchise)}
+        franchiseName={customFranchise?.name ?? 'Custom Team'}
+        shortCode={customFranchise?.shortCode ?? 'IND'}
+        primaryHex={customFranchise?.primaryHex ?? '#0B1F3A'}
+        secondaryHex={customFranchise?.secondaryHex ?? '#2F5D3A'}
+        onAcknowledge={() => setTributePopupOpen(false)}
       />
     </main>
   );

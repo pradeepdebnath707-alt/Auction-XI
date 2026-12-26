@@ -367,8 +367,11 @@ export function buildOrUpdateLegacyVault(
 
 export interface LegacyVaultView {
   scope: 'SEASON' | 'ALL_TIME';
+  hasRecords: boolean;
+  seasonsArchivedCount: number;
   mostRuns: LegacyPlayerTotals | null;
   mostWickets: LegacyPlayerTotals | null;
+  bestEconomy: LegacyPlayerTotals | null;
   bestAllRounderMvp: LegacyPlayerTotals | null;
   mostMatches: LegacyPlayerTotals | null;
   bestBattingPair: LegacyPairTotals | null;
@@ -376,26 +379,43 @@ export interface LegacyVaultView {
   bestPacePair: LegacyPairTotals | null;
   topBatters: LegacyPlayerTotals[];
   topBowlers: LegacyPlayerTotals[];
+  leaderboardByRuns: LegacyPlayerTotals[];
+  leaderboardByWickets: LegacyPlayerTotals[];
+  leaderboardByEconomy: LegacyPlayerTotals[];
+  leaderboardByMvp: LegacyPlayerTotals[];
 }
 
 export function computeLegacyVaultView(
   vault: FranchiseLegacyVault,
   scope: 'SEASON' | 'ALL_TIME',
 ): LegacyVaultView {
-  const useAllTime = scope === 'ALL_TIME' && Object.keys(vault.allTimePlayers).length > 0;
-  const playersMap = useAllTime ? vault.allTimePlayers : vault.currentSeasonPlayers;
-  const pairsMap = useAllTime ? vault.allTimePairs : vault.currentSeasonPairs;
+  // Strict data separation: ALL_TIME never silently falls back to unarchived current-season data.
+  const isAllTime = scope === 'ALL_TIME';
+  const playersMap = isAllTime ? vault.allTimePlayers : vault.currentSeasonPlayers;
+  const pairsMap = isAllTime ? vault.allTimePairs : vault.currentSeasonPairs;
 
   const players = Object.values(playersMap);
   const pairs = Object.values(pairsMap);
 
-  const byRuns = [...players].sort((a, b) => b.runs - a.runs);
+  const byRuns = [...players].sort(
+    (a, b) => b.runs - a.runs || b.mvpPoints - a.mvpPoints,
+  );
   const byWkts = [...players].sort((a, b) => {
     if (b.wickets !== a.wickets) return b.wickets - a.wickets;
     return a.runsConceded - b.runsConceded;
   });
+  const byEcon = [...players]
+    .filter((p) => p.ballsBowled >= 6)
+    .sort((a, b) => {
+      const econA = (a.runsConceded / a.ballsBowled) * 6;
+      const econB = (b.runsConceded / b.ballsBowled) * 6;
+      if (Math.abs(econA - econB) > 0.0001) return econA - econB;
+      return b.wickets - a.wickets;
+    });
   const byMvp = [...players].sort((a, b) => b.mvpPoints - a.mvpPoints);
-  const byMatches = [...players].sort((a, b) => b.matches - a.matches || b.mvpPoints - a.mvpPoints);
+  const byMatches = [...players].sort(
+    (a, b) => b.matches - a.matches || b.mvpPoints - a.mvpPoints,
+  );
 
   const bestBattingPair =
     pairs
@@ -417,8 +437,11 @@ export function computeLegacyVaultView(
 
   return {
     scope,
+    hasRecords: players.length > 0,
+    seasonsArchivedCount: vault.seasonsTracked.length,
     mostRuns: byRuns[0]?.runs > 0 ? byRuns[0] : null,
     mostWickets: byWkts[0]?.wickets > 0 ? byWkts[0] : null,
+    bestEconomy: byEcon[0] ?? null,
     bestAllRounderMvp: byMvp[0] ?? null,
     mostMatches: byMatches[0] ?? null,
     bestBattingPair,
@@ -426,6 +449,10 @@ export function computeLegacyVaultView(
     bestPacePair,
     topBatters: byRuns.slice(0, 5),
     topBowlers: byWkts.slice(0, 5),
+    leaderboardByRuns: byRuns.filter((p) => p.runs > 0 || p.balls > 0),
+    leaderboardByWickets: byWkts.filter((p) => p.wickets > 0 || p.ballsBowled > 0),
+    leaderboardByEconomy: byEcon,
+    leaderboardByMvp: byMvp,
   };
 }
 

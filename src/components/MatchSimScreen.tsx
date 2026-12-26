@@ -3835,37 +3835,37 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
       <div className="relative z-30 shrink-0 px-2 sm:px-5 pb-[24px]">
         <div
           aria-label="Bottom Broadcast Score Strip"
-          className="mx-auto flex h-[34px] max-w-[1280px] flex-nowrap items-center justify-between gap-2 rounded-t-xl border-t border-x border-blue-400/30 bg-[#070B18]/94 px-3 font-mono-num text-[10px] sm:text-[11px] font-bold text-white shadow-[0_-6px_22px_rgba(2,4,14,0.85)] overflow-hidden"
+          className="mx-auto flex h-[34px] max-w-[1280px] flex-nowrap items-center justify-between gap-2 rounded-t-xl border-t border-x border-blue-400/25 bg-[#070B18]/94 px-3 font-mono-num tabular-nums text-[10px] sm:text-[11px] font-bold text-white shadow-[0_-6px_22px_rgba(2,4,14,0.85)] overflow-hidden"
         >
           <div className="flex items-center gap-2 whitespace-nowrap shrink-0">
-            <span className="font-extrabold text-[#FDE047]">
-              {inningsNum === 1
-                ? `${battingTeam.shortCode} ${activeInnings.runs}-${activeInnings.wickets}`
-                : `${firstBattingTeam.shortCode} ${innings1.runs}-${innings1.wickets}`}
+            <span className="font-extrabold text-[#FDE047] tabular-nums">
+              {activeInnings.runs}/{activeInnings.wickets}
             </span>
-            <span className="text-slate-400">vs</span>
-            <span className="font-extrabold text-[#00E5FF]">
-              {inningsNum === 1
-                ? `${bowlingTeam.shortCode} 0-0`
-                : `${secondBattingTeam.shortCode} ${(innings2 ?? activeInnings).runs}-${(innings2 ?? activeInnings).wickets}`}
+            <span className="text-slate-500">·</span>
+            <span className="text-slate-200 tabular-nums">
+              {formatOvers(activeInnings.ballsBowled)}/{activeInnings.maxOvers} Ov
             </span>
-            <span className="text-slate-500">|</span>
-            <span className="text-slate-200">
-              {formatOvers(activeInnings.ballsBowled)} ({activeInnings.maxOvers})
-            </span>
+            {target !== null && (
+              <>
+                <span className="text-slate-500">·</span>
+                <span className="text-amber-300 tabular-nums">
+                  Need {Math.max(0, target - activeInnings.runs)}
+                </span>
+              </>
+            )}
           </div>
 
-          <div className="flex items-center gap-2 sm:gap-3 truncate">
+          <div className="flex items-center gap-2 sm:gap-3 truncate tabular-nums">
             <span className="truncate text-[#FDE047]">
               {striker ? `${striker.name}* ${striker.runs} (${striker.balls})` : 'BAT1* 0 (0)'}
             </span>
-            <span className="hidden sm:inline text-slate-500">|</span>
+            <span className="hidden sm:inline text-slate-500">·</span>
             <span className="hidden sm:inline truncate text-slate-200">
               {nonStriker ? `${nonStriker.name} ${nonStriker.runs} (${nonStriker.balls})` : 'BAT2 0 (0)'}
             </span>
           </div>
 
-          <div className="flex items-center gap-1.5 whitespace-nowrap shrink-0">
+          <div className="flex items-center gap-1.5 whitespace-nowrap shrink-0 tabular-nums">
             <span
               data-h2h-badge="true"
               className="hidden sm:inline-flex items-center rounded-md border border-[#F5B82E]/35 bg-[#F5B82E]/10 px-1.5 py-0.5 text-[9px] lg:text-[9.5px] font-bold text-[#FDE047] whitespace-nowrap"
@@ -3880,7 +3880,7 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
                 ? ` · ${franchiseSeasonH2H.label}`
                 : ''}
             </span>
-            <span className="text-slate-500 hidden md:inline">|</span>
+            <span className="text-slate-500 hidden md:inline">·</span>
             <span className="font-extrabold text-[#00E5FF]">
               {target !== null ? `REQ RR ${rrr}` : `CRR ${crr}`}
             </span>

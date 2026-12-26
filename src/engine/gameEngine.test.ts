@@ -4,6 +4,41 @@ import { matchSfx } from '../utils/matchSfx';
 import { soundEngine } from '../utils/soundEngine';
 import { resolvePlayerKitColors } from '../components/AuctionPlayerCharacter';
 import {
+  DEV_MODE_PASSCODE,
+  DYNASTY_MAX_SEASONS,
+  applyStylingSalonCustomization,
+  computePitchTacticalPreview,
+  createInitialCareerDynastyState,
+  createMentorshipPairing,
+  createRookieSchoolPlayer,
+  executeOffBooksSwap,
+  getRetirementForecasts,
+  processEndOfSeasonBoardAndLifecycle,
+  unlockOrInstallModularPitch,
+  upgradeCoachSlot,
+  upgradeMedicalFacility,
+  upgradeScoutingNetwork,
+  upgradeStadiumTier,
+} from './careerDynastyEngine';
+import {
+  CUSTOM_JERSEY_NUMBER_COST_CR,
+  CUSTOM_SWATCH_OVERRIDE_COST_CR,
+  JERSEY_COLLARS,
+  JERSEY_COLOR_PALETTES,
+  JERSEY_FONTS,
+  JERSEY_MATERIALS,
+  JERSEY_STYLES,
+  JERSEY_TRIMS,
+  PRESTIGE_GOLD_FOIL_COST_CR,
+  assignCustomJerseyNumber,
+  createDefaultJerseyKit,
+  ensureSquadJerseyNumbers,
+  purchaseOrEquipJerseyStyle,
+  purchaseOrEquipUpgrade,
+  togglePrestigeGoldFoil,
+  unlockOrUpdateCustomSwatches,
+} from './jerseyStudioEngine';
+import {
   addCr,
   assignAllBotCaptains,
   autoSelectCaptain,
@@ -407,10 +442,13 @@ test('botAllowance explicitly controls number of AI franchises', () => {
 });
 
 test('bid increments and hard purse/overseas locks enforce constraints', () => {
-  assert.equal(getBidIncrement(0.5), 0.1);
-  assert.equal(getBidIncrement(2.0), 0.25);
-  assert.equal(getBidIncrement(5.5), 0.5);
-  assert.equal(getNextBidAmount(2.0, 'team_host'), 2.25);
+  assert.equal(getBidIncrement(0.5), 0.75);
+  assert.equal(getBidIncrement(2.0), 0.75);
+  assert.equal(getBidIncrement(4.99), 0.75);
+  assert.equal(getBidIncrement(5.0), 1.25);
+  assert.equal(getBidIncrement(5.5), 1.25);
+  assert.equal(getNextBidAmount(2.0, 'team_host'), 2.75);
+  assert.equal(getNextBidAmount(5.0, 'team_host'), 6.25);
 
   const mode = GAME_MODES.BLITZ;
   const players = getBasePlayers();
@@ -1240,10 +1278,10 @@ test('Integer Lakhs math avoids floating-point drift across increments and purse
   assert.equal(fromLakhs(30), 0.3);
   assert.equal(addCr(0.1, 0.2), 0.3);
   assert.equal(subCr(20, 0.3), 19.7);
-  assert.equal(getNextBidAmount(0.2, 'team_host'), 0.3);
-  assert.equal(getNextBidAmount(0.9, 'team_host'), 1.0);
-  assert.equal(getNextBidAmount(4.75, 'team_host'), 5.0);
-  assert.equal(getNextBidAmount(5.0, 'team_host'), 5.5);
+  assert.equal(getNextBidAmount(0.2, 'team_host'), 0.95);
+  assert.equal(getNextBidAmount(0.9, 'team_host'), 1.65);
+  assert.equal(getNextBidAmount(4.75, 'team_host'), 5.5);
+  assert.equal(getNextBidAmount(5.0, 'team_host'), 6.25);
 });
 
 test('Fixed Impact Sub allows replacing 3-over bowlers and dismissed batters, enforces WK-for-WK & 1-per-match, and preserves maxWickets', () => {
@@ -4880,6 +4918,15 @@ test('6-Systems #3-#6: Legacy Vault, Living OVR ±7 clamp, Captaincy Chemistry &
     'Bench player with 0 appearances should receive BENCH_RUST penalty',
   );
 
+  // Strict data separation: unarchived live season must NOT leak into ALL_TIME 50-Year Legacy
+  const vaultLiveOnly = buildOrUpdateLegacyVault(null, updatedUser, fixtures, 1, false);
+  const liveSeasonView = computeLegacyVaultView(vaultLiveOnly, 'SEASON');
+  const liveAllTimeView = computeLegacyVaultView(vaultLiveOnly, 'ALL_TIME');
+  assert.equal(liveSeasonView.hasRecords, true);
+  assert.equal(liveAllTimeView.hasRecords, false, 'ALL_TIME must stay empty before Year 1 is archived');
+  assert.equal(liveAllTimeView.mostRuns, null);
+  assert.ok(liveSeasonView.leaderboardByRuns.length > 0, 'Leaderboard drill-down array must be populated');
+
   // Legacy Vault accumulation & Current Season vs All-Time toggle
   const vaultY1 = buildOrUpdateLegacyVault(null, updatedUser, fixtures, 1, true);
   const vaultY2 = buildOrUpdateLegacyVault(vaultY1, updatedUser, [mockFixture], 2, true);
@@ -4890,6 +4937,7 @@ test('6-Systems #3-#6: Legacy Vault, Living OVR ±7 clamp, Captaincy Chemistry &
   assert.equal(seasonView.mostRuns?.runs, 112);
   assert.equal(allTimeView.mostRuns?.runs, 336);
   assert.ok(allTimeView.bestBattingPair, 'Expected best batting pair tracked');
+  assert.ok(allTimeView.leaderboardByWickets.length > 0, 'Expected wicket leaderboard populated');
 });
 
 test('Rulebook & Meme Lords Engine: 77 players, pool modes, Microsoft King +12% toss luck, Bash Boost & Save Slot 1 persistence', async () => {
@@ -5191,14 +5239,29 @@ test('all 448 players carry valid visual metadata and kit resolver maps franchis
   assert.equal(whiteUnknown.isWhiteKit, true);
 });
 
-test('unified athleteRig enforces matte-black MEME LORDS kit + helmet for all 77 Meme players and switches real player kits between Auction and Live Match', async () => {
-  const { resolveAthleteKit, MEME_LORDS_KIT, BUILD_METRICS } = await import('./athleteRig');
+test('unified athleteRig enforces matte-black MEME LORDS kit before purchase and overrides ALL players (incl. Meme Lords keeping team-colored helmet) after purchase', async () => {
+  const {
+    resolveAthleteKit,
+    MEME_LORDS_KIT,
+    BUILD_METRICS,
+    registerCustomFranchiseKit,
+    clearCustomFranchiseKits,
+  } = await import('./athleteRig');
   const { getMemePlayers } = await import('./memePlayers');
+  const { releasePlayerFromSquad } = await import('./careerEngine');
+  const {
+    DEFAULT_TRIBUTE_PRIMARY_HEX,
+    DEFAULT_TRIBUTE_SECONDARY_HEX,
+    INDIAN_ARMY_NAVY_TRIBUTE_BADGE,
+    INDIAN_ARMY_NAVY_TRIBUTE_MESSAGE,
+  } = await import('./types');
+
+  clearCustomFranchiseKits();
 
   const memes = getMemePlayers();
   assert.equal(memes.length, 77);
   for (const m of memes) {
-    // Auction Stage (no live team override)
+    // Auction Stage (unsold, no currentTeamId / live team override) -> matte-black MEME LORDS
     const auctionKit = resolveAthleteKit(m);
     assert.equal(auctionKit.isMemeKit, true);
     assert.equal(auctionKit.hasMandatoryHelmet, true);
@@ -5206,15 +5269,24 @@ test('unified athleteRig enforces matte-black MEME LORDS kit + helmet for all 77
     assert.equal(auctionKit.primary, '#0D0F12');
     assert.equal(auctionKit.chestLabel, 'MEME LORDS');
 
-    // Live Match override (must STILL stay all-black MEME LORDS + mandatory helmet!)
-    const matchKit = resolveAthleteKit(m, 'SRH');
-    assert.equal(matchKit.isMemeKit, true);
+    // Purchased by CSK -> jersey switches to CSK Yellow AND helmet stays ON in CSK colors!
+    const cskKit = resolveAthleteKit({ ...m, currentTeamId: 'CSK' });
+    assert.equal(cskKit.isMemeKit, false);
+    assert.equal(cskKit.code, 'CSK');
+    assert.equal(cskKit.primary, '#FDB913');
+    assert.equal(cskKit.hasMandatoryHelmet, true);
+    assert.notEqual(cskKit.helmetShell, MEME_LORDS_KIT.helmetShell);
+
+    // Live Match override (KKR) -> KKR Purple & Gold with helmet in KKR colors!
+    const matchKit = resolveAthleteKit(m, 'KKR');
+    assert.equal(matchKit.isMemeKit, false);
+    assert.equal(matchKit.code, 'KKR');
+    assert.equal(matchKit.primary, '#3A225D');
     assert.equal(matchKit.hasMandatoryHelmet, true);
-    assert.equal(matchKit.primary, '#0D0F12');
-    assert.equal(matchKit.chestLabel, 'MEME LORDS');
+    assert.notEqual(matchKit.helmetShell, MEME_LORDS_KIT.helmetShell);
   }
 
-  // Real player: previousTeam on Auction Stage -> switches to current franchise in Live Match
+  // Real player: previousTeam on Auction Stage -> switches to current franchise when bought
   const realPlayer = { previousTeam: 'MI', isMemePlayer: false };
   const auctionReal = resolveAthleteKit(realPlayer);
   assert.equal(auctionReal.code, 'MI');
@@ -5230,6 +5302,57 @@ test('unified athleteRig enforces matte-black MEME LORDS kit + helmet for all 77
   assert.equal(whiteReal.isWhiteKit, true);
   assert.equal(whiteReal.chestLabel, 'CRICKET');
 
+  // Release clears currentTeamId so Meme Lord reverts to matte-black auction kit
+  const sampleMeme = { ...memes[0], currentTeamId: 'CSK' };
+  const mockFranchises = createInitialFranchises(makeBlitzTestConfig());
+  mockFranchises[0] = {
+    ...mockFranchises[0],
+    shortCode: 'CSK',
+    squad: [
+      { player: sampleMeme, boughtPriceCr: 2 },
+      { player: { ...memes[1], currentTeamId: 'CSK' }, boughtPriceCr: 1 },
+      { player: { ...memes[2], currentTeamId: 'CSK' }, boughtPriceCr: 1 },
+    ],
+  };
+  const releasedRes = releasePlayerFromSquad(mockFranchises, mockFranchises[0].id, sampleMeme.id);
+  assert.equal(releasedRes.error, null);
+  assert.equal(releasedRes.releasedPlayer?.currentTeamId, null);
+  assert.equal(resolveAthleteKit(releasedRes.releasedPlayer).isMemeKit, true);
+
+  // Custom Indian Army & Navy tribute franchise kit (default + editable colors)
+  assert.equal(DEFAULT_TRIBUTE_PRIMARY_HEX, '#0B1F3A');
+  assert.equal(DEFAULT_TRIBUTE_SECONDARY_HEX, '#2F5D3A');
+  assert.equal(INDIAN_ARMY_NAVY_TRIBUTE_BADGE, 'INDIAN ARMY • NAVY');
+  assert.equal(
+    INDIAN_ARMY_NAVY_TRIBUTE_MESSAGE,
+    'Jai Hind! This custom franchise honors the bravery and dedication of the Indian Army & Indian Navy.',
+  );
+
+  const customClub = {
+    id: 'custom_royal_tigers',
+    name: 'Royal Tigers',
+    shortCode: 'RTG',
+    primaryHex: '#0B1F3A',
+    secondaryHex: '#2F5D3A',
+    isCustomTribute: true as const,
+    tributeBadge: INDIAN_ARMY_NAVY_TRIBUTE_BADGE,
+  };
+  registerCustomFranchiseKit(customClub);
+  const customMemeKit = resolveAthleteKit(memes[0], 'RTG');
+  assert.equal(customMemeKit.isCustomTribute, true);
+  assert.equal(customMemeKit.customTeamName, 'Royal Tigers');
+  assert.equal(customMemeKit.tributeBadge, 'INDIAN ARMY • NAVY');
+  assert.equal(customMemeKit.primary, '#0B1F3A');
+  assert.equal(customMemeKit.secondary, '#2F5D3A');
+  assert.equal(customMemeKit.hasMandatoryHelmet, true);
+
+  // Editable color override works cleanly
+  const editedCustom = { ...customClub, primaryHex: '#1D4ED8', secondaryHex: '#16A34A' };
+  const editedKit = resolveAthleteKit(realPlayer, 'RTG', editedCustom);
+  assert.equal(editedKit.primary, '#1D4ED8');
+  assert.equal(editedKit.secondary, '#16A34A');
+  assert.equal(editedKit.tributeBadge, 'INDIAN ARMY • NAVY');
+
   // Verify 7.5-head athletic proportions (crown→cleat ≈ 304, head height = 2 * headHalfH)
   for (const build of ['lean', 'athletic', 'muscular'] as const) {
     const heads = 304 / (BUILD_METRICS[build].headHalfH * 2);
@@ -5237,9 +5360,361 @@ test('unified athleteRig enforces matte-black MEME LORDS kit + helmet for all 77
   }
   assert.ok(BUILD_METRICS.muscular.shoulderHalf > BUILD_METRICS.athletic.shoulderHalf);
   assert.ok(BUILD_METRICS.athletic.shoulderHalf > BUILD_METRICS.lean.shoulderHalf);
+  clearCustomFranchiseKits();
 });
 
+test('4-part update: custom user players inject across ALL modes with randomized Class S–D stats and custom ground sliders scope strictly to home matches & persist in Save Slot 1', async () => {
+  const { createCustomUserPlayer, deriveShortCodeFromTeamName } = await import('./customPlayerFactory');
+  const { buildCustomGroundPitch } = await import('./pitchDatabase');
+  const { INDIAN_ARMY_NAVY_TRIBUTE_BADGE } = await import('./types');
 
+  // Multiple custom players across deterministic rolls covering Class S through Class D
+  const seq = [0.01, 0.22, 0.45, 0.65, 0.95];
+  const created = seq.map((val, idx) =>
+    createCustomUserPlayer(`Hero ${idx + 1}`, () => val),
+  );
+  assert.equal(created.length, 5);
+  assert.deepEqual(
+    created.map((p) => p.customClassLabel),
+    ['S', 'A', 'B', 'C', 'D'],
+  );
+  assert.ok(created[4].ovr! >= 56 && created[4].ovr! <= 65);
+  assert.equal(getPlayerRankProfile(created[4]).ovr, created[4].ovr);
+  assert.ok(created.every((p) => p.isCustomUserPlayer === true && Boolean(p.abilityTag)));
 
+  // Short code derivation for custom team creator
+  assert.equal(deriveShortCodeFromTeamName('Royal Tigers'), 'RTI');
+  assert.equal(deriveShortCodeFromTeamName('Pune Falcons'), 'PFA');
 
+  // Custom players inject even when Meme Lords Mode is OFF
+  const cfgNoMeme: RoomConfig = {
+    ...makeBlitzTestConfig(),
+    activeRules: {
+      impactPlayer: true,
+      bashBoost: false,
+      blazeOver: false,
+      memeLordsEnabled: false,
+      memePoolType: 'MIXED',
+      customPlayers: created,
+    },
+  };
+  const setWisePool = buildSetWiseAuctionPool(cfgNoMeme, () => 0.4);
+  for (const cp of created) {
+    assert.ok(
+      setWisePool.some((p) => p.id === cp.id),
+      `Expected custom player ${cp.name} in normal pool with Meme Lords OFF`,
+    );
+  }
 
+  // Custom players ALSO inject inside ALL_MEME_BLITZ mode
+  const cfgAllMeme: RoomConfig = {
+    ...makeBlitzTestConfig(),
+    activeRules: {
+      impactPlayer: true,
+      bashBoost: false,
+      blazeOver: false,
+      memeLordsEnabled: true,
+      memePoolType: 'ALL_MEME_BLITZ',
+      customPlayers: [created[0]],
+    },
+  };
+  const memePool = buildSetWiseAuctionPool(cfgAllMeme, () => 0.4);
+  assert.equal(memePool.length, 78);
+  assert.ok(memePool.some((p) => p.id === created[0].id));
+
+  // Custom Home Ground pitch sliders convert cleanly and apply ONLY to user home fixtures
+  const customGround = {
+    name: 'Jai Hind Dome',
+    spinPct: 92,
+    pacePct: 35,
+    battingPct: 48,
+  };
+  const customPitch = buildCustomGroundPitch(customGround);
+  assert.equal(customPitch.id, 'custom_home');
+  assert.equal(customPitch.isCustomGround, true);
+  assert.equal(customPitch.spinTurn, 92);
+  assert.equal(customPitch.paceBounce, 35);
+  assert.equal(customPitch.battingFlatness, 48);
+  assert.ok(customPitch.spinMultiplier > customPitch.paceMultiplier);
+  assert.equal(customPitch.pitchType, 'BOWLER_FRIENDLY');
+
+  const customClub = {
+    id: 'custom_pune_falcons',
+    name: 'Pune Falcons',
+    shortCode: 'PFL',
+    primaryHex: '#0B1F3A',
+    secondaryHex: '#2F5D3A',
+    isCustomTribute: true as const,
+    tributeBadge: INDIAN_ARMY_NAVY_TRIBUTE_BADGE,
+  };
+  const cfgCustom: RoomConfig = {
+    ...cfgNoMeme,
+    hostFranchiseName: customClub.name,
+    customFranchise: customClub,
+    customGround,
+  };
+  const franchises = createInitialFranchises(cfgCustom);
+  assert.equal(franchises[0].name, 'Pune Falcons');
+  assert.equal(franchises[0].shortCode, 'PFL');
+  assert.equal(franchises[0].homePitchId, 'custom_home');
+  assert.equal(franchises[0].isCustomTribute, true);
+
+  const fixtures = generateLeagueSchedule(franchises, 2, false);
+  const homeFixtures = fixtures.filter((f) => f.homeFranchiseId === franchises[0].id);
+  const awayFixtures = fixtures.filter((f) => f.homeFranchiseId !== franchises[0].id);
+  assert.ok(homeFixtures.length > 0);
+  assert.ok(awayFixtures.length > 0);
+  assert.ok(homeFixtures.every((f) => f.pitch?.id === 'custom_home' && f.pitch?.name === 'Jai Hind Dome'));
+  assert.ok(awayFixtures.every((f) => f.pitch?.id !== 'custom_home'));
+
+  // Save Slot 1 round-trip persists customGround, customFranchise, and customPlayers
+  const mem = new Map<string, string>();
+  const mockStorage = {
+    getItem: (k: string) => mem.get(k) ?? null,
+    setItem: (k: string, v: string) => { mem.set(k, v); },
+  };
+  const session: SessionState = {
+    seasonId: 's_custom_4part',
+    route: 'TOURNAMENT_HUB',
+    career: createInitialCareerState(),
+    config: cfgCustom,
+    franchises,
+    userFranchiseId: franchises[0].id,
+    auction: null,
+    fixtures,
+    releasedPlayers: [],
+    incomingOffers: [],
+    activeFixtureId: null,
+    activeHomeLineup: null,
+    activeAwayLineup: null,
+  };
+  const { savedRecord } = autoSaveToSlot1(session, null, mockStorage);
+  assert.equal(savedRecord.customGround?.name, 'Jai Hind Dome');
+  assert.equal(savedRecord.customFranchise?.shortCode, 'PFL');
+  assert.equal(savedRecord.customPlayers?.length, 5);
+  const meta = JSON.parse(mockStorage.getItem('save_slot_1')!);
+  assert.equal(meta.customGround.spinPct, 92);
+  assert.equal(meta.customFranchise.tributeBadge, 'INDIAN ARMY • NAVY');
+  assert.equal(meta.customPlayers.length, 5);
+});
+
+test('v1.3.00 Jersey Studio: 15 styles × 25 palettes (375 pairings), milestone locks, finishes, gold foil, and custom jersey numbers', () => {
+  assert.equal(JERSEY_STYLES.length, 15, 'Must define exactly 15 jersey styles across 3 tiers');
+  assert.equal(JERSEY_COLOR_PALETTES.length, 25, 'Must define exactly 25 curated color palettes');
+  assert.equal(JERSEY_STYLES.length * JERSEY_COLOR_PALETTES.length, 375);
+  assert.equal(JERSEY_MATERIALS.length, 4);
+  assert.equal(JERSEY_FONTS.length, 5);
+  assert.equal(JERSEY_COLLARS.length, 5);
+  assert.equal(JERSEY_TRIMS.length, 5);
+
+  let kit = createDefaultJerseyKit('#0B0B0D', '#F5B041', '#D9822B');
+  let treasury = 80;
+
+  // Signature style locked by milestone (titles/season)
+  const lockedSig = JERSEY_STYLES.find((s) => s.tier === 'SIGNATURE' && (s.minTitles ?? 0) >= 2);
+  assert.ok(lockedSig, 'Signature styles should have milestone lock conditions');
+  const blocked = purchaseOrEquipJerseyStyle(kit, lockedSig!.id, treasury, 1, 0, false);
+  assert.equal(blocked.ok, false);
+  assert.equal(blocked.treasuryCr, treasury);
+
+  // Eligible Starter style purchase deducts Treasury (Pro styles may have milestone unlocks)
+  const proStyle = JERSEY_STYLES.find((s) => s.costCr > 0 && !s.minTitles && !s.minSeason)!;
+  const boughtStyle = purchaseOrEquipJerseyStyle(kit, proStyle.id, treasury, 1, 0, false);
+  assert.equal(boughtStyle.ok, true);
+  assert.ok(boughtStyle.treasuryCr < treasury);
+  kit = boughtStyle.kit;
+  treasury = boughtStyle.treasuryCr;
+
+  // Material, font, collar, trim, swatch override, and Prestige Gold Foil purchases
+  const matRes = purchaseOrEquipUpgrade(kit, 'material', 'metallic', treasury, false);
+  assert.equal(matRes.ok, true);
+  kit = matRes.kit;
+  treasury = matRes.treasuryCr;
+
+  const fontRes = purchaseOrEquipUpgrade(kit, 'font', 'classic_block_athletic', treasury, false);
+  assert.equal(fontRes.ok, true);
+  kit = fontRes.kit;
+  treasury = fontRes.treasuryCr;
+
+  const collarRes = purchaseOrEquipUpgrade(kit, 'collar', 'mandarin_band', treasury, false);
+  assert.equal(collarRes.ok, true);
+  kit = collarRes.kit;
+  treasury = collarRes.treasuryCr;
+
+  const trimRes = purchaseOrEquipUpgrade(kit, 'trim', 'elemental_piping', treasury, false);
+  assert.equal(trimRes.ok, true);
+  kit = trimRes.kit;
+  treasury = trimRes.treasuryCr;
+
+  const swatchRes = unlockOrUpdateCustomSwatches(kit, '#0B0B0D', '#F5B041', '#E85D3F', treasury, false);
+  assert.equal(swatchRes.ok, true);
+  assert.equal(swatchRes.chargedCr, CUSTOM_SWATCH_OVERRIDE_COST_CR);
+  kit = swatchRes.kit;
+  treasury = swatchRes.treasuryCr;
+
+  const foilRes = togglePrestigeGoldFoil(kit, treasury, false);
+  assert.equal(foilRes.ok, true);
+  assert.equal(foilRes.chargedCr, PRESTIGE_GOLD_FOIL_COST_CR);
+  assert.equal(foilRes.kit.prestigeGoldFoil, true);
+  kit = foilRes.kit;
+  treasury = foilRes.treasuryCr;
+
+  // Dev mode bypass charges 0
+  const devUnlock = purchaseOrEquipJerseyStyle(kit, lockedSig!.id, 0, 1, 0, true);
+  assert.equal(devUnlock.ok, true);
+  assert.equal(devUnlock.chargedCr, 0);
+
+  // Random default + paid custom jersey numbers
+  const samplePlayers = getBasePlayers().slice(0, 4).map((p) => ({ ...p, jerseyNumber: undefined }));
+  const numbered = ensureSquadJerseyNumbers(samplePlayers, () => 0.25);
+  assert.equal(new Set(numbered.map((p) => p.jerseyNumber)).size, 4, 'Assigned random jersey numbers should be unique');
+  const numRes = assignCustomJerseyNumber(kit, numbered[0].id, 18, 20, false);
+  assert.equal(numRes.ok, true);
+  assert.equal(numRes.jerseyNumber, 18);
+  assert.equal(numRes.chargedCr, CUSTOM_JERSEY_NUMBER_COST_CR);
+});
+
+test('v1.3.00 Career Dynasty Engine: treasury separation, upgrades, stadium/pitch preview, rookie school, salon, off-books swaps, mentorship, Board & HoF archival, and Dev Mode 0000 flag', () => {
+  assert.equal(DYNASTY_MAX_SEASONS, 16);
+  assert.equal(DEV_MODE_PASSCODE, '0000');
+
+  const cfg = makeBlitzTestConfig();
+  const franchises = createInitialFranchises(cfg);
+  const all = getBasePlayers();
+  franchises.forEach((f, idx) => {
+    f.purseRemainingCr = 20;
+    f.squad = all.slice(idx * 4, idx * 4 + 4).map((p, sIdx) => ({
+      player: { ...p, age: idx === 0 && sIdx === 0 ? 39 : 22 + sIdx },
+      boughtPriceCr: 3,
+    }));
+  });
+
+  let dynasty = createInitialCareerDynastyState({
+    franchiseName: franchises[0].name,
+    primaryHex: '#0B0B0D',
+    secondaryHex: '#F5B041',
+    homeStadiumName: 'Sunrise Arena',
+  });
+  const initialTreasury = dynasty.clubTreasuryCr;
+
+  // Upgrades deduct Treasury and grow valuation
+  const medUp = upgradeMedicalFacility(dynasty, false);
+  assert.equal(medUp.ok, true);
+  dynasty = medUp.state;
+  const scoutUp = upgradeScoutingNetwork(dynasty, false);
+  assert.equal(scoutUp.ok, true);
+  dynasty = scoutUp.state;
+  const coachUp = upgradeCoachSlot(dynasty, 'battingCoachTier', false);
+  assert.equal(coachUp.ok, true);
+  dynasty = coachUp.state;
+  const stadUp = upgradeStadiumTier(dynasty, false);
+  assert.equal(stadUp.ok, true);
+  dynasty = stadUp.state;
+  assert.ok(dynasty.clubTreasuryCr < initialTreasury);
+
+  // Modular pitch unlock + tactical preview
+  const pitchRes = unlockOrInstallModularPitch(dynasty, 'SPIN_FRIENDLY', false);
+  assert.equal(pitchRes.ok, true);
+  dynasty = pitchRes.state;
+  assert.equal(dynasty.stadium.activePitch, 'SPIN_FRIENDLY');
+  const preview = computePitchTacticalPreview(
+    franchises[0].squad.map((s) => s.player),
+    'SPIN_FRIENDLY',
+  );
+  assert.ok(preview.fitScore >= 0 && preview.fitScore <= 100);
+
+  // Rookie School & Styling Salon
+  const rookie = createRookieSchoolPlayer({
+    name: 'Kabir Verma',
+    role: 'BAT',
+    battingBase: 78,
+    bowlingBase: 48,
+    potential: 91,
+  });
+  assert.equal(rookie.isCustomUserPlayer, true);
+  assert.ok((rookie.jerseyNumber ?? 0) >= 1 && (rookie.jerseyNumber ?? 0) <= 99);
+
+  const salonRes = applyStylingSalonCustomization(
+    franchises[0].squad[0].player,
+    { beardStyle: 'full_beard', hairStyle: 'fade_pomp', specsStyle: 'aviator_shades' },
+    dynasty.clubTreasuryCr,
+    false,
+  );
+  assert.equal(salonRes.ok, true);
+  assert.equal(salonRes.player.appearance?.specsStyle, 'aviator_shades');
+  dynasty = { ...dynasty, clubTreasuryCr: salonRes.treasuryCr };
+
+  // Off-the-books cash swap moves Club Treasury cash while leaving Official Auction Purse untouched
+  const userPurseBefore = franchises[0].purseRemainingCr;
+  const targetSlot = franchises[1].squad[0];
+  const swapRes = executeOffBooksSwap({
+    state: dynasty,
+    franchises,
+    userFranchiseId: franchises[0].id,
+    targetFranchiseId: franchises[1].id,
+    targetPlayerId: targetSlot.player.id,
+    treasuryCashPaidCr: 4.5,
+    devMode: false,
+  });
+  assert.equal(swapRes.ok, true);
+  assert.equal(swapRes.franchises[0].purseRemainingCr, userPurseBefore, 'Off-the-books cash swap must NOT touch official Auction Purse');
+  assert.ok(swapRes.franchises[0].squad.some((s) => s.player.id === targetSlot.player.id));
+  dynasty = swapRes.state;
+
+  // Retirement forecast identifies 39yo veteran
+  const forecasts = getRetirementForecasts(swapRes.franchises[0].squad.map((s) => s.player));
+  assert.ok(forecasts.some((f) => f.playerId === swapRes.franchises[0].squad[0].player.id));
+
+  // Veteran mentorship pairing grants boost
+  const mentor = swapRes.franchises[0].squad[0].player;
+  const mentee = swapRes.franchises[0].squad[1].player;
+  const menteeBaseOvr = mentee.currentFranchiseOVR ?? mentee.ovr ?? 0;
+  const mentorRes = createMentorshipPairing(dynasty, mentor, mentee);
+  assert.equal(mentorRes.ok, true);
+  assert.ok((mentorRes.updatedRookie.currentFranchiseOVR ?? mentorRes.updatedRookie.ovr ?? 0) >= menteeBaseOvr);
+  dynasty = mentorRes.state;
+
+  // End-of-season Board Evaluation archives retiring veteran into Hall of Fame & flags devModeUsed
+  const evalRes = processEndOfSeasonBoardAndLifecycle({
+    state: dynasty,
+    userFranchise: swapRes.franchises[0],
+    fixtures: [],
+    wonTitle: true,
+    madePlayoffs: true,
+    devModeUsed: true,
+  });
+  assert.equal(evalRes.state.seasonArchivedForCurrentYear, true);
+  assert.ok(evalRes.inductedHallOfFame.length >= 1, '39-year-old veteran should retire into Hall of Fame');
+  assert.equal(evalRes.inductedHallOfFame[0].isDevFlagged, true);
+
+  // Save slot persists Career Dynasty metadata & devModeUsed safeguard flag
+  const mem = new Map<string, string>();
+  const mockStorage = {
+    getItem: (k: string) => mem.get(k) ?? null,
+    setItem: (k: string, v: string) => { mem.set(k, v); },
+  };
+  const dynastySession: SessionState = {
+    seasonId: 's_dynasty_v13',
+    route: 'CAREER_HUB',
+    career: { ...createInitialCareerState(), maxYears: DYNASTY_MAX_SEASONS },
+    config: cfg,
+    franchises: swapRes.franchises,
+    userFranchiseId: franchises[0].id,
+    isCareerDynasty: true,
+    careerDynasty: evalRes.state,
+    devModeEnabled: true,
+    devModeUsed: true,
+    auction: null,
+    fixtures: [],
+    releasedPlayers: [],
+    incomingOffers: [],
+    activeFixtureId: null,
+    activeHomeLineup: null,
+    activeAwayLineup: null,
+  };
+  const { savedRecord } = autoSaveToSlot1(dynastySession, null, mockStorage);
+  assert.equal(savedRecord.isCareerDynasty, true);
+  assert.equal(savedRecord.devModeUsed, true);
+  assert.equal(savedRecord.phaseLabel, 'Dynasty Hub · S1');
+  assert.equal(savedRecord.clubTreasuryCr, evalRes.state.clubTreasuryCr);
+});

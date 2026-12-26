@@ -40,6 +40,7 @@ interface TournamentHubScreenProps {
   onSimAllRemaining: () => void;
   onViewChampion: () => void;
   onOpenLegacyVault?: () => void;
+  onOpenDynastyHub?: () => void;
 }
 
 type AwardsSubTab = 'ORANGE_CAP' | 'PURPLE_CAP' | 'SQUAD_MVP';
@@ -57,6 +58,7 @@ export const TournamentHubScreen: React.FC<TournamentHubScreenProps> = ({
   onSimAllRemaining,
   onViewChampion,
   onOpenLegacyVault,
+  onOpenDynastyHub,
 }) => {
   const mode = resolveModeSpec(config);
   const [dockTab, setDockTab] = useState<DockTabId>('STANDINGS');
@@ -111,6 +113,19 @@ export const TournamentHubScreen: React.FC<TournamentHubScreenProps> = ({
         franchiseAccentHex={userFranchise?.accentHex}
         rightActions={
           <>
+            {onOpenDynastyHub && (
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playButtonTouch();
+                  onOpenDynastyHub();
+                }}
+                className="neu-pill neu-press inline-flex items-center gap-1.5 border-[#F5B041]/55 bg-[#F5B041]/12 px-2.5 py-1.5 text-[11px] font-extrabold text-[#F5B041] hover:bg-[#F5B041]/25 whitespace-nowrap"
+              >
+                <Trophy className="h-3 w-3" />
+                <span>Dynasty Hub</span>
+              </button>
+            )}
             {!tournamentFinished && pendingFixtures.length > 0 && (
               <button
                 type="button"

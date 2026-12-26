@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Award,
   BarChart3,
@@ -6,6 +6,7 @@ import {
   Gauge,
   Gavel,
   Home,
+  KeyRound,
   MoreVertical,
   Music,
   Save,
@@ -60,11 +61,17 @@ export const TopHudBar: React.FC<TopHudBarProps> = ({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const menuContainerRef = useRef<HTMLDivElement | null>(null);
   const [seasons, setSeasons] = useState<SavedLeagueSeason[]>(() =>
     loadLeagueHistory(),
   );
   const [isMuted, setIsMuted] = useState<boolean>(soundEngine.muted);
-  const { canSaveCurrentGame, openSaveLoadModal, returnToMainMenu } = useSaveSystem();
+  const {
+    canSaveCurrentGame,
+    openSaveLoadModal,
+    returnToMainMenu,
+    devModeEnabled,
+  } = useSaveSystem();
 
   useEffect(() => {
     return soundEngine.subscribe(() => {
@@ -77,6 +84,27 @@ export const TopHudBar: React.FC<TopHudBarProps> = ({
       setSeasons(updated);
     });
   }, []);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const handlePointerDown = (e: PointerEvent) => {
+      if (
+        menuContainerRef.current &&
+        !menuContainerRef.current.contains(e.target as Node)
+      ) {
+        setMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [menuOpen]);
 
   const toggleQuickMute = () => {
     const nextMuted = !soundEngine.muted;
@@ -154,8 +182,16 @@ export const TopHudBar: React.FC<TopHudBarProps> = ({
             </div>
           </div>
 
-          {/* Right: Purse + Squad + Optional Actions + Achievements Trophy + Mute + Settings + Menu */}
+          {/* Right: DEV badge + Purse + Squad + Optional Actions + Achievements Trophy + Mute + Settings + Menu */}
           <div className="flex flex-nowrap items-center gap-1.5 shrink-0">
+            {devModeEnabled && (
+              <span
+                data-top-dev-badge="true"
+                className="rounded border border-[#E85D3F]/60 bg-[#E85D3F]/20 px-1.5 py-0.5 font-mono-num text-[9px] font-extrabold uppercase tracking-wider text-[#F5B041] whitespace-nowrap shrink-0"
+              >
+                DEV
+              </span>
+            )}
             {purseRemainingCr !== undefined && (
               <div
                 aria-label="Purse Balance"
@@ -249,7 +285,7 @@ export const TopHudBar: React.FC<TopHudBarProps> = ({
               <Settings className="h-3.5 w-3.5" />
             </button>
 
-            <div className="relative shrink-0">
+            <div ref={menuContainerRef} className="relative shrink-0">
               <button
                 type="button"
                 aria-label="Open Game Menu"
@@ -358,10 +394,19 @@ export const ArcadeSettingsModal: React.FC<ArcadeSettingsModalProps> = ({
   onClose,
 }) => {
   const [confirmWipe, setConfirmWipe] = useState(false);
+  const [devCodeInput, setDevCodeInput] = useState('');
+  const [devCodeMsg, setDevCodeMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [audioSettings, setAudioSettings] = useState<AudioSettings>(() =>
     soundEngine.getSettings(),
   );
-  const { canSaveCurrentGame, openSaveLoadModal } = useSaveSystem();
+  const {
+    canSaveCurrentGame,
+    openSaveLoadModal,
+    devModeUnlocked,
+    devModeEnabled,
+    unlockDevMode,
+    toggleDevMode,
+  } = useSaveSystem();
 
   useEffect(() => {
     return soundEngine.subscribe((next) => {
@@ -512,9 +557,9 @@ export const ArcadeSettingsModal: React.FC<ArcadeSettingsModalProps> = ({
               </div>
 
               {/* SCREEN SHAKE & SIM SPEED */}
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                <div className="neu-inset p-3 flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
+              <div className="grid grid-cols-1 gap-2.5">
+                <div className="neu-inset p-3.5 flex items-center justify-between gap-3 min-w-0">
+                  <div className="flex items-center gap-2 min-w-0">
                     <Vibrate className="h-4 w-4 text-emerald-400 shrink-0" />
                     <span className="text-xs font-bold text-white whitespace-nowrap">
                       Screen Shake
@@ -531,7 +576,7 @@ export const ArcadeSettingsModal: React.FC<ArcadeSettingsModalProps> = ({
                       });
                       soundEngine.playButtonTouch();
                     }}
-                    className={`neu-press min-w-[52px] rounded-full px-2.5 py-1 text-[11px] font-bold ${
+                    className={`neu-press min-w-[52px] shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold ${
                       audioSettings.screenShakeEnabled
                         ? 'bg-emerald-400 text-[#090D1A]'
                         : 'bg-[#12192E] text-slate-400 border border-white/10'
@@ -541,21 +586,21 @@ export const ArcadeSettingsModal: React.FC<ArcadeSettingsModalProps> = ({
                   </button>
                 </div>
 
-                <div className="neu-inset p-3 flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
+                <div className="neu-inset p-3.5 flex items-center justify-between gap-3 min-w-0">
+                  <div className="flex items-center gap-2 min-w-0">
                     <Gauge className="h-4 w-4 text-[#00E5FF] shrink-0" />
                     <span className="text-xs font-bold text-white whitespace-nowrap">
                       Sim Speed
                     </span>
                   </div>
-                  <div className="flex items-center gap-1 rounded-full bg-[#090D1A] p-0.5 border border-white/10">
+                  <div className="flex items-center gap-1 shrink-0 rounded-full bg-[#090D1A] p-0.5 border border-white/10">
                     {(['0.50X', '0.75X'] as const).map((sp) => (
                       <button
                         key={sp}
                         type="button"
                         aria-pressed={audioSettings.simSpeed === sp}
                         onClick={() => handleSpeedChange(sp)}
-                        className={`rounded-full px-2.5 py-0.5 text-[10px] font-extrabold ${
+                        className={`rounded-full font-mono-num tabular-nums px-2.5 py-0.5 text-[10px] font-extrabold whitespace-nowrap ${
                           audioSettings.simSpeed === sp
                             ? sp === '0.75X'
                               ? 'bg-[#F5B82E] text-[#090D1A]'
@@ -626,6 +671,105 @@ export const ArcadeSettingsModal: React.FC<ArcadeSettingsModalProps> = ({
                     {confirmWipe ? 'Confirm Wipe' : 'Wipe Save'}
                   </button>
                 </div>
+              </div>
+
+              {/* Developer Mode / Debug Code */}
+              <div className="neu-inset border-[#F5B041]/25 p-3.5 space-y-2">
+                <div className="flex items-center justify-between gap-2 min-w-0">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <KeyRound className="h-4 w-4 text-[#F5B041] shrink-0" />
+                    <span className="text-xs font-bold text-[#F8F6F0] truncate">
+                      Developer Mode / Debug Code
+                    </span>
+                  </div>
+                  {devModeUnlocked && (
+                    <button
+                      type="button"
+                      data-dev-mode-badge="true"
+                      onClick={() => {
+                        soundEngine.playButtonTouch();
+                        toggleDevMode?.();
+                      }}
+                      className={`neu-press rounded-full px-2.5 py-0.5 font-mono-num text-[10px] font-extrabold whitespace-nowrap shrink-0 border ${
+                        devModeEnabled
+                          ? 'border-[#F5B041]/70 bg-[#F5B041]/20 text-[#F5B041]'
+                          : 'border-white/15 bg-[#141418] text-[#A3A097]'
+                      }`}
+                    >
+                      {devModeEnabled ? 'DEV MODE: ON' : 'DEV MODE: OFF'}
+                    </button>
+                  )}
+                </div>
+
+                {!devModeUnlocked ? (
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="password"
+                      inputMode="numeric"
+                      maxLength={8}
+                      value={devCodeInput}
+                      onChange={(e) => {
+                        setDevCodeInput(e.target.value.replace(/\D/g, ''));
+                        setDevCodeMsg(null);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          const ok = unlockDevMode?.(devCodeInput) ?? false;
+                          if (ok) {
+                            soundEngine.playSoldHammer();
+                            setDevCodeMsg({
+                              ok: true,
+                              text: 'Unlocked — unlimited ₹ Treasury & Purse active (slot flagged).',
+                            });
+                            setDevCodeInput('');
+                          } else {
+                            soundEngine.playButtonTouch();
+                            setDevCodeMsg({ ok: false, text: 'Invalid code.' });
+                          }
+                        }
+                      }}
+                      aria-label="Developer Mode debug passcode"
+                      data-dev-code-input="true"
+                      placeholder="Enter code..."
+                      className="flex-1 min-w-0 rounded-lg border border-[#2B2B33] bg-[#0B0B0D] px-2.5 py-1.5 font-mono-num text-xs text-[#F8F6F0] placeholder:text-[#A3A097]/60 focus:border-[#F5B041] focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      data-dev-code-unlock="true"
+                      onClick={() => {
+                        const ok = unlockDevMode?.(devCodeInput) ?? false;
+                        if (ok) {
+                          soundEngine.playSoldHammer();
+                          setDevCodeMsg({
+                            ok: true,
+                            text: 'Unlocked — unlimited ₹ Treasury & Purse active (slot flagged).',
+                          });
+                          setDevCodeInput('');
+                        } else {
+                          soundEngine.playButtonTouch();
+                          setDevCodeMsg({ ok: false, text: 'Invalid code.' });
+                        }
+                      }}
+                      className="neu-press rounded-lg border border-[#F5B041]/55 bg-[#F5B041]/15 px-3 py-1.5 text-[11px] font-extrabold text-[#F5B041] hover:bg-[#F5B041] hover:text-[#0B0B0D] whitespace-nowrap shrink-0"
+                    >
+                      Unlock
+                    </button>
+                  </div>
+                ) : (
+                  <p className="text-[10.5px] text-[#A3A097]">
+                    Grants unlimited INR ₹ Club Treasury &amp; Auction Purse for testing. Saves using debug currency are flagged in Legacy Vault.
+                  </p>
+                )}
+
+                {devCodeMsg && (
+                  <p
+                    className={`text-[10.5px] font-semibold ${
+                      devCodeMsg.ok ? 'text-[#22C55E]' : 'text-[#E85D3F]'
+                    }`}
+                  >
+                    {devCodeMsg.text}
+                  </p>
+                )}
               </div>
             </div>
 

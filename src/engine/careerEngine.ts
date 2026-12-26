@@ -314,7 +314,7 @@ export function releasePlayerFromSquad(
 
   return {
     franchises: nextFranchises,
-    releasedPlayer: slot.player,
+    releasedPlayer: { ...slot.player, currentTeamId: null },
     error: null,
   };
 }
@@ -1051,7 +1051,10 @@ export function respondToTradeOffer(
           purseRemainingCr: subCr(f.purseRemainingCr, offer.cashAmountCr),
           squad: [
             ...f.squad,
-            { player: reqSlot.player, boughtPriceCr: roundCr(offer.cashAmountCr) },
+            {
+              player: { ...reqSlot.player, currentTeamId: fromTeam.shortCode },
+              boughtPriceCr: roundCr(offer.cashAmountCr),
+            },
           ],
         };
       }
@@ -1137,7 +1140,10 @@ export function respondToTradeOffer(
   const updated = franchises.map((f) => {
     if (f.id === fromTeam.id) {
       const baseSquad = f.squad.filter((s) => !offIdSet.has(s.player.id));
-      const nextSquad = [...baseSquad, reqSlot];
+      const nextSquad = [
+        ...baseSquad,
+        { ...reqSlot, player: { ...reqSlot.player, currentTeamId: fromTeam.shortCode } },
+      ];
       return {
         ...f,
         purseRemainingCr:
@@ -1153,7 +1159,13 @@ export function respondToTradeOffer(
     }
     if (f.id === toTeam.id) {
       const baseSquad = f.squad.filter((s) => s.player.id !== reqSlot.player.id);
-      const nextSquad = [...baseSquad, ...offSlots];
+      const nextSquad = [
+        ...baseSquad,
+        ...offSlots.map((s) => ({
+          ...s,
+          player: { ...s.player, currentTeamId: toTeam.shortCode },
+        })),
+      ];
       return {
         ...f,
         purseRemainingCr:

@@ -515,20 +515,23 @@ export const OffseasonCareerScreen: React.FC<OffseasonCareerScreenProps> = ({
                     {retainedIds.length}/{maxRetentions}
                   </div>
                 </div>
-                <div className="neu-inset px-4 py-2.5">
-                  <div className="text-slate-400">Retention Cost</div>
-                  <div className="font-mono-num text-lg font-extrabold text-[#F5B82E]">
+                <div className="rounded-xl border border-white/10 bg-black/40 px-3.5 py-2.5">
+                  <div className="text-[11px] text-slate-400">Retention Fees (INR)</div>
+                  <div className="font-mono-num text-base sm:text-lg font-extrabold text-[#F5B82E] tabular-nums">
                     {formatCr(retainedCostCr)}
                   </div>
                 </div>
-                <div className="neu-inset px-4 py-2.5">
-                  <div className="text-slate-400">Mega Purse Left</div>
+                <div className="rounded-xl border border-white/10 bg-black/40 px-3.5 py-2.5">
+                  <div className="text-[11px] text-slate-400">Official Purse Left</div>
                   <div
-                    className={`font-mono-num text-lg font-extrabold ${
+                    className={`font-mono-num text-base sm:text-lg font-extrabold tabular-nums ${
                       retentionValid ? 'text-emerald-400' : 'text-rose-400'
                     }`}
                   >
                     {formatCr(projectedMegaPurseCr)}
+                  </div>
+                  <div className="font-mono-num text-[10px] text-slate-400 tabular-nums">
+                    Club Treasury Cap: {formatCr(mode.startingPurseCr)}
                   </div>
                 </div>
               </div>

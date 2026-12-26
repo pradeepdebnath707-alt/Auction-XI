@@ -1,5 +1,6 @@
 import { evaluatePlayerForBot } from './botBidderAI';
 import { assignHomePitchesToFranchises } from './pitchDatabase';
+import { registerCustomFranchiseKit } from './athleteRig';
 import {
   buildDynamicBalancedDeck,
   buildSetWiseAuctionPool,
@@ -63,15 +64,23 @@ export function roundCr(val: number): number {
   return fromLakhs(toLakhs(val));
 }
 
+export const BID_INCREMENT_LOW_CR = 0.75; // ₹75 L
+export const BID_INCREMENT_HIGH_CR = 1.25; // ₹1.25 Cr
+
 export function formatCr(val: number): string {
   return `₹${roundCr(val).toFixed(2)} Cr`;
 }
 
+export function formatInrIncrement(valCr: number): string {
+  const lakhs = toLakhs(valCr);
+  if (lakhs < 100) return `₹${lakhs}L`;
+  return `₹${fromLakhs(lakhs).toFixed(2)} Cr`;
+}
+
 export function getBidIncrement(currentBidCr: number): number {
   const lakhs = toLakhs(currentBidCr);
-  if (lakhs < 100) return 0.1;
-  if (lakhs < 500) return 0.25;
-  return 0.5;
+  if (lakhs < 500) return BID_INCREMENT_LOW_CR;
+  return BID_INCREMENT_HIGH_CR;
 }
 
 export function getNextBidAmount(
@@ -294,10 +303,16 @@ export function createInitialFranchises(
   const franchises: Franchise[] = [];
   const usedNames = new Set<string>();
 
-  const rawHostInput = config.hostFranchiseName.trim() || 'Mumbai Indians';
-  const matchedHost = findOfficialFranchise(rawHostInput);
-  const hostName = matchedHost?.name ?? rawHostInput;
+  const customHost = config.customFranchise ?? null;
+  if (customHost) {
+    registerCustomFranchiseKit(customHost);
+  }
+  const rawHostInput =
+    customHost?.name || config.hostFranchiseName.trim() || 'Mumbai Indians';
+  const matchedHost = customHost ? null : findOfficialFranchise(rawHostInput);
+  const hostName = customHost?.name ?? matchedHost?.name ?? rawHostInput;
   const hostCode =
+    customHost?.shortCode ??
     matchedHost?.shortCode ??
     (hostName
       .split(/\s+/)
@@ -312,12 +327,16 @@ export function createInitialFranchises(
     id: 'team_host',
     name: hostName,
     shortCode: hostCode,
-    accentHex: matchedHost?.primaryHex ?? '#004BA0',
-    secondaryHex: matchedHost?.secondaryHex ?? '#D1AB3E',
+    accentHex: customHost?.primaryHex ?? matchedHost?.primaryHex ?? '#004BA0',
+    secondaryHex: customHost?.secondaryHex ?? matchedHost?.secondaryHex ?? '#D1AB3E',
+    isCustomTribute: Boolean(customHost?.isCustomTribute),
+    tributeBadge: customHost?.tributeBadge,
     isBot: false,
     isHost: true,
     purseRemainingCr: mode.startingPurseCr,
     captainId: null,
+    customGround: config.customGround ?? null,
+    homePitchId: config.customGround ? 'custom_home' : undefined,
     squad: [],
   });
 
@@ -815,17 +834,21 @@ export function resolveCurrentLot(
     );
     if (winner && !alreadyOwned) {
       const priceCr = roundCr(auction.currentBidCr);
+      const stampedPlayer: Player = {
+        ...player,
+        currentTeamId: winner.shortCode,
+      };
       updatedFranchises = franchises.map((f) =>
         f.id === winner.id
           ? {
               ...f,
               purseRemainingCr: subCr(f.purseRemainingCr, priceCr),
-              squad: [...f.squad, { player, boughtPriceCr: priceCr }],
+              squad: [...f.squad, { player: stampedPlayer, boughtPriceCr: priceCr }],
             }
           : f,
       );
       soldEntry = {
-        player,
+        player: stampedPlayer,
         franchiseId: winner.id,
         franchiseName: winner.name,
         priceCr,
@@ -988,10 +1011,14 @@ function topUpShortSquads(
       if (updated.squad.some((s) => s.player.id === candidate.id)) return;
       usedIds.add(candidate.id);
       const price = fromLakhs(Math.min(20, toLakhs(updated.purseRemainingCr)));
+      const stampedCandidate: Player = {
+        ...candidate,
+        currentTeamId: updated.shortCode,
+      };
       updated = {
         ...updated,
         purseRemainingCr: Math.max(0, subCr(updated.purseRemainingCr, price)),
-        squad: [...updated.squad, { player: candidate, boughtPriceCr: price }],
+        squad: [...updated.squad, { player: stampedCandidate, boughtPriceCr: price }],
       };
     };
 

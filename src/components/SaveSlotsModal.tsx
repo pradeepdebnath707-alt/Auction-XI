@@ -183,16 +183,17 @@ export const SaveSlotsModal: React.FC = () => {
             return (
               <div
                 key={slotNumber}
-                className={`rounded-2xl border p-3.5 transition-all ${
+                data-save-slot-card={slotNumber}
+                className={`rounded-xl border p-3 transition-all ${
                   slot
-                    ? 'neu-inset border-white/[0.1]'
+                    ? 'border-white/12 bg-[#0D1322]/90'
                     : 'border-dashed border-white/15 bg-[#090D1A]/50'
                 }`}
               >
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
                   <div className="flex items-center gap-3 min-w-0">
                     <div
-                      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl font-display text-sm font-extrabold text-white shadow-md"
+                      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl font-display text-xs sm:text-sm font-extrabold text-white shadow-md"
                       style={{
                         backgroundColor: slot
                           ? slot.franchiseAccentHex
@@ -207,7 +208,7 @@ export const SaveSlotsModal: React.FC = () => {
 
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="font-mono-num text-[10px] font-extrabold uppercase tracking-wider text-[#00E5FF]">
+                        <span className="font-mono-num tabular-nums text-[10px] font-extrabold uppercase tracking-wider text-[#00E5FF]">
                           Slot {slotNumber}
                         </span>
                         {slot ? (
@@ -219,23 +220,44 @@ export const SaveSlotsModal: React.FC = () => {
                             Empty Save Slot
                           </span>
                         )}
+                        {slot?.isCareerDynasty && (
+                          <span className="rounded border border-[#F5B041]/55 bg-[#F5B041]/15 px-1.5 py-0.5 text-[9px] font-extrabold uppercase tracking-wider text-[#F5B041]">
+                            Dynasty
+                          </span>
+                        )}
+                        {slot?.devModeUsed && (
+                          <span
+                            title="Developer Mode debug currency was used on this save"
+                            className="rounded border border-[#E85D3F]/55 bg-[#E85D3F]/15 px-1.5 py-0.5 text-[9px] font-extrabold uppercase tracking-wider text-[#E85D3F]"
+                          >
+                            Dev
+                          </span>
+                        )}
                       </div>
 
                       {slot ? (
-                        <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-300">
-                          <span className="font-semibold text-[#F5B82E]">
-                            {slot.gameModeLabel}
+                        <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-300 tabular-nums">
+                          <span className="font-semibold text-[#F5B041]">
+                            {slot.isCareerDynasty ? 'Career Dynasty' : slot.gameModeLabel}
                           </span>
                           <span className="text-slate-600">·</span>
-                          <span className="font-mono-num">
+                          <span className="font-mono-num tabular-nums">
                             Yr {slot.currentYear}/{slot.maxYears}
                           </span>
+                          {slot.isCareerDynasty && slot.clubTreasuryCr !== undefined && (
+                            <>
+                              <span className="text-slate-600">·</span>
+                              <span className="font-mono-num tabular-nums text-[#22C55E] font-semibold">
+                                Treasury ₹{slot.clubTreasuryCr.toFixed(0)} Cr
+                              </span>
+                            </>
+                          )}
                           <span className="text-slate-600">·</span>
                           <span className="truncate max-w-[140px]">
                             {slot.phaseLabel}
                           </span>
                           <span className="text-slate-600">·</span>
-                          <span className="font-mono-num text-[10px] text-slate-400">
+                          <span className="font-mono-num tabular-nums text-[10px] text-slate-400">
                             {formatSavedTimestamp(slot.savedAtIso)}
                           </span>
                         </div>

@@ -38,6 +38,7 @@ interface ChampionScreenProps {
   career?: CareerState | null;
   onOpenLegacyVault?: () => void;
   onProceedToOffseason?: () => void;
+  onReturnToDynastyHub?: () => void;
   onReturnToSetup: () => void;
 }
 
@@ -56,6 +57,7 @@ export const ChampionScreen: React.FC<ChampionScreenProps> = ({
   career = null,
   onOpenLegacyVault,
   onProceedToOffseason,
+  onReturnToDynastyHub,
   onReturnToSetup,
 }) => {
   const savedSeasonRef = useRef<string | null>(null);
@@ -263,19 +265,34 @@ export const ChampionScreen: React.FC<ChampionScreenProps> = ({
       {/* Pinned Footer CTA */}
       <footer className="shrink-0 border-t border-white/[0.08] bg-[#0B1020]/95 backdrop-blur-md px-4 py-3 sm:px-8">
         <div className="mx-auto max-w-[1060px] flex flex-wrap items-center justify-center gap-3">
-          {career && careerCtaLabel && onProceedToOffseason && (
+          {onReturnToDynastyHub ? (
             <button
               type="button"
               data-start="true"
               onClick={() => {
                 soundEngine.playButtonTouch();
-                onProceedToOffseason();
+                onReturnToDynastyHub();
               }}
-              className="gold-metallic-btn neu-press inline-flex min-h-[48px] items-center gap-2 rounded-xl px-7 py-2.5 text-sm font-extrabold shadow-lg focus-visible:outline-2 focus-visible:outline-[#00E5FF]"
+              className="gold-metallic-btn neu-press inline-flex min-h-[48px] items-center gap-2 rounded-xl px-7 py-2.5 text-sm font-extrabold shadow-lg focus-visible:outline-2 focus-visible:outline-[#F5B041]"
             >
-              <span>{careerCtaLabel}</span>
+              <span>Board Review &amp; Dynasty Hub</span>
               <ArrowRight className="h-4 w-4" />
             </button>
+          ) : (
+            career && careerCtaLabel && onProceedToOffseason && (
+              <button
+                type="button"
+                data-start="true"
+                onClick={() => {
+                  soundEngine.playButtonTouch();
+                  onProceedToOffseason();
+                }}
+                className="gold-metallic-btn neu-press inline-flex min-h-[48px] items-center gap-2 rounded-xl px-7 py-2.5 text-sm font-extrabold shadow-lg focus-visible:outline-2 focus-visible:outline-[#00E5FF]"
+              >
+                <span>{careerCtaLabel}</span>
+                <ArrowRight className="h-4 w-4" />
+              </button>
+            )
           )}
 
           <button

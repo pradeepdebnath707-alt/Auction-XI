@@ -1072,6 +1072,10 @@ export const MatchPitchCanvas: React.FC<MatchPitchCanvasProps> = ({
       data-bowler-kit={bowlerKit.isMemeKit ? 'MEME_LORDS' : bowlerKit.code}
       data-striker-meme={strikerKit.isMemeKit ? 'true' : 'false'}
       data-bowler-meme={bowlerKit.isMemeKit ? 'true' : 'false'}
+      data-striker-helmet={strikerKit.helmetShell}
+      data-bowler-helmet={bowlerKit.helmetShell}
+      data-striker-tribute={strikerKit.isCustomTribute ? strikerKit.tributeBadge ?? '' : ''}
+      data-bowler-tribute={bowlerKit.isCustomTribute ? bowlerKit.tributeBadge ?? '' : ''}
       aria-label="2.5D Live Pitch & Ball Trajectory Canvas"
       className="relative w-full h-full min-h-[180px] flex items-center justify-center pointer-events-none"
     >

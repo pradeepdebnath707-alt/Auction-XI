@@ -766,7 +766,7 @@ export const MatchControlHud: React.FC<MatchControlHudProps> = ({
                     soundEngine.playButtonTouch();
                     onSetSpeed('0.50X');
                   }}
-                  className={`rounded px-1.5 py-0.5 text-[9px] font-extrabold ${
+                  className={`rounded px-1.5 py-0.5 font-mono-num tabular-nums text-[9px] font-extrabold ${
                     speed === '0.50X' ? 'bg-[#00E5FF] text-[#070812]' : 'text-slate-300'
                   }`}
                 >
@@ -780,7 +780,7 @@ export const MatchControlHud: React.FC<MatchControlHudProps> = ({
                     soundEngine.playButtonTouch();
                     onSetSpeed('0.75X');
                   }}
-                  className={`rounded px-1.5 py-0.5 text-[9px] font-extrabold ${
+                  className={`rounded px-1.5 py-0.5 font-mono-num tabular-nums text-[9px] font-extrabold ${
                     speed === '0.75X' ? 'bg-[#F5B82E] text-[#070812]' : 'text-slate-300'
                   }`}
                 >
@@ -804,7 +804,10 @@ export const MatchControlHud: React.FC<MatchControlHudProps> = ({
               <button
                 type="button"
                 onClick={onInstantResult}
-                className="inline-flex h-6 items-center gap-1 rounded-lg border border-[#F5B82E]/50 bg-[#F5B82E]/20 px-2 text-[9px] font-extrabold text-[#FDE047] hover:bg-[#F5B82E] hover:text-[#070812]"
+                aria-label="Instant finish current innings"
+                title="Finishes only the current innings and pauses at the break"
+                data-live-instant-innings="true"
+                className="inline-flex h-6 items-center gap-1 rounded-lg border border-[#F5B82E]/50 bg-[#F5B82E]/20 px-2 text-[9px] font-extrabold text-[#FDE047] hover:bg-[#F5B82E] hover:text-[#070812] whitespace-nowrap"
               >
                 <FastForward className="h-3 w-3" />
                 <span>Instant</span>

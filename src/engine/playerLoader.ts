@@ -975,9 +975,11 @@ export function buildSetWiseAuctionPool(
 ): Player[] {
   const rules = normalizeActiveRules(config.activeRules, config.mode);
 
-  // ALL-MEME BLITZ (Blitz Mode Only): 100% of the 77 Meme Players appearing one by one
+  const customAddon = Array.isArray(rules.customPlayers) ? rules.customPlayers : [];
+
+  // ALL-MEME BLITZ (Blitz Mode Only): 100% of the 77 Meme Players (+ any custom entries)
   if (rules.memeLordsEnabled && rules.memePoolType === 'ALL_MEME_BLITZ' && config.mode === 'BLITZ') {
-    const memeGrouped = groupPlayersByAuctionSet(getMemePlayers());
+    const memeGrouped = groupPlayersByAuctionSet([...getMemePlayers(), ...customAddon]);
     const orderedMemePool: Player[] = [];
     for (const setId of AUCTION_SET_ORDER) {
       orderedMemePool.push(...shuffleWithinSet(memeGrouped[setId], rng));
@@ -1006,7 +1008,12 @@ export function buildSetWiseAuctionPool(
   // Guarantee 0 meme players when OFF; blend all 77 meme players seamlessly when MIXED
   const memeAddon =
     rules.memeLordsEnabled && rules.memePoolType === 'MIXED' ? getMemePlayers() : [];
-  const grouped = groupPlayersByAuctionSet([...balancedCurated, ...rookies, ...memeAddon]);
+  const grouped = groupPlayersByAuctionSet([
+    ...balancedCurated,
+    ...rookies,
+    ...memeAddon,
+    ...customAddon,
+  ]);
 
   const orderedPool: Player[] = [];
   for (const setId of AUCTION_SET_ORDER) {
@@ -1172,14 +1179,17 @@ export function buildDynamicBalancedDeck(
 ): { deck: Player[]; remainingPool: Player[]; spec: BalancedDeckSpec } {
   const rules = normalizeActiveRules(config.activeRules, config.mode);
 
-  // ALL-MEME BLITZ (Blitz Mode Only): strictly all 77 Meme Players, shuffled cleanly
+  const customAddon =
+    !overridePlayers && Array.isArray(rules.customPlayers) ? rules.customPlayers : [];
+
+  // ALL-MEME BLITZ (Blitz Mode Only): strictly all 77 Meme Players (+ any custom entries)
   if (
     !overridePlayers &&
     rules.memeLordsEnabled &&
     rules.memePoolType === 'ALL_MEME_BLITZ' &&
     config.mode === 'BLITZ'
   ) {
-    const memeDeck = shuffleWithinSet(getMemePlayers(), rng);
+    const memeDeck = shuffleWithinSet([...getMemePlayers(), ...customAddon], rng);
     const memeSpec = computeBalancedDeckSpec(config, overrideDeckConfig, memeDeck);
     return {
       deck: memeDeck,
@@ -1196,7 +1206,7 @@ export function buildDynamicBalancedDeck(
     !overridePlayers && rules.memeLordsEnabled && rules.memePoolType === 'MIXED'
       ? getMemePlayers()
       : [];
-  const allPlayers = [...baseReal, ...memeAddon];
+  const allPlayers = [...baseReal, ...memeAddon, ...customAddon];
   const hasExplicitYears =
     Boolean(config.selectedYears && config.selectedYears.length > 0) &&
     config.selectedYears!.length < SELECTABLE_ERA_YEARS.length;
@@ -1205,12 +1215,14 @@ export function buildDynamicBalancedDeck(
       ? [
           ...filterPlayersBySelectedYears(config.selectedYears, baseReal, config.selectedEras),
           ...memeAddon,
+          ...customAddon,
         ]
       : [
           ...filterAndDeduplicatePlayers(config.selectedEras, baseReal).map((p) =>
             resolvePlayerForSelectedYears(p, config.selectedYears),
           ),
           ...memeAddon,
+          ...customAddon,
         ];
   const eraIds = new Set(eraPlayers.map((p) => p.id));
   const candidateUniverse = hasExplicitYears ? eraPlayers : allPlayers;

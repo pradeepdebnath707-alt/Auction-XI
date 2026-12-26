@@ -56,6 +56,7 @@ import { ShuffleDeckRatioControl } from './ShuffleDeckRatioControl';
 
 interface HomeScreenProps {
   onStartOfflineAuction: (config: RoomConfig, deckMode: AuctionDeckMode) => void;
+  onStartCareerDynasty?: () => void;
   onResumeCareer?: (snapshot: CareerSnapshot) => void;
   onOpenLegacyVault?: () => void;
 }
@@ -86,6 +87,7 @@ const MODE_SHORT_LABELS: Record<GameModeId, string> = {
 
 export const HomeScreen: React.FC<HomeScreenProps> = ({
   onStartOfflineAuction,
+  onStartCareerDynasty,
   onResumeCareer,
   onOpenLegacyVault,
 }) => {
@@ -359,7 +361,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           className="absolute inset-0"
           style={{
             background:
-              'radial-gradient(circle at 52% -8%, rgba(29,78,216,0.34), rgba(7,8,18,0.95) 68%)',
+              'radial-gradient(circle at 52% -8%, rgba(245,176,65,0.18), rgba(11,11,13,0.96) 66%)',
           }}
         />
       </div>
@@ -375,7 +377,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       {/* Compact 36px Navigation Pill Strip */}
       <nav
         aria-label="Main Broadcast Sections"
-        className="relative z-20 shrink-0 h-[36px] border-b border-blue-400/15 bg-[#090F22]/88 px-2.5 sm:px-5 flex items-center"
+        className="relative z-20 shrink-0 h-[36px] border-b border-[#2B2B33] bg-[#141418]/92 px-2.5 sm:px-5 flex items-center"
       >
         <div className="mx-auto flex w-full max-w-[1280px] items-center justify-between gap-2 min-w-0">
           <div className="flex items-center gap-2 overflow-x-auto neu-scroll flex-nowrap py-0.5">
@@ -392,8 +394,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   }}
                   className={`neu-press rounded-full px-3.5 py-1 text-[12px] font-extrabold tracking-[0.08em] uppercase whitespace-nowrap shrink-0 transition ${
                     active
-                      ? 'gold-metallic-btn text-[#070812] shadow-[0_0_14px_rgba(245,184,46,0.38)]'
-                      : 'border border-blue-400/20 bg-[#0F295C]/50 text-slate-200 hover:border-[#F5B82E]/50 hover:text-white'
+                      ? 'gold-metallic-btn text-[#0B0B0D] shadow-[0_0_12px_rgba(245,176,65,0.3)]'
+                      : 'border border-[#2B2B33] bg-[#1E1E24] text-[#F8F6F0]/85 hover:border-[#F5B041]/50 hover:text-white'
                   }`}
                 >
                   {t.label}
@@ -480,7 +482,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 {/* CENTER HERO CARD: PREMIER LEAGUE AUCTION (Elevated + Gold Border Glow) */}
                 <article
                   aria-label="Premier League Auction Hero Card"
-                  className="carousel-hero-center relative overflow-hidden rounded-2xl border-2 border-[#F5B82E]/75 bg-[#0A132C]/92 p-3 sm:p-3.5 lg:p-5 flex flex-col justify-between shadow-[0_22px_50px_rgba(2,4,14,0.9),0_0_32px_rgba(245,184,46,0.22),inset_0_1px_0_rgba(253,224,71,0.22)]"
+                  className="carousel-hero-center relative overflow-hidden rounded-2xl border-2 border-[#F5B041]/75 bg-[#141418]/95 p-3 sm:p-3.5 lg:p-5 flex flex-col justify-between shadow-[0_22px_50px_rgba(0,0,0,0.88),0_0_24px_rgba(245,176,65,0.16),inset_0_1px_0_rgba(245,176,65,0.18)]"
                 >
                   <img
                     src={trophyCrestArt}
@@ -493,7 +495,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                     className="pointer-events-none absolute inset-0"
                     style={{
                       background:
-                        'linear-gradient(115deg, rgba(8,14,34,0.96) 36%, rgba(15,41,92,0.74) 76%, rgba(220,38,38,0.20) 100%)',
+                        'linear-gradient(115deg, rgba(11,11,13,0.96) 36%, rgba(20,20,24,0.78) 76%, rgba(217,130,43,0.16) 100%)',
                     }}
                   />
 
@@ -721,54 +723,70 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   </div>
                 </article>
 
-                {/* RIGHT WING CARD: 50-YR DYNASTY & FEEDS (+4deg Perspective Tilt) */}
+                {/* RIGHT WING CARD: CAREER MODE (DYNASTY) — SEPARATE FROM STANDARD IPL MODE */}
                 <article
-                  aria-label="50-Year Dynasty and Live Feeds Card"
-                  className="carousel-wing-right relative overflow-hidden rounded-2xl border border-rose-400/35 bg-gradient-to-bl from-[#2B103A]/85 via-[#110D26]/92 to-[#070812]/96 backdrop-blur-md p-2.5 sm:p-3 lg:p-5 flex flex-col justify-between shadow-[0_18px_40px_rgba(2,4,14,0.82),inset_0_1px_0_rgba(244,114,182,0.16)]"
+                  aria-label="Career Mode Dynasty Card"
+                  className="carousel-wing-right relative overflow-hidden rounded-2xl border border-[#F5B041]/55 bg-gradient-to-bl from-[#221A0E]/92 via-[#141418]/95 to-[#0B0B0D]/98 backdrop-blur-md p-2.5 sm:p-3 lg:p-5 flex flex-col justify-between shadow-[0_18px_40px_rgba(0,0,0,0.85),inset_0_1px_0_rgba(245,176,65,0.2)]"
                 >
                   <div className="space-y-1 sm:space-y-1.5 min-w-0">
-                    <div className="inline-flex items-center gap-1 rounded-full border border-rose-400/35 bg-rose-500/15 px-2 py-0.5 text-[9.5px] sm:text-[10px] font-extrabold uppercase tracking-[0.12em] text-rose-200 whitespace-nowrap">
-                      <Crown className="h-3 w-3 text-[#F5B82E]" />
-                      <span>DYNASTY &amp; WIRE</span>
+                    <div className="inline-flex items-center gap-1 rounded-full border border-[#F5B041]/45 bg-[#F5B041]/15 px-2 py-0.5 text-[9.5px] sm:text-[10px] font-extrabold uppercase tracking-[0.12em] text-[#F5B041] whitespace-nowrap">
+                      <Crown className="h-3 w-3 text-[#F5B041]" />
+                      <span>NEW · v1.3.00</span>
                     </div>
-                    <h2 className="font-display text-xl sm:text-[clamp(1.25rem,2.3vw,1.95rem)] font-extrabold uppercase tracking-wide text-white leading-none">
-                      50-YR DYNASTY &amp; FEEDS
+                    <h2 className="font-display text-xl sm:text-[clamp(1.2rem,2.1vw,1.8rem)] font-extrabold uppercase tracking-wide text-[#F8F6F0] leading-none">
+                      CAREER MODE (DYNASTY)
                     </h2>
-                    <p className="text-[10.5px] sm:text-xs text-slate-300 leading-snug">
-                      League Standings, Records &amp; Live Transfer News
+                    <p className="text-[10.5px] sm:text-xs text-[#A3A097] leading-snug">
+                      16-Season Chairperson · Treasury · Jersey Studio
                     </p>
                   </div>
 
                   <div className="space-y-1.5 sm:space-y-2 pt-1.5">
-                    <div className="neu-inset px-2 py-1 sm:px-2.5 sm:py-1.5 text-[9.5px] sm:text-[10px] text-slate-300 space-y-0.5">
+                    <div className="neu-inset px-2 py-1 sm:px-2.5 sm:py-1.5 text-[9.5px] sm:text-[10px] text-[#A3A097] space-y-0.5">
                       <div className="flex items-center justify-between gap-1.5 font-mono-num">
-                        <span className="inline-flex items-center gap-1 text-[#FDE047] font-bold">
+                        <span className="inline-flex items-center gap-1 text-[#F5B041] font-bold">
                           <Trophy className="h-3 w-3" />
                           <span>{historySeasons.length} Titles</span>
                         </span>
-                        <span className="text-sky-300 font-bold">
-                          {deduplicatedPoolCount} Stars
+                        <span className="text-[#22C55E] font-bold">
+                          15×25 Kits
                         </span>
                       </div>
-                      <div className="truncate text-slate-400 flex items-center gap-1">
-                        <Newspaper className="h-3 w-3 text-rose-300 shrink-0" />
+                      <div className="truncate text-[#A3A097] flex items-center gap-1">
+                        <Newspaper className="h-3 w-3 text-[#D9822B] shrink-0" />
                         <span className="truncate">
                           {latestSeason
-                            ? `Champ: ${latestSeason.champion.shortCode} (${latestSeason.orangeCap?.playerName ?? 'MVP'})`
-                            : `WK≥1 · Max ${selectedSpec.maxOverseasSquad} OVS`}
+                            ? `Champ: ${latestSeason.champion.shortCode} · HoF Ready`
+                            : 'Separate Chairperson Mode'}
                         </span>
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        soundEngine.playCardSlide();
-                        setActiveTab('TRADE_HUB');
-                      }}
-                      className="rcpl-sapphire-btn neu-press w-full min-h-[34px] sm:min-h-[38px] rounded-xl px-3 py-1.5 font-display text-sm sm:text-base font-extrabold uppercase tracking-wider flex items-center justify-center gap-1.5 border-[#F5B82E]/45"
-                    >
-                      <span>EXPLORE</span>
-                    </button>
+                    <div className="flex flex-col gap-1.5">
+                      {onStartCareerDynasty && (
+                        <button
+                          type="button"
+                          data-start-dynasty="true"
+                          onClick={() => {
+                            soundEngine.playScreenSlide();
+                            onStartCareerDynasty();
+                          }}
+                          className="gold-metallic-btn neu-press w-full min-h-[34px] sm:min-h-[38px] rounded-xl px-3 py-1.5 font-display text-sm sm:text-base font-extrabold uppercase tracking-wider flex items-center justify-center gap-1.5"
+                        >
+                          <Crown className="h-3.5 w-3.5 shrink-0" />
+                          <span>START DYNASTY</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          soundEngine.playCardSlide();
+                          setActiveTab('TRADE_HUB');
+                        }}
+                        className="neu-press w-full rounded-lg border border-[#2B2B33] bg-[#1E1E24] px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-[#F8F6F0]/80 hover:border-[#F5B041]/50 hover:text-white"
+                      >
+                        Trade Hub &amp; Vault
+                      </button>
+                    </div>
                   </div>
                 </article>
               </div>

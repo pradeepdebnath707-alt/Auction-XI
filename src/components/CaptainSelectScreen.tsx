@@ -1,13 +1,14 @@
 import React, { useMemo, useState } from 'react';
-import { Check, Crown, Lock, MapPin, ShieldAlert } from 'lucide-react';
+import { Check, Crown, Lock, MapPin, ShieldAlert, SlidersHorizontal } from 'lucide-react';
 import { autoSelectCaptain, formatCr } from '../engine/auctionEngine';
 import {
   PITCH_DATABASE,
   assignHomePitchesToFranchises,
+  buildCustomGroundPitch,
   getPitchById,
 } from '../engine/pitchDatabase';
 import { sanitizeDisplayAbilities } from '../engine/playerLoader';
-import { Franchise, PitchId, Player } from '../engine/types';
+import { CustomGroundProfile, Franchise, PitchId, Player } from '../engine/types';
 import { TopHudBar } from './GameHudChrome';
 import { RankOvrPill } from './PlayerRankMeta';
 import { getCountryDisplay, getDisplayRoleTag } from './StadiumIcons';
@@ -16,7 +17,11 @@ import { soundEngine } from '../utils/soundEngine';
 interface CaptainSelectScreenProps {
   franchises: Franchise[];
   userFranchiseId: string;
-  onConfirmCaptains: (updatedFranchises: Franchise[]) => void;
+  initialCustomGround?: CustomGroundProfile | null;
+  onConfirmCaptains: (
+    updatedFranchises: Franchise[],
+    customGround?: CustomGroundProfile | null,
+  ) => void;
 }
 
 function summarizeStat(player: Player): string {
@@ -35,6 +40,7 @@ function summarizeStat(player: Player): string {
 export const CaptainSelectScreen: React.FC<CaptainSelectScreenProps> = ({
   franchises,
   userFranchiseId,
+  initialCustomGround = null,
   onConfirmCaptains,
 }) => {
   const userFranchise =
@@ -45,14 +51,24 @@ export const CaptainSelectScreen: React.FC<CaptainSelectScreenProps> = ({
     [userFranchise],
   );
 
+  const savedGround = userFranchise.customGround ?? initialCustomGround ?? null;
+
   const [selectedCaptainId, setSelectedCaptainId] = useState<string | null>(
     userFranchise.captainId ?? suggestedCaptainId,
   );
   const [selectedHomePitchId, setSelectedHomePitchId] = useState<PitchId>(
     userFranchise.homePitchId && userFranchise.homePitchId !== 'neutral_championship'
       ? userFranchise.homePitchId
-      : 'wankhede',
+      : savedGround
+        ? 'custom_home'
+        : 'wankhede',
   );
+  const [customGround, setCustomGround] = useState<CustomGroundProfile>(() => ({
+    name: savedGround?.name || `${userFranchise.shortCode} Fortress Arena`,
+    spinPct: savedGround?.spinPct ?? 55,
+    pacePct: savedGround?.pacePct ?? 60,
+    battingPct: savedGround?.battingPct ?? 65,
+  }));
   const [error, setError] = useState<string | null>(null);
 
   const handleConfirm = () => {
@@ -61,9 +77,24 @@ export const CaptainSelectScreen: React.FC<CaptainSelectScreenProps> = ({
       return;
     }
 
+    const activeCustomGround: CustomGroundProfile | null =
+      selectedHomePitchId === 'custom_home'
+        ? {
+            name: customGround.name.trim() || `${userFranchise.shortCode} Fortress Arena`,
+            spinPct: Math.max(0, Math.min(100, Math.round(customGround.spinPct))),
+            pacePct: Math.max(0, Math.min(100, Math.round(customGround.pacePct))),
+            battingPct: Math.max(0, Math.min(100, Math.round(customGround.battingPct))),
+          }
+        : null;
+
     const withCaptains = franchises.map((f) => {
       if (f.id === userFranchise.id) {
-        return { ...f, captainId: selectedCaptainId, homePitchId: selectedHomePitchId };
+        return {
+          ...f,
+          captainId: selectedCaptainId,
+          homePitchId: selectedHomePitchId,
+          customGround: activeCustomGround,
+        };
       }
       if (f.isBot) {
         return { ...f, captainId: autoSelectCaptain(f) };
@@ -75,15 +106,19 @@ export const CaptainSelectScreen: React.FC<CaptainSelectScreenProps> = ({
       withCaptains,
       userFranchise.id,
       selectedHomePitchId,
+      activeCustomGround,
     );
 
-    onConfirmCaptains(updated);
+    onConfirmCaptains(updated, activeCustomGround);
   };
 
   const selectedEntry = userFranchise.squad.find(
     (s) => s.player.id === selectedCaptainId,
   );
-  const selectedHomePitch = getPitchById(selectedHomePitchId);
+  const selectedHomePitch =
+    selectedHomePitchId === 'custom_home'
+      ? buildCustomGroundPitch(customGround)
+      : getPitchById(selectedHomePitchId);
 
   return (
     <main className="h-[100dvh] overflow-hidden flex flex-col justify-between stadium-canvas text-slate-100">
@@ -118,14 +153,15 @@ export const CaptainSelectScreen: React.FC<CaptainSelectScreenProps> = ({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
-              {PITCH_DATABASE.map((pitch) => {
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-6">
+              {PITCH_DATABASE.slice(0, 5).map((pitch) => {
                 const isPitchSelected = pitch.id === selectedHomePitchId;
                 return (
                   <button
                     key={pitch.id}
                     type="button"
                     aria-pressed={isPitchSelected}
+                    data-pitch-card={pitch.id}
                     onClick={() => {
                       soundEngine.playButtonTouch();
                       setSelectedHomePitchId(pitch.id);
@@ -137,7 +173,7 @@ export const CaptainSelectScreen: React.FC<CaptainSelectScreenProps> = ({
                     }`}
                   >
                     <div className="flex items-start justify-between gap-1">
-                      <span className="font-display text-base font-extrabold text-white leading-tight truncate">
+                      <span className="font-display text-sm font-extrabold text-white leading-tight truncate">
                         {pitch.name.split('(')[0].trim()}
                       </span>
                       {isPitchSelected && (
@@ -149,8 +185,8 @@ export const CaptainSelectScreen: React.FC<CaptainSelectScreenProps> = ({
                     </div>
                     <div className="mt-2 space-y-1 text-[10px] font-mono-num">
                       <div className="flex items-center justify-between text-slate-400">
-                        <span>Spin Turn</span>
-                        <span className="text-emerald-300 font-bold">{pitch.spinTurn}</span>
+                        <span>Spin</span>
+                        <span className="text-emerald-300 font-bold">{pitch.spinTurn}%</span>
                       </div>
                       <div className="h-1 w-full rounded-full bg-black/50 overflow-hidden">
                         <div
@@ -159,8 +195,8 @@ export const CaptainSelectScreen: React.FC<CaptainSelectScreenProps> = ({
                         />
                       </div>
                       <div className="flex items-center justify-between text-slate-400">
-                        <span>Pace Bounce</span>
-                        <span className="text-sky-300 font-bold">{pitch.paceBounce}</span>
+                        <span>Pace</span>
+                        <span className="text-sky-300 font-bold">{pitch.paceBounce}%</span>
                       </div>
                       <div className="h-1 w-full rounded-full bg-black/50 overflow-hidden">
                         <div
@@ -169,16 +205,232 @@ export const CaptainSelectScreen: React.FC<CaptainSelectScreenProps> = ({
                         />
                       </div>
                       <div className="flex items-center justify-between text-slate-400">
-                        <span>Flatness / Outfield</span>
+                        <span>Bat</span>
                         <span className="text-[#F5B82E] font-bold">
-                          {pitch.battingFlatness}/{pitch.outfieldSpeed}
+                          {pitch.battingFlatness}%
                         </span>
                       </div>
                     </div>
                   </button>
                 );
               })}
+
+              {/* CUSTOM GROUND Card */}
+              <button
+                type="button"
+                aria-pressed={selectedHomePitchId === 'custom_home'}
+                data-pitch-card="custom_home"
+                onClick={() => {
+                  soundEngine.playButtonTouch();
+                  setSelectedHomePitchId('custom_home');
+                }}
+                className={`neu-press rounded-xl p-3 text-left transition-all ${
+                  selectedHomePitchId === 'custom_home'
+                    ? 'border border-[#D4AF37] bg-gradient-to-br from-[#2B2210]/90 via-[#151822]/95 to-[#0B1018]/95 shadow-[0_0_20px_rgba(212,175,55,0.28)]'
+                    : 'border border-dashed border-[#D4AF37]/55 bg-[#0F1522]/85 hover:border-[#F5D26A]'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-1">
+                  <span className="inline-flex items-center gap-1 font-display text-sm font-extrabold text-[#FBE497] leading-tight">
+                    <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">Custom Ground</span>
+                  </span>
+                  {selectedHomePitchId === 'custom_home' && (
+                    <Check className="h-3.5 w-3.5 text-[#F5B82E] shrink-0" />
+                  )}
+                </div>
+                <div className="text-[10px] font-semibold text-slate-300 truncate mt-0.5">
+                  Home matches only
+                </div>
+                <div className="mt-2 space-y-1 text-[10px] font-mono-num">
+                  <div className="flex items-center justify-between text-slate-400">
+                    <span>Spin</span>
+                    <span className="text-emerald-300 font-bold">{customGround.spinPct}%</span>
+                  </div>
+                  <div className="h-1 w-full rounded-full bg-black/50 overflow-hidden">
+                    <div
+                      className="h-full bg-emerald-400"
+                      style={{ width: `${customGround.spinPct}%` }}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between text-slate-400">
+                    <span>Pace</span>
+                    <span className="text-sky-300 font-bold">{customGround.pacePct}%</span>
+                  </div>
+                  <div className="h-1 w-full rounded-full bg-black/50 overflow-hidden">
+                    <div
+                      className="h-full bg-sky-400"
+                      style={{ width: `${customGround.pacePct}%` }}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between text-slate-400">
+                    <span>Bat</span>
+                    <span className="text-[#F5B82E] font-bold">{customGround.battingPct}%</span>
+                  </div>
+                </div>
+              </button>
             </div>
+
+            {/* Expandable Custom Ground Pitch Slider Panel */}
+            {selectedHomePitchId === 'custom_home' && (
+              <div
+                data-custom-ground-panel="true"
+                className="rounded-xl border border-[#D4AF37]/50 bg-[#0B101B]/95 p-4 space-y-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-1 min-w-[220px] flex-col gap-1">
+                    <label
+                      htmlFor="custom-ground-name"
+                      className="text-[10px] font-extrabold uppercase tracking-wider text-[#FBE497]"
+                    >
+                      Custom Ground Name
+                    </label>
+                    <input
+                      id="custom-ground-name"
+                      type="text"
+                      maxLength={38}
+                      data-custom-ground-name="true"
+                      value={customGround.name}
+                      onChange={(e) =>
+                        setCustomGround((prev) => ({ ...prev, name: e.target.value }))
+                      }
+                      placeholder="Enter your custom stadium name..."
+                      className="w-full rounded-xl border border-[#9C7A3C]/55 bg-black/60 px-3 py-2 text-xs sm:text-sm font-semibold text-white placeholder:text-slate-500 focus:border-[#F5D26A] focus:outline-none"
+                    />
+                  </div>
+                  <div className="rounded-xl border border-emerald-400/35 bg-emerald-500/10 px-3 py-2 text-right">
+                    <div className="font-mono-num text-[10px] font-extrabold uppercase text-emerald-300">
+                      {selectedHomePitch.tagline}
+                    </div>
+                    <div className="text-[10px] text-slate-300">
+                      Applies ONLY to your home matches · Saved in Slot 1
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  {/* SPIN % */}
+                  <div className="rounded-xl border border-emerald-500/25 bg-black/40 p-3 space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="font-display text-xs font-extrabold uppercase tracking-wider text-emerald-300">
+                        SPIN %
+                      </span>
+                      <span
+                        data-value-spin="true"
+                        className="font-mono-num text-sm font-extrabold text-white"
+                      >
+                        {customGround.spinPct}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={1}
+                      data-slider-spin="true"
+                      value={customGround.spinPct}
+                      onChange={(e) =>
+                        setCustomGround((prev) => ({
+                          ...prev,
+                          spinPct: Number(e.target.value),
+                        }))
+                      }
+                      className="w-full accent-emerald-400 cursor-pointer"
+                    />
+                    <p className="text-[10px] text-slate-400">
+                      Turn, grip &amp; wicket/dot boost ·{' '}
+                      <strong className="text-emerald-200">
+                        {customGround.spinPct >= 70
+                          ? 'Rank Turner'
+                          : customGround.spinPct >= 40
+                            ? 'Balanced Grip'
+                            : 'Minimal Turn'}
+                      </strong>
+                    </p>
+                  </div>
+
+                  {/* PACE % */}
+                  <div className="rounded-xl border border-sky-500/25 bg-black/40 p-3 space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="font-display text-xs font-extrabold uppercase tracking-wider text-sky-300">
+                        PACE %
+                      </span>
+                      <span
+                        data-value-pace="true"
+                        className="font-mono-num text-sm font-extrabold text-white"
+                      >
+                        {customGround.pacePct}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={1}
+                      data-slider-pace="true"
+                      value={customGround.pacePct}
+                      onChange={(e) =>
+                        setCustomGround((prev) => ({
+                          ...prev,
+                          pacePct: Number(e.target.value),
+                        }))
+                      }
+                      className="w-full accent-sky-400 cursor-pointer"
+                    />
+                    <p className="text-[10px] text-slate-400">
+                      Seam, bounce &amp; speed zip ·{' '}
+                      <strong className="text-sky-200">
+                        {customGround.pacePct >= 70
+                          ? 'Lightning Seam'
+                          : customGround.pacePct >= 40
+                            ? 'True Carry'
+                            : 'Slow Skiddy'}
+                      </strong>
+                    </p>
+                  </div>
+
+                  {/* BATTING % */}
+                  <div className="rounded-xl border border-[#F5B82E]/30 bg-black/40 p-3 space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="font-display text-xs font-extrabold uppercase tracking-wider text-[#FBE497]">
+                        BATTING %
+                      </span>
+                      <span
+                        data-value-batting="true"
+                        className="font-mono-num text-sm font-extrabold text-white"
+                      >
+                        {customGround.battingPct}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={1}
+                      data-slider-batting="true"
+                      value={customGround.battingPct}
+                      onChange={(e) =>
+                        setCustomGround((prev) => ({
+                          ...prev,
+                          battingPct: Number(e.target.value),
+                        }))
+                      }
+                      className="w-full accent-[#F5B82E] cursor-pointer"
+                    />
+                    <p className="text-[10px] text-slate-400">
+                      Sweet spot &amp; boundaries ·{' '}
+                      <strong className="text-[#FDE047]">
+                        {customGround.battingPct >= 70
+                          ? 'Batting Belter'
+                          : customGround.battingPct >= 40
+                            ? 'Sporting Track'
+                            : 'Tough Deck'}
+                      </strong>
+                    </p>
+                  </div>
+                </div>
+              </div>
+            )}
           </section>
 
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] pb-3.5">

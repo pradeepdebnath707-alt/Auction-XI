@@ -1,3 +1,4 @@
+import { registerCustomFranchiseKit } from '../engine/athleteRig';
 import {
   AUCTION_SET_META,
   LiveMatchSnapshot,
@@ -49,6 +50,8 @@ export function inferSavePhaseLabel(session: SessionState): string {
     }
     case 'CHAMPION':
       return 'Season Podium';
+    case 'CAREER_HUB':
+      return `Dynasty Hub · S${session.careerDynasty?.seasonNumber ?? session.career.currentYear}`;
     case 'OFFSEASON':
       if (session.career.phase === 'MEGA_RETENTION') return 'Mega Retention';
       if (session.career.phase === 'CAREER_COMPLETE') return 'Career Complete';
@@ -81,6 +84,11 @@ export function loadSaveSlots(
         typeof rec.savedAtIso !== 'string'
       ) {
         return null;
+      }
+      if (rec.customFranchise) {
+        registerCustomFranchiseKit(rec.customFranchise);
+      } else if (rec.session?.config?.customFranchise) {
+        registerCustomFranchiseKit(rec.session.config.customFranchise);
       }
       return {
         ...rec,
@@ -159,6 +167,12 @@ export function saveSessionToSlot(
     savedAtIso: new Date().toISOString(),
     activeRules: session.config?.activeRules,
     playerRatings: session.playerRatings,
+    customGround: userFranchise?.customGround ?? session.config?.customGround ?? null,
+    customFranchise: session.config?.customFranchise ?? null,
+    customPlayers: session.config?.activeRules?.customPlayers ?? [],
+    isCareerDynasty: Boolean(session.isCareerDynasty),
+    clubTreasuryCr: session.careerDynasty?.clubTreasuryCr,
+    devModeUsed: Boolean(session.devModeUsed),
     session: clonedSession,
   };
 
@@ -209,6 +223,9 @@ export function autoSaveToSlot1(
           phaseLabel: result.savedRecord.phaseLabel,
           activeRules: session.config?.activeRules ?? null,
           playerRatings: session.playerRatings ?? null,
+          customGround: result.savedRecord.customGround ?? null,
+          customFranchise: result.savedRecord.customFranchise ?? null,
+          customPlayers: result.savedRecord.customPlayers ?? [],
           savedAtIso: result.savedRecord.savedAtIso,
         }),
       );

@@ -64,7 +64,7 @@ export function generateLeagueSchedule(
         homeFranchiseId: home.id,
         awayFranchiseId: away.id,
         pitch: home.homePitchId
-          ? getPitchById(home.homePitchId)
+          ? getPitchById(home.homePitchId, home.customGround)
           : getRandomPitch(),
         isTestMatch,
         completed: false,
@@ -299,7 +299,7 @@ export function simulateFixtureInstant(
     (fixture.stage !== 'LEAGUE'
       ? NEUTRAL_CHAMPIONSHIP_PITCH
       : home.homePitchId
-        ? getPitchById(home.homePitchId)
+        ? getPitchById(home.homePitchId, home.customGround)
         : getRandomPitch());
 
   const homeLineup = autoSelectLineup(home, mode, pitch, difficulty);

@@ -16,6 +16,10 @@ export interface SaveSystemContextValue {
     provider: (() => LiveMatchSnapshot) | null,
   ) => void;
   returnToMainMenu: () => void;
+  devModeUnlocked?: boolean;
+  devModeEnabled?: boolean;
+  unlockDevMode?: (code: string) => boolean;
+  toggleDevMode?: () => void;
 }
 
 const noop = () => {};
@@ -32,6 +36,10 @@ const DEFAULT_CONTEXT: SaveSystemContextValue = {
   deleteSlot: noop,
   registerLiveMatchProvider: noop,
   returnToMainMenu: noop,
+  devModeUnlocked: false,
+  devModeEnabled: false,
+  unlockDevMode: () => false,
+  toggleDevMode: noop,
 };
 
 export const SaveSystemContext =

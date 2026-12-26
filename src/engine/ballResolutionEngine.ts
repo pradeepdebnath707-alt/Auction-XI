@@ -958,14 +958,18 @@ export function getPlayerRankProfile(player: EnginePlayerInput | Player): {
   }
 
   const explicitOvr = (player as Player).ovr;
+  const isCustomClassD = (player as Player).customClassLabel === 'D';
   let ovr =
-    typeof explicitOvr === 'number' && explicitOvr >= 60 && explicitOvr <= 99
+    typeof explicitOvr === 'number' &&
+    explicitOvr >= (isCustomClassD ? 56 : 60) &&
+    explicitOvr <= 99
       ? Math.round(explicitOvr)
       : Math.round(clamp(rawScore * 0.85 + 10 + basePriceBoost, 60, 99));
 
   if (tier === 'S') ovr = Math.round(clamp(Math.max(92, ovr), 92, 99));
   else if (tier === 'A') ovr = Math.round(clamp(Math.max(85, ovr), 85, 91));
   else if (tier === 'B') ovr = Math.round(clamp(ovr, 78, 84));
+  else if (isCustomClassD) ovr = Math.round(clamp(ovr, 56, 65));
   else if (isRookie) ovr = Math.round(clamp(ovr, 60, 72));
   else ovr = Math.round(clamp(ovr, 64, 77));
 

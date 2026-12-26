@@ -179,6 +179,29 @@ export function resolveSeasonEraPresetId(eras: EraPool[]): SeasonEraPresetId {
   return 'ALL_TIME_MIX';
 }
 
+export const INDIAN_ARMY_NAVY_TRIBUTE_BADGE = 'INDIAN ARMY • NAVY';
+export const INDIAN_ARMY_NAVY_TRIBUTE_MESSAGE =
+  'Jai Hind! This custom franchise honors the bravery and dedication of the Indian Army & Indian Navy.';
+export const DEFAULT_TRIBUTE_PRIMARY_HEX = '#0B1F3A';
+export const DEFAULT_TRIBUTE_SECONDARY_HEX = '#2F5D3A';
+
+export interface CustomFranchiseConfig {
+  id: string;
+  name: string;
+  shortCode: string;
+  primaryHex: string;
+  secondaryHex: string;
+  isCustomTribute: true;
+  tributeBadge: string;
+}
+
+export interface CustomGroundProfile {
+  name: string;
+  spinPct: number; // 0..100
+  pacePct: number; // 0..100
+  battingPct: number; // 0..100
+}
+
 export interface OfficialFranchise {
   id: string;
   name: string;
@@ -187,6 +210,8 @@ export interface OfficialFranchise {
   primaryHex: string;
   secondaryHex: string;
   status: 'ACTIVE' | 'HISTORIC';
+  isCustomTribute?: boolean;
+  tributeBadge?: string;
 }
 
 export const OFFICIAL_IPL_FRANCHISES: OfficialFranchise[] = [
@@ -409,8 +434,21 @@ export interface Player {
   quote?: string;
   memeSpecialty?: string;
   previousTeam?: string | null;
+  currentTeamId?: string | null;
+  isCustomUserPlayer?: boolean;
+  customClassLabel?: 'S' | 'A' | 'B' | 'C' | 'D';
   skinTone?: 'fair' | 'medium_tan' | 'deep_dark';
   bodyBuild?: 'lean' | 'athletic' | 'muscular';
+  /** v1.3 Career Dynasty player jersey number (random by default, paid override in Jersey Studio) */
+  jerseyNumber?: number;
+  /** v1.3 Styling Salon appearance customization */
+  appearance?: PlayerAppearanceCustomization;
+  /** v1.3 Automated retirement age (38–40) */
+  retirementAge?: number;
+  /** v1.3 Veteran Mentorship tracking */
+  mentoredByPlayerId?: string;
+  mentorBoostApplied?: boolean;
+  mentorTraitGranted?: string;
   hiddenEngine: HiddenEngine;
 }
 
@@ -422,6 +460,7 @@ export interface ActiveRulesConfig {
   blazeOver: boolean;
   memeLordsEnabled: boolean;
   memePoolType: MemePoolType;
+  customPlayers?: Player[];
 }
 
 export const DEFAULT_ACTIVE_RULES: ActiveRulesConfig = {
@@ -430,6 +469,7 @@ export const DEFAULT_ACTIVE_RULES: ActiveRulesConfig = {
   blazeOver: false,
   memeLordsEnabled: false,
   memePoolType: 'MIXED',
+  customPlayers: [],
 };
 
 export function normalizeActiveRules(
@@ -442,6 +482,7 @@ export function normalizeActiveRules(
     blazeOver: Boolean(rules?.blazeOver),
     memeLordsEnabled: Boolean(rules?.memeLordsEnabled),
     memePoolType: rules?.memePoolType === 'ALL_MEME_BLITZ' ? 'ALL_MEME_BLITZ' : 'MIXED',
+    customPlayers: Array.isArray(rules?.customPlayers) ? [...rules.customPlayers] : [],
   };
   // ALL-MEME BLITZ is exclusive to BLITZ mode
   if (base.memePoolType === 'ALL_MEME_BLITZ' && mode !== 'BLITZ') {
@@ -709,7 +750,8 @@ export type PitchId =
   | 'gabba'
   | 'wanderers'
   | 'dubai'
-  | 'neutral_championship';
+  | 'neutral_championship'
+  | 'custom_home';
 
 export interface PitchProfile {
   id: PitchId;
@@ -730,6 +772,8 @@ export interface PitchProfile {
   bigBoundary?: boolean;
   dewChasingBonus?: boolean;
   isNeutralChampionship?: boolean;
+  isCustomGround?: boolean;
+  customGround?: CustomGroundProfile | null;
 }
 
 export type TransportMode = 'WIFI_HOTSPOT' | 'NEARBY_P2P' | 'ONLINE_RELAY';
@@ -752,6 +796,8 @@ export interface RoomConfig {
   customRules?: FreestyleRules;
   shuffleDeckConfig?: BalancedShuffleDeckConfig;
   activeRules?: ActiveRulesConfig;
+  customFranchise?: CustomFranchiseConfig | null;
+  customGround?: CustomGroundProfile | null;
 }
 
 export interface AcquiredPlayer {
@@ -765,6 +811,8 @@ export interface Franchise {
   shortCode: string;
   accentHex: string;
   secondaryHex?: string;
+  isCustomTribute?: boolean;
+  tributeBadge?: string;
   isBot: boolean;
   isHost: boolean;
   purseRemainingCr: number;
@@ -772,8 +820,11 @@ export interface Franchise {
   captainTenureYears?: number;
   lastCaptainId?: string | null;
   homePitchId?: PitchId;
+  customGround?: CustomGroundProfile | null;
   seasonalFormFactor?: number;
   savedTournamentXI?: MatchLineup | null;
+  /** v1.3 Career Dynasty custom franchise kit (never applied in standard IPL mode) */
+  customJerseyKit?: JerseyKitConfig | null;
   squad: AcquiredPlayer[];
 }
 
@@ -1148,6 +1199,7 @@ export interface CareerState {
 export type ScreenRoute =
   | 'HOME'
   | 'FRANCHISE_SELECT'
+  | 'CAREER_HUB'
   | 'AUCTION'
   | 'CAPTAIN_SELECT'
   | 'TOURNAMENT_HUB'
@@ -1191,6 +1243,12 @@ export interface SessionState {
   activeHomeLineup: MatchLineup | null;
   activeAwayLineup: MatchLineup | null;
   restoredMatchSnapshot?: LiveMatchSnapshot | null;
+  /** v1.3 Separate Career Dynasty Mode state & Developer Mode safeguards */
+  isCareerDynasty?: boolean;
+  careerDynasty?: CareerDynastyState | null;
+  pendingCareerDynastyStart?: boolean;
+  devModeEnabled?: boolean;
+  devModeUsed?: boolean;
 }
 
 export interface LegacyPlayerTotals {
@@ -1268,6 +1326,268 @@ export interface SaveSlotRecord {
   savedAtIso: string;
   activeRules?: ActiveRulesConfig;
   playerRatings?: Record<string, number>;
+  customGround?: CustomGroundProfile | null;
+  customFranchise?: CustomFranchiseConfig | null;
+  customPlayers?: Player[];
+  isCareerDynasty?: boolean;
+  clubTreasuryCr?: number;
+  devModeUsed?: boolean;
   session: SessionState;
+}
+
+/* ============================================================================
+   v1.3.00 — Jersey Customization Studio (Career Dynasty Mode ONLY)
+   ============================================================================ */
+
+export type JerseyTier = 'STARTER' | 'PRO' | 'SIGNATURE';
+
+export type JerseyStyleId =
+  | 'classic_solid'
+  | 'dual_tone_split'
+  | 'heritage_pinstripe'
+  | 'diagonal_sash'
+  | 'gradient_fade'
+  | 'chevron_wave'
+  | 'camo_pulse'
+  | 'lightning_bolt'
+  | 'royal_crown'
+  | 'neon_circuit'
+  | 'tribal_armor'
+  | 'horizon_sunrise'
+  | 'elemental_ember'
+  | 'storm_vortex'
+  | 'dynasty_legend';
+
+export type JerseyMaterialId = 'matte' | 'glossy' | 'metallic' | 'knit';
+
+export type JerseyFontId =
+  | 'modern_sans_bold'
+  | 'classic_block_athletic'
+  | 'condensed_varsity'
+  | 'brush_script_accent'
+  | 'scifi_geometric';
+
+export type JerseyCollarId =
+  | 'crew_neck'
+  | 'classic_v_neck'
+  | 'mandarin_band'
+  | 'folded_polo'
+  | 'split_ribbed_pro';
+
+export type JerseyTrimId =
+  | 'solid_cuff'
+  | 'dual_stripe'
+  | 'angled_chevron'
+  | 'contrast_raglan'
+  | 'elemental_piping';
+
+export interface JerseyColorPalette {
+  id: string;
+  group:
+    | 'Signature & Elemental'
+    | 'Classic Franchise'
+    | 'Bold & Modern'
+    | 'Heritage & Royal'
+    | 'Neon & Night-Match';
+  name: string;
+  primary: string;
+  secondary: string;
+  accent: string;
+}
+
+export interface JerseyKitConfig {
+  styleId: JerseyStyleId;
+  paletteId: string;
+  primaryHex: string;
+  secondaryHex: string;
+  accentHex: string;
+  customSwatchesUnlocked: boolean;
+  materialId: JerseyMaterialId;
+  fontId: JerseyFontId;
+  collarId: JerseyCollarId;
+  trimId: JerseyTrimId;
+  prestigeGoldFoil: boolean;
+  unlockedStyleIds: JerseyStyleId[];
+  unlockedMaterialIds: JerseyMaterialId[];
+  unlockedFontIds: JerseyFontId[];
+  unlockedCollarIds: JerseyCollarId[];
+  unlockedTrimIds: JerseyTrimId[];
+  customNumberPlayerIds: string[];
+}
+
+/* ============================================================================
+   v1.3.00 — Styling Salon & Career Dynasty Mode (16-Season Arc)
+   ============================================================================ */
+
+export type BeardStyleId = 'clean' | 'stubble' | 'full_beard' | 'goatee' | 'imperial';
+export type HairStyleId = 'short_crop' | 'fade_pomp' | 'slick_back' | 'curly_volume' | 'buzz';
+export type SpecsStyleId = 'none' | 'aviator_shades' | 'sport_visor' | 'classic_frames';
+
+export interface PlayerAppearanceCustomization {
+  beardStyle: BeardStyleId;
+  hairStyle: HairStyleId;
+  specsStyle: SpecsStyleId;
+  nickname?: string;
+}
+
+export type SponsorshipTier = 'TIER_1' | 'TIER_2';
+
+export interface SponsorshipDeal {
+  id: string;
+  tier: SponsorshipTier;
+  brandName: string;
+  seasonalRevenueCr: number;
+  targetDescription: string;
+  targetMetric: 'WIN_RATE' | 'PLAYOFFS' | 'VALUATION' | 'FAN_LOYALTY';
+  targetValue: number;
+  active: boolean;
+  metLastSeason?: boolean;
+}
+
+export interface ClubTreasuryLedgerEntry {
+  id: string;
+  season: number;
+  category:
+    | 'TICKETING'
+    | 'SPONSORSHIP'
+    | 'PRIZE_MONEY'
+    | 'MERCH_LICENSING'
+    | 'FACILITY_UPKEEP'
+    | 'UPGRADE'
+    | 'OFF_BOOKS_TRADE'
+    | 'JERSEY_STUDIO'
+    | 'STYLING_SALON'
+    | 'DEV_MODE';
+  label: string;
+  amountCr: number; // +ve income, -ve expense
+  createdAtIso: string;
+}
+
+export interface MedicalFacilityState {
+  tier: 1 | 2 | 3 | 4 | 5;
+  injuryReductionPct: number;
+  fatigueRecoveryPct: number;
+  seasonalUpkeepCr: number;
+}
+
+export type ScoutingFocus = 'DOMESTIC_GEMS' | 'INTERNATIONAL' | 'ROLE_SPECIFIC';
+
+export interface ScoutingNetworkState {
+  tier: 1 | 2 | 3 | 4 | 5;
+  focus: ScoutingFocus;
+  accuracyBandPct: number; // ±OVR error band narrows per tier
+  seasonalUpkeepCr: number;
+}
+
+export interface CoachingStaffState {
+  headCoachTier: 1 | 2 | 3 | 4 | 5;
+  battingCoachTier: 1 | 2 | 3 | 4 | 5;
+  bowlingCoachTier: 1 | 2 | 3 | 4 | 5;
+  fieldingCoachTier: 1 | 2 | 3 | 4 | 5;
+  seasonalUpkeepCr: number;
+}
+
+export type ModularPitchVariant =
+  | 'BALANCED'
+  | 'SPIN_FRIENDLY'
+  | 'PACE_BOUNCE'
+  | 'BATTING_PARADISE';
+
+export interface StadiumExpansionState {
+  tier: 1 | 2 | 3 | 4 | 5;
+  name: string;
+  seatCapacity: number;
+  hospitalitySuites: number;
+  fanLoyaltyPct: number; // 0..100
+  gateReceiptCeilingCr: number;
+  activePitch: ModularPitchVariant;
+  unlockedPitches: ModularPitchVariant[];
+  seasonalUpkeepCr: number;
+}
+
+export interface MentorshipPairing {
+  id: string;
+  mentorPlayerId: string;
+  mentorName: string;
+  rookiePlayerId: string;
+  rookieName: string;
+  boostType: 'BATTING_COMPOSURE' | 'DEATH_BOWLING' | 'ALL_ROUND_IQ' | 'GLOVEWORK';
+  ovrBoost: number;
+  traitGranted: string;
+  seasonStarted: number;
+}
+
+export interface RetirementForecast {
+  playerId: string;
+  playerName: string;
+  role: PlayerRole;
+  currentAge: number;
+  predictedRetirementAge: number;
+  seasonsRemaining: number;
+  ovr: number;
+}
+
+export interface HallOfFameEntry {
+  playerId: string;
+  playerName: string;
+  role: PlayerRole;
+  jerseyNumber: number;
+  retiredSeason: number;
+  ageAtRetirement: number;
+  matches: number;
+  runs: number;
+  wickets: number;
+  mvpAwards: number;
+  keyFeat: string;
+  franchiseName: string;
+  franchiseShortCode: string;
+  isDevFlagged?: boolean;
+}
+
+export interface BoardEvaluationReport {
+  season: number;
+  commercialSolvencyPassed: boolean;
+  treasuryBalanceCr: number;
+  sponsorshipTargetsPassed: boolean;
+  tier1Met: boolean;
+  tier2Met: boolean;
+  valuationMilestoneCr: number;
+  actualValuationCr: number;
+  valuationPassed: boolean;
+  overallGrade: 'A+' | 'A' | 'B' | 'C' | 'D';
+  boardConfidenceAfter: number;
+  verdictText: string;
+  revenueBreakdown: {
+    ticketingCr: number;
+    sponsorshipCr: number;
+    prizeMoneyCr: number;
+    merchLicensingCr: number;
+    upkeepCr: number;
+    netCashflowCr: number;
+  };
+}
+
+export interface CareerDynastyState {
+  chairpersonName: string;
+  seasonNumber: number; // 1..16
+  maxDynastySeasons: 16;
+  clubTreasuryCr: number;
+  clubValuationCr: number;
+  boardConfidence: number; // 0..100
+  titlesWon: number;
+  merchLicensingRateCr: number;
+  sponsorships: SponsorshipDeal[];
+  medical: MedicalFacilityState;
+  scouting: ScoutingNetworkState;
+  coaching: CoachingStaffState;
+  stadium: StadiumExpansionState;
+  jerseyKit: JerseyKitConfig;
+  mentorships: MentorshipPairing[];
+  hallOfFame: HallOfFameEntry[];
+  ledger: ClubTreasuryLedgerEntry[];
+  boardReports: BoardEvaluationReport[];
+  preSeasonStageCompleted: boolean;
+  seasonArchivedForCurrentYear: boolean;
+  offBooksTradesThisSeason: number;
 }
 

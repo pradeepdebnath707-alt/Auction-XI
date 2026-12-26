@@ -17,7 +17,10 @@ import {
   addCr,
   allSquadsMeetMinimum,
   beginAuctionSet,
+  BID_INCREMENT_HIGH_CR,
   formatCr,
+  formatInrIncrement,
+  getBidIncrement,
   getNextBidAmount,
   getOverseasCount,
   getSafeMaxBidCr,
@@ -25,6 +28,7 @@ import {
   resolveCurrentLot,
   roundCr,
   selectAuctionDeckMode,
+  subCr,
   submitJumpBid,
   toggleHumanSkip,
   toggleSkipEntireSet,
@@ -178,11 +182,18 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
     }
   };
 
+  const activeIncrementCr = useMemo(
+    () => getBidIncrement(auction.currentBidCr),
+    [auction.currentBidCr],
+  );
+  const activeIncrementLabel = formatInrIncrement(activeIncrementCr);
+  const jumpIncrementLabel = formatInrIncrement(BID_INCREMENT_HIGH_CR);
+
   const raisePaddleTargetCr = useMemo(
     () =>
       currentPlayer
         ? auction.highestBidderId
-          ? addCr(auction.currentBidCr, 0.25)
+          ? getNextBidAmount(auction.currentBidCr, auction.highestBidderId)
           : roundCr(currentPlayer.basePriceCr)
         : 0,
     [currentPlayer, auction.currentBidCr, auction.highestBidderId],
@@ -215,8 +226,11 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
   }, [currentPlayer, userFranchise, mode, config.difficulty]);
 
   const jump100TargetCr = useMemo(
-    () => addCr(auction.currentBidCr, 1.0),
-    [auction.currentBidCr],
+    () =>
+      currentPlayer && !auction.highestBidderId
+        ? addCr(currentPlayer.basePriceCr, BID_INCREMENT_HIGH_CR)
+        : addCr(auction.currentBidCr, BID_INCREMENT_HIGH_CR),
+    [currentPlayer, auction.currentBidCr, auction.highestBidderId],
   );
 
   const jump100Validation = useMemo(() => {
@@ -239,6 +253,16 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
     mode,
     config.difficulty,
   ]);
+
+  const mandatorySlotsLeftAfterBid = Math.max(
+    0,
+    mode.minSquadSize - (userFranchise.squad.length + 1),
+  );
+  const mandatoryReserveCr = roundCr(mandatorySlotsLeftAfterBid * 0.2);
+  const projectedPurseAfterBidCr = Math.max(
+    0,
+    subCr(userFranchise.purseRemainingCr, raisePaddleTargetCr),
+  );
 
   const userSkipped = auction.skippedByFranchiseIds.includes(userFranchise.id);
   const userSkippedSet = auction.skippedSetByFranchiseIds.includes(
@@ -1703,7 +1727,7 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
                         isLeader
                           ? 'vintage-leader-row'
                           : isUser
-                            ? 'border border-[#00E5FF]/55 border-l-2 border-l-[#00E5FF] bg-[#131A26]/90'
+                            ? 'border border-[#00E5FF]/60 bg-[#131A26]/90'
                             : 'border border-[#9C7A3C]/20 bg-[#0A0C10]/85'
                       }`}
                     >
@@ -2122,14 +2146,14 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
                       style={{ fontSize: 'clamp(9px, 0.95vw, 12px)' }}
                     >
                       <HandCoins className="h-3 w-3 shrink-0" />
-                      <span className="lg:hidden">
+                      <span className="lg:hidden font-mono-num tabular-nums">
                         {auction.highestBidderId
-                          ? 'BID +0.25'
+                          ? `+${activeIncrementLabel}`
                           : `BID ${formatCompactPurseCr(raisePaddleTargetCr).replace(' Cr', 'Cr')}`}
                       </span>
-                      <span className="hidden lg:inline">
+                      <span className="hidden lg:inline tabular-nums">
                         {auction.highestBidderId
-                          ? 'BID +0.25 Cr'
+                          ? `BID +${activeIncrementLabel}`
                           : `BID ${formatCompactPurseCr(raisePaddleTargetCr)}`}
                       </span>
                     </button>
@@ -2143,8 +2167,8 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
                       style={{ fontSize: 'clamp(9px, 0.95vw, 12px)' }}
                     >
                       <TrendingUp className="h-3 w-3 shrink-0" />
-                      <span className="lg:hidden">JUMP +1.0</span>
-                      <span className="hidden lg:inline">JUMP +1.00 Cr</span>
+                      <span className="lg:hidden font-mono-num tabular-nums">+{jumpIncrementLabel.replace(' Cr', 'Cr')}</span>
+                      <span className="hidden lg:inline tabular-nums">JUMP +{jumpIncrementLabel}</span>
                     </button>
                   </div>
                 </div>
@@ -2173,14 +2197,17 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
                   </h2>
                 </div>
 
-                {/* Purse Left Bar */}
-                <div className="vintage-inset p-1.5 lg:p-2.5 space-y-1 lg:space-y-1.5 shrink-0">
+                {/* Official Auction Purse vs Club Treasury Cap-Impact Preview */}
+                <div
+                  data-cap-impact-preview="true"
+                  className="vintage-inset p-1.5 lg:p-2.5 space-y-1 lg:space-y-1.5 shrink-0"
+                >
                   <div className="flex items-center justify-between gap-1 text-[8.5px] lg:text-[10.5px]">
                     <span className="text-slate-400 font-semibold whitespace-nowrap">
                       <span className="lg:hidden">Purse</span>
-                      <span className="hidden lg:inline">Purse Left</span>
+                      <span className="hidden lg:inline">Auction Purse</span>
                     </span>
-                    <strong className="font-mono-num text-[9.5px] lg:text-xs text-[#FBE497] whitespace-nowrap">
+                    <strong className="font-mono-num text-[9.5px] lg:text-xs text-[#FBE497] tabular-nums whitespace-nowrap">
                       <span className="lg:hidden">{formatCompactPurseCr(userFranchise.purseRemainingCr).replace(' Cr', 'Cr')}</span>
                       <span className="hidden lg:inline">{formatCompactPurseCr(userFranchise.purseRemainingCr)}</span>
                     </strong>
@@ -2190,6 +2217,21 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
                       className="h-full rounded-full bg-gradient-to-r from-[#9C7A3C] via-[#D4AF37] to-[#FBE497]"
                       style={{ width: `${pursePct}%` }}
                     />
+                  </div>
+                  <div className="flex items-center justify-between gap-1 text-[7.5px] lg:text-[9.5px] font-mono-num tabular-nums text-slate-300">
+                    <span className="truncate">
+                      <span className="lg:hidden">Post-bid</span>
+                      <span className="hidden lg:inline">If bid wins</span>
+                    </span>
+                    <strong className={userBidValidation.allowed ? 'text-emerald-300' : 'text-amber-300'}>
+                      {formatCompactPurseCr(projectedPurseAfterBidCr).replace(' Cr', 'Cr')}
+                    </strong>
+                  </div>
+                  <div className="hidden lg:flex items-center justify-between gap-1 text-[9px] font-mono-num tabular-nums text-slate-400 border-t border-white/[0.06] pt-1">
+                    <span>Reserve / Cap</span>
+                    <span>
+                      {formatCompactPurseCr(mandatoryReserveCr)} / ₹{mode.startingPurseCr} Cr
+                    </span>
                   </div>
                 </div>
 
