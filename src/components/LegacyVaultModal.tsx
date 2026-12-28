@@ -136,11 +136,11 @@ export const LegacyVaultModal: React.FC<LegacyVaultModalProps> = ({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {/* Strict Scope Toggle */}
+            {/* Strict Scope Toggle — Unboxed Underline Tabs */}
             <div
               role="tablist"
               aria-label="Legacy Vault data scope"
-              className="inline-flex items-center rounded-xl border border-white/10 bg-black/45 p-0.5 gap-0.5"
+              className="inline-flex items-center gap-4 border-b border-white/10"
             >
               <button
                 type="button"
@@ -151,10 +151,10 @@ export const LegacyVaultModal: React.FC<LegacyVaultModalProps> = ({
                   soundEngine.playButtonTouch();
                   setScope('SEASON');
                 }}
-                className={`min-h-[34px] rounded-lg px-2.5 py-1 text-[10.5px] font-bold whitespace-nowrap transition ${
+                className={`min-h-[38px] border-b-2 px-1 py-1.5 text-[11px] font-bold whitespace-nowrap transition ${
                   scope === 'SEASON'
-                    ? 'bg-[#00E5FF] text-[#090D1A]'
-                    : 'text-slate-300 hover:text-white'
+                    ? 'border-[#F5B041] text-[#F8F6F0]'
+                    : 'border-transparent text-[#A3A097] hover:text-[#F8F6F0]'
                 }`}
               >
                 Current Season
@@ -168,10 +168,10 @@ export const LegacyVaultModal: React.FC<LegacyVaultModalProps> = ({
                   soundEngine.playButtonTouch();
                   setScope('ALL_TIME');
                 }}
-                className={`min-h-[34px] rounded-lg px-2.5 py-1 text-[10.5px] font-bold whitespace-nowrap transition ${
+                className={`min-h-[38px] border-b-2 px-1 py-1.5 text-[11px] font-bold whitespace-nowrap transition ${
                   scope === 'ALL_TIME'
-                    ? 'bg-[#F5B82E] text-[#090D1A]'
-                    : 'text-slate-300 hover:text-white'
+                    ? 'border-[#F5B041] text-[#F5B041]'
+                    : 'border-transparent text-[#A3A097] hover:text-[#F8F6F0]'
                 }`}
               >
                 All-Time 50-Yr
@@ -497,8 +497,8 @@ export const LegacyVaultModal: React.FC<LegacyVaultModalProps> = ({
               </button>
             </header>
 
-            {/* Interactive Filter Pills */}
-            <div className="shrink-0 flex flex-wrap items-center gap-1.5 border-b border-white/[0.08] bg-black/35 px-4 py-2.5">
+            {/* Clean Unboxed Underline Filter Tabs */}
+            <div className="shrink-0 flex flex-wrap items-center gap-4 border-b border-white/[0.08] px-4">
               {(
                 [
                   { id: 'RUNS', label: 'Runs' },
@@ -513,10 +513,10 @@ export const LegacyVaultModal: React.FC<LegacyVaultModalProps> = ({
                   data-leaderboard-filter={tab.id}
                   aria-pressed={drillDownMetric === tab.id}
                   onClick={() => openDrillDown(tab.id)}
-                  className={`min-h-[34px] rounded-lg px-3 py-1 text-xs font-bold whitespace-nowrap transition ${
+                  className={`min-h-[40px] border-b-2 px-1 py-2 text-xs font-bold whitespace-nowrap transition ${
                     drillDownMetric === tab.id
-                      ? 'bg-[#F5B82E] text-[#090D1A]'
-                      : 'border border-white/15 bg-white/[0.05] text-slate-300 hover:text-white'
+                      ? 'border-[#F5B041] text-[#F5B041]'
+                      : 'border-transparent text-[#A3A097] hover:text-[#F8F6F0]'
                   }`}
                 >
                   {tab.label}

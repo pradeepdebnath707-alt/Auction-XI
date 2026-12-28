@@ -135,6 +135,20 @@ import {
   normalizeActiveRules,
 } from '../engine/types';
 import { getMemePlayerByIdOrName } from '../engine/memePlayers';
+import {
+  getActiveBowlingPlan,
+  resolveScheduledBowlerForOver,
+} from '../engine/bowlingPlanEngine';
+import { detectNewlyTriggeredMilestones } from '../engine/milestoneEngine';
+import {
+  BoundaryCelebrationEvent,
+  BoundaryCelebrationOverlay,
+} from './BoundaryCelebrationOverlay';
+import { MatchIntroOverlay } from './MatchIntroOverlay';
+import {
+  MilestoneCelebrationEvent,
+  MilestoneCelebrationOverlay,
+} from './MilestoneCelebrationOverlay';
 import { StadiumDecisionBoard } from './StadiumDecisionBoard';
 
 interface MatchSimScreenProps {
@@ -152,6 +166,7 @@ interface MatchSimScreenProps {
   onToggleMute: () => void;
   initialMatchSnapshot?: LiveMatchSnapshot | null;
   onBackToHub?: () => void;
+  onOpenDynastyHub?: () => void;
   onMatchComplete: (completedFixture: MatchFixture) => void;
 }
 
@@ -438,6 +453,7 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
   onToggleMute,
   initialMatchSnapshot = null,
   onBackToHub,
+  onOpenDynastyHub,
   onMatchComplete,
 }) => {
   const effectiveRules = useMemo(
@@ -523,6 +539,16 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
   } | null>(null);
 
   const [eventCallout, setEventCallout] = useState<BroadcastCallout | null>(null);
+  const [boundaryBurst, setBoundaryBurst] =
+    useState<BoundaryCelebrationEvent | null>(null);
+  const [showMatchIntro, setShowMatchIntro] = useState<boolean>(
+    () => !matchingSnap && innings1.ballsBowled === 0 && !fixture.completed,
+  );
+  const [milestoneQueue, setMilestoneQueue] = useState<
+    MilestoneCelebrationEvent[]
+  >([]);
+  const [bowlingPlanToast, setBowlingPlanToast] = useState<string | null>(null);
+  const preMilestoneSpeedRef = useRef<SimSpeed | null>(null);
   const [shakeActive, setShakeActive] = useState<boolean>(false);
   const [decisionBoard, setDecisionBoard] = useState<DecisionBoardState | null>(
     null,
@@ -538,6 +564,7 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
     4: { bat: MAX_DRS_REVIEWS_PER_INNINGS, bowl: MAX_DRS_REVIEWS_PER_INNINGS },
   });
   const seenMilestonesRef = useRef<Set<string>>(new Set());
+  const seenOverlayMilestonesRef = useRef<Set<string>>(new Set());
   const drsTimersRef = useRef<number[]>([]);
 
   const [showSubModal, setShowSubModal] = useState<boolean>(false);
@@ -687,6 +714,18 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
   }, [eventCallout]);
 
   useEffect(() => {
+    if (!boundaryBurst) return;
+    const t = window.setTimeout(() => setBoundaryBurst(null), 1750);
+    return () => window.clearTimeout(t);
+  }, [boundaryBurst]);
+
+  useEffect(() => {
+    if (!bowlingPlanToast) return;
+    const t = window.setTimeout(() => setBowlingPlanToast(null), 2400);
+    return () => window.clearTimeout(t);
+  }, [bowlingPlanToast]);
+
+  useEffect(() => {
     if (!shakeActive) return;
     const t = window.setTimeout(() => setShakeActive(false), 300);
     return () => window.clearTimeout(t);
@@ -807,9 +846,12 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
     !innings4;
   const isInningsBreak = isBreakAfter1 || isBreakAfter2 || isBreakAfter3;
 
+  const activeMilestone = milestoneQueue[0] ?? null;
   const currentOverKey = `${inningsNum}_${Math.floor(activeInnings.ballsBowled / 6)}`;
   const awaitingBowlerPick =
     !matchResult &&
+    !showMatchIntro &&
+    !activeMilestone &&
     !showSubModal &&
     !showOrderModal &&
     !isInningsBreak &&
@@ -821,6 +863,44 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
   useEffect(() => {
     setBowlerModalDismissed(false);
   }, [currentOverKey]);
+
+  // Auto-assign scheduled bowler from the franchise's active Saved Bowling Plan when valid
+  useEffect(() => {
+    if (!awaitingBowlerPick) return;
+    const modeForTeam =
+      bowlingLineup.bowlingSelectionMode ?? bowlingTeam.bowlingSelectionMode ?? 'MANUAL';
+    const planOvers =
+      bowlingLineup.bowlingPlanOvers ??
+      getActiveBowlingPlan(
+        bowlingTeam.savedBowlingPlans,
+        bowlingLineup.activeBowlingPlanId ?? bowlingTeam.activeBowlingPlanId,
+      ).overs;
+
+    if (modeForTeam !== 'PLAN') return;
+    const resolved = resolveScheduledBowlerForOver({
+      innings: activeInnings,
+      mode: modeForTeam,
+      planOvers,
+      bowlingFranchise: bowlingTeam,
+    });
+    if (resolved.bowlerId) {
+      const chosen = activeInnings.bowlingCard.find(
+        (bw) => bw.playerId === resolved.bowlerId,
+      );
+      const updated = selectNextBowler(activeInnings, resolved.bowlerId);
+      setActiveInningsState(updated);
+      setPickedOverKey(currentOverKey);
+      if (chosen) {
+        setBowlingPlanToast(
+          `Bowling Plan · Over ${resolved.overNumber}: ${chosen.name}`,
+        );
+      }
+    } else if (resolved.fallbackReason && resolved.fallbackReason !== 'Manual mode active') {
+      setBowlingPlanToast(
+        `Manual pick needed · ${resolved.fallbackReason}`,
+      );
+    }
+  }, [awaitingBowlerPick, currentOverKey]);
 
   const startNextInnings = (pauseForSub = false) => {
     const prevInn = activeInnings;
@@ -1321,6 +1401,61 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
       milestoneShown = true;
     }
 
+    // Queue dedicated full-card Milestone Celebration Screens (50, 100, 3W, 5W, Hat-Trick, Triple Burst, Maiden Wicket Over)
+    const triggeredMilestones = detectNewlyTriggeredMilestones(
+      next,
+      inningsNum,
+      seenOverlayMilestonesRef.current,
+    );
+    if (triggeredMilestones.length > 0) {
+      const mappedEvents: MilestoneCelebrationEvent[] = triggeredMilestones.map((m) => {
+        const team = m.isWicketMilestone ? bowlingTeam : battingTeam;
+        const squadMatch = team.squad.find((s) => s.player.id === m.playerId)?.player;
+        const memePlayer = effectiveRules.memeLordsEnabled
+          ? getMemePlayerByIdOrName(m.playerName)
+          : null;
+        return {
+          id: `${m.dedupeKey}_${nowId}`,
+          kind: m.kind,
+          playerId: m.playerId,
+          playerName: m.playerName,
+          headline: m.headline,
+          subline: m.subline,
+          statLabel: m.statLabel,
+          teamCode: team.shortCode,
+          teamAccentHex: team.accentHex,
+          isWicketMilestone: m.isWicketMilestone,
+          playerVisual: squadMatch
+            ? {
+                id: squadMatch.id,
+                name: squadMatch.name,
+                previousTeam: squadMatch.previousTeam,
+                skinTone: squadMatch.skinTone,
+                bodyBuild: squadMatch.bodyBuild,
+                isMemePlayer: Boolean(squadMatch.isMemePlayer || memePlayer),
+                currentTeamId: team.id,
+                jerseyNumber: squadMatch.jerseyNumber,
+                jerseyNumberLabel: squadMatch.jerseyNumberLabel,
+                appearance: squadMatch.appearance,
+              }
+            : {
+                id: m.playerId,
+                name: m.playerName,
+                previousTeam: team.shortCode,
+                isMemePlayer: Boolean(memePlayer),
+                currentTeamId: team.id,
+              },
+          customJerseyKit: team.customJerseyKit ?? null,
+          forceHelmet: Boolean(squadMatch?.isMemePlayer || memePlayer),
+        };
+      });
+      if (preMilestoneSpeedRef.current === null) {
+        preMilestoneSpeedRef.current = speed;
+      }
+      setSpeed('PAUSED');
+      setMilestoneQueue((prev) => [...prev, ...mappedEvents]);
+    }
+
     const memeBatter = effectiveRules.memeLordsEnabled
       ? getMemePlayerByIdOrName(latest.batterName)
       : null;
@@ -1384,6 +1519,14 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
     } else if (latest.isBoundarySix) {
       matchSfx.playSix();
       triggerShake();
+      setBoundaryBurst({
+        id: nowId,
+        runs: 6,
+        batterName: latest.batterName,
+        teamShortCode: battingTeam.shortCode,
+        teamAccentHex: battingTeam.accentHex,
+        teamSecondaryHex: battingTeam.secondaryHex,
+      });
       setEventCallout({
         id: nowId,
         kind: 'SIX',
@@ -1401,6 +1544,14 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
       }
     } else if (latest.isBoundaryFour) {
       matchSfx.playFour();
+      setBoundaryBurst({
+        id: nowId,
+        runs: 4,
+        batterName: latest.batterName,
+        teamShortCode: battingTeam.shortCode,
+        teamAccentHex: battingTeam.accentHex,
+        teamSecondaryHex: battingTeam.secondaryHex,
+      });
       setEventCallout({
         id: nowId,
         kind: 'FOUR',
@@ -1498,6 +1649,8 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
   ) => {
     if (
       matchResult ||
+      showMatchIntro ||
+      activeMilestone ||
       superOverState ||
       showSubModal ||
       showOrderModal ||
@@ -1711,6 +1864,9 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
     clearInteractivePlay();
     soundEngine.playButtonTouch();
     setSpeed('PAUSED');
+    setBoundaryBurst(null);
+    setMilestoneQueue([]);
+    preMilestoneSpeedRef.current = null;
 
     // Innings-aware INSTANT: In 1st innings (or earlier Test innings), finish ONLY the current innings and stop at Innings Break!
     if (inningsNum === 1) {
@@ -1944,6 +2100,8 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
   useEffect(() => {
     if (
       speed === 'PAUSED' ||
+      showMatchIntro ||
+      activeMilestone ||
       matchResult ||
       superOverState ||
       showSubModal ||
@@ -2902,8 +3060,17 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
       />
 
       {/* LAYER 0.5: UNOBSTRUCTED 2.5D LIVE PITCH & STADIUM CANVAS (No backdrop-blur over Canvas) */}
-      <div className="pointer-events-none fixed inset-x-0 top-[46px] bottom-[56px] z-10 flex items-center justify-center">
-        <div className="w-full h-full">
+      <div className="pointer-events-none fixed inset-x-0 top-[46px] bottom-[56px] z-10 flex items-center justify-center overflow-hidden">
+        <div
+          className="w-full h-full transition-transform duration-500 ease-out"
+          style={{
+            transform: boundaryBurst
+              ? 'scale(1.035) translate3d(0, -4px, 0)'
+              : interactivePhase === 'BALL_IN_PLAY'
+                ? 'scale(1.02) translate3d(0, 0, 0)'
+                : 'scale(1) translate3d(0, 0, 0)',
+          }}
+        >
           <MatchPitchCanvas
             pitch={venuePitch}
             latestEvent={activeInnings.events[0] ?? null}
@@ -2916,6 +3083,8 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
             bowlingTeamColor={bowlingTeam.accentHex}
             battingTeamShortCode={battingTeam.shortCode}
             bowlingTeamShortCode={bowlingTeam.shortCode}
+            battingCustomJerseyKit={battingTeam.customJerseyKit ?? null}
+            bowlingCustomJerseyKit={bowlingTeam.customJerseyKit ?? null}
             strikerPlayer={currentStrikerPlayer}
             nonStrikerPlayer={currentNonStrikerPlayer}
             bowlerPlayer={currentBowlerPlayer}
@@ -3036,8 +3205,23 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
             )}
           </div>
 
-          {/* Right: Audio, Trophy History, Match Menu */}
+          {/* Right: Dynasty Upgrades, Audio, Trophy History, Match Menu */}
           <div className="flex flex-nowrap items-center gap-1.5 shrink-0">
+            {onOpenDynastyHub && (
+              <button
+                type="button"
+                data-match-open-dynasty-hub="true"
+                onClick={() => {
+                  soundEngine.playButtonTouch();
+                  setSpeed('PAUSED');
+                  onOpenDynastyHub();
+                }}
+                aria-label="Open Chairperson Upgrades Hub"
+                className="inline-flex h-7 items-center gap-1 rounded-lg border border-[#F5B041]/55 bg-[#F5B041]/15 px-2 text-[10px] font-extrabold text-[#F5B041] hover:bg-[#F5B041]/25 transition whitespace-nowrap"
+              >
+                <span>Upgrades</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {
@@ -3792,8 +3976,8 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
         />
       )}
 
-      {/* Non-blocking Center Broadcast Popup (1, 2, FOUR!, SIX!, WICKET!) */}
-      {eventCallout && (
+      {/* Non-blocking Center Broadcast Popup (1, 2, WICKET!, NO BALL!) — hidden during team-tinted 4/6 Boundary Burst */}
+      {eventCallout && !boundaryBurst && !activeMilestone && !showMatchIntro && (
         <div
           key={eventCallout.id}
           role="status"
@@ -4325,7 +4509,7 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label="Select Next Bowler"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/86 p-3 sm:p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/88 backdrop-blur-sm p-3 sm:p-4"
         >
           <div className="neu-card-highlight w-full max-w-4xl max-h-[90dvh] flex flex-col p-4 sm:p-5 space-y-3">
             <div className="shrink-0 flex flex-wrap items-center justify-between gap-2.5 border-b border-blue-400/20 pb-3">
@@ -4940,6 +5124,55 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
 
       {settingsOpen && (
         <ArcadeSettingsModal onClose={() => setSettingsOpen(false)} />
+      )}
+
+      {/* Subtle Auto-Bowling Plan / Fallback Status Banner */}
+      {bowlingPlanToast && !showMatchIntro && !activeMilestone && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="pointer-events-none fixed left-1/2 top-[52px] z-40 -translate-x-1/2 rounded-lg border border-[#F5B041]/55 bg-[#0B0B0D]/92 px-3.5 py-1.5 text-[11px] font-bold text-[#F5B041] shadow-xl backdrop-blur-sm whitespace-nowrap max-w-[92vw] truncate"
+        >
+          {bowlingPlanToast}
+        </div>
+      )}
+
+      {/* Team-Colored Dynamic Boundary Celebration Burst (4s & 6s) */}
+      {boundaryBurst && !activeMilestone && !showMatchIntro && !matchResult && (
+        <BoundaryCelebrationOverlay event={boundaryBurst} />
+      )}
+
+      {/* Dedicated Milestone Celebration Card (50, 100, 3W, 5W, Hat-Trick, Triple Burst, Maiden Wicket Over) */}
+      {activeMilestone && !matchResult && (
+        <MilestoneCelebrationOverlay
+          event={activeMilestone}
+          durationMs={3000}
+          onDismiss={() => {
+            setMilestoneQueue((prev) => {
+              const next = prev.slice(1);
+              if (next.length === 0 && preMilestoneSpeedRef.current) {
+                const restore = preMilestoneSpeedRef.current;
+                preMilestoneSpeedRef.current = null;
+                setSpeed(restore);
+              }
+              return next;
+            });
+          }}
+        />
+      )}
+
+      {/* Pre-Match Broadcast Intro Screen (3.5s auto-advance + Skip) */}
+      {showMatchIntro && !matchResult && (
+        <MatchIntroOverlay
+          fixture={fixture}
+          homeFranchise={homeFranchise}
+          awayFranchise={awayFranchise}
+          homeLineup={lineupMap[homeFranchise.id] ?? homeLineup}
+          awayLineup={lineupMap[awayFranchise.id] ?? awayLineup}
+          pitch={venuePitch}
+          durationMs={3500}
+          onComplete={() => setShowMatchIntro(false)}
+        />
       )}
     </main>
   );

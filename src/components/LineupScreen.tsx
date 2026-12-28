@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  CheckCircle2,
   Crown,
   GripVertical,
   Lock,
@@ -7,7 +8,9 @@ import {
   Play,
   RefreshCw,
   ShieldAlert,
+  Sparkles,
   Star,
+  Trash2,
   Users,
 } from 'lucide-react';
 import stadiumTitleBg from '../assets/images/stadium_title_bg_1796498721671.jpg';
@@ -16,6 +19,13 @@ import {
   getBowlerTacticalProfile,
   getOfficialAbilityTag,
 } from '../engine/ballResolutionEngine';
+import {
+  autoFillBowlingPlan,
+  countBowlerPlannedOvers,
+  getBowlerOverNumbers,
+  getNormalizedBowlingPlans,
+  validateBowlingPlanAssignment,
+} from '../engine/bowlingPlanEngine';
 import {
   autoSelectLineup,
   reorderBattingOrderByIndex,
@@ -28,6 +38,9 @@ import {
 } from '../engine/franchiseSystemsEngine';
 import { getPitchBadges, getPitchById } from '../engine/pitchDatabase';
 import {
+  BowlingPlanPreset,
+  BowlingPlanPresetId,
+  BowlingSelectionMode,
   Franchise,
   MatchFixture,
   MatchLineup,
@@ -50,11 +63,18 @@ interface LineupScreenProps {
   fixture: MatchFixture;
   userFranchise: Franchise;
   opponentFranchise: Franchise;
-  onLockLineup: (userLineup: MatchLineup) => void;
+  onLockLineup: (
+    userLineup: MatchLineup,
+    bowlingPlansPayload?: {
+      savedBowlingPlans: BowlingPlanPreset[];
+      activeBowlingPlanId: BowlingPlanPresetId;
+      bowlingSelectionMode: BowlingSelectionMode;
+    },
+  ) => void;
   onSkipWithAutoXI?: () => void;
 }
 
-type LineupTab = 'BATTING_ORDER' | 'SUBSTITUTES';
+type LineupTab = 'BATTING_ORDER' | 'SUBSTITUTES' | 'BOWLING_LINEUP';
 
 export const LineupScreen: React.FC<LineupScreenProps> = ({
   config,
@@ -90,6 +110,18 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
   const [primaryImpactId, setPrimaryImpactId] = useState<string | null>(
     resolvedInitial.lineup.primaryImpactId,
   );
+  const [bowlingPlans, setBowlingPlans] = useState<BowlingPlanPreset[]>(() =>
+    getNormalizedBowlingPlans(userFranchise.savedBowlingPlans),
+  );
+  const [activeBowlingPlanId, setActiveBowlingPlanId] =
+    useState<BowlingPlanPresetId>(
+      userFranchise.activeBowlingPlanId ?? 'plan_1',
+    );
+  const [bowlingSelectionMode, setBowlingSelectionMode] =
+    useState<BowlingSelectionMode>(
+      userFranchise.bowlingSelectionMode ?? 'MANUAL',
+    );
+  const [planNotice, setPlanNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [hoveredBenchId, setHoveredBenchId] = useState<string | null>(null);
   const [collapsingIds, setCollapsingIds] = useState<Record<string, boolean>>({});
@@ -295,6 +327,95 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
 
   const lockedRef = useRef(false);
 
+  const activeBowlingPlan = useMemo(
+    () =>
+      bowlingPlans.find((p) => p.id === activeBowlingPlanId) ?? bowlingPlans[0],
+    [bowlingPlans, activeBowlingPlanId],
+  );
+
+  const eligibleBowlers = useMemo(
+    () =>
+      playingPlayers.filter((p) => p.id !== designatedWkId),
+    [playingPlayers, designatedWkId],
+  );
+
+  const assignedOversCount = useMemo(() => {
+    let count = 0;
+    for (let ov = 1; ov <= mode.oversPerInnings; ov++) {
+      const assignedId = activeBowlingPlan.overs[ov];
+      if (assignedId && selectedIds.includes(assignedId) && assignedId !== designatedWkId) {
+        count += 1;
+      }
+    }
+    return count;
+  }, [activeBowlingPlan, mode.oversPerInnings, selectedIds, designatedWkId]);
+
+  const handleAssignOverBowler = (overNumber: number, bowlerId: string | null) => {
+    setError(null);
+    setPlanNotice(null);
+    const check = validateBowlingPlanAssignment({
+      overs: activeBowlingPlan.overs,
+      overNumber,
+      bowlerId,
+      maxOvers: mode.oversPerInnings,
+      maxOversPerBowler: mode.maxOversPerBowler,
+      playingIds: selectedIds,
+      designatedWkId,
+    });
+    if (!check.valid) {
+      setError(check.reason ?? 'Invalid bowling assignment.');
+      return;
+    }
+    soundEngine.playButtonTouch();
+    setBowlingPlans((prev) =>
+      prev.map((plan) =>
+        plan.id === activeBowlingPlanId
+          ? {
+              ...plan,
+              overs: {
+                ...plan.overs,
+                [overNumber]: bowlerId,
+              },
+            }
+          : plan,
+      ),
+    );
+    if (bowlerId && bowlingSelectionMode !== 'PLAN') {
+      setBowlingSelectionMode('PLAN');
+    }
+  };
+
+  const handleAutoFillBowlingPlan = () => {
+    soundEngine.playButtonTouch();
+    setError(null);
+    const filled = autoFillBowlingPlan({
+      playingPlayers,
+      designatedWkId,
+      maxOvers: mode.oversPerInnings,
+      maxOversPerBowler: mode.maxOversPerBowler,
+    });
+    setBowlingPlans((prev) =>
+      prev.map((plan) =>
+        plan.id === activeBowlingPlanId ? { ...plan, overs: filled } : plan,
+      ),
+    );
+    setBowlingSelectionMode('PLAN');
+    setPlanNotice(
+      `Auto-filled ${activeBowlingPlan.name} (${mode.oversPerInnings} overs, max ${mode.maxOversPerBowler}/bowler).`,
+    );
+  };
+
+  const handleClearBowlingPlan = () => {
+    soundEngine.playButtonTouch();
+    setError(null);
+    setBowlingPlans((prev) =>
+      prev.map((plan) =>
+        plan.id === activeBowlingPlanId ? { ...plan, overs: {} } : plan,
+      ),
+    );
+    setPlanNotice(`Cleared ${activeBowlingPlan.name}. Manual selection will prompt between overs.`);
+  };
+
   const handleConfirm = () => {
     if (lockedRef.current) return;
     if (!validation.valid) {
@@ -306,14 +427,26 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
       .slice(0, mode.maxNamedSubs)
       .map((p) => p.id);
     const resolvedSubs = namedSubIds.length > 0 ? namedSubIds : validBenchIds;
-    onLockLineup({
-      franchiseId: userFranchise.id,
-      playingIds: selectedIds,
-      designatedWkId,
-      namedSubIds: resolvedSubs,
-      primaryImpactId:
-        primaryImpactId ?? resolvedSubs[0] ?? benchPlayers[0]?.id ?? null,
-    });
+    const currentPlan =
+      bowlingPlans.find((p) => p.id === activeBowlingPlanId) ?? bowlingPlans[0];
+    onLockLineup(
+      {
+        franchiseId: userFranchise.id,
+        playingIds: selectedIds,
+        designatedWkId,
+        namedSubIds: resolvedSubs,
+        primaryImpactId:
+          primaryImpactId ?? resolvedSubs[0] ?? benchPlayers[0]?.id ?? null,
+        bowlingSelectionMode,
+        activeBowlingPlanId,
+        bowlingPlanOvers: currentPlan.overs,
+      },
+      {
+        savedBowlingPlans: bowlingPlans,
+        activeBowlingPlanId,
+        bowlingSelectionMode,
+      },
+    );
   };
 
   const designatedWkPlayer = playingPlayers.find((p) => p.id === designatedWkId);
@@ -458,6 +591,27 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
                 <span className="inline-flex items-center gap-1.5">
                   <Users className="h-3.5 w-3.5" />
                   2. BENCH &amp; IMPACT SUBS ({benchPlayers.length})
+                </span>
+              </button>
+
+              <button
+                type="button"
+                role="tab"
+                data-tab-bowling-lineup="true"
+                aria-selected={activeTab === 'BOWLING_LINEUP'}
+                onClick={() => {
+                  soundEngine.playScreenSlide();
+                  setActiveTab('BOWLING_LINEUP');
+                }}
+                className={`rcpl-angled-tab px-4 py-2 text-xs font-extrabold tracking-wider ${
+                  activeTab === 'BOWLING_LINEUP'
+                    ? 'bg-[#F5B82E] text-[#070812]'
+                    : 'border border-blue-400/25 bg-[#0F172A]/85 text-slate-200 hover:text-white'
+                }`}
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <Sparkles className="h-3.5 w-3.5" />
+                  3. BOWLING LINEUP ({bowlingSelectionMode === 'PLAN' ? `${assignedOversCount}/${mode.oversPerInnings}` : 'MANUAL'})
                 </span>
               </button>
             </div>
@@ -966,6 +1120,292 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
                     </tbody>
                   </table>
                 </div>
+              )}
+            </section>
+          )}
+
+          {/* TAB 3: BOWLING LINEUP (SAVED OVER-BY-OVER PRESETS 1 & 2 OR MANUAL FALLBACK) */}
+          {activeTab === 'BOWLING_LINEUP' && (
+            <section
+              aria-label="Bowling Lineup & Over-by-Over Plan"
+              className="space-y-3"
+            >
+              {/* Mode Toggle + Preset Switcher */}
+              <div className="neu-card-highlight p-3.5 sm:p-4 space-y-3">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <h2 className="font-display text-base sm:text-lg font-extrabold text-white">
+                      Bowling Lineup Strategy
+                    </h2>
+                    <p className="text-xs text-[#A3A097] mt-0.5">
+                      Save up to 2 over-by-over plans per franchise for the whole season, or pick bowlers manually between overs.
+                    </p>
+                  </div>
+                  <div className="font-mono-num text-[11px] font-bold text-[#F5B041] tabular-nums">
+                    {mode.oversPerInnings} Overs · Max {mode.maxOversPerBowler}/Bowler
+                  </div>
+                </div>
+
+                {/* Primary Choice: Saved Bowling Plan vs Manual Selection */}
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <button
+                    type="button"
+                    data-bowling-mode="PLAN"
+                    onClick={() => {
+                      soundEngine.playButtonTouch();
+                      setBowlingSelectionMode('PLAN');
+                      setPlanNotice(null);
+                    }}
+                    className={`min-h-[48px] rounded-xl border p-3 text-left transition ${
+                      bowlingSelectionMode === 'PLAN'
+                        ? 'border-[#F5B041] bg-[#F5B041]/15 text-white'
+                        : 'border-[#2B2B33] bg-[#141418] text-[#A3A097] hover:text-white'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 text-xs font-extrabold">
+                      <span>Saved Bowling Plan (Over-by-Over)</span>
+                      {bowlingSelectionMode === 'PLAN' && (
+                        <CheckCircle2 className="h-4 w-4 text-[#F5B041] shrink-0" />
+                      )}
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-[#A3A097]">
+                      Auto-assigns scheduled bowler before each over during live play.
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    data-bowling-mode="MANUAL"
+                    onClick={() => {
+                      soundEngine.playButtonTouch();
+                      setBowlingSelectionMode('MANUAL');
+                      setPlanNotice(null);
+                    }}
+                    className={`min-h-[48px] rounded-xl border p-3 text-left transition ${
+                      bowlingSelectionMode === 'MANUAL'
+                        ? 'border-[#00E5FF] bg-[#00E5FF]/12 text-white'
+                        : 'border-[#2B2B33] bg-[#141418] text-[#A3A097] hover:text-white'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 text-xs font-extrabold">
+                      <span>Manual On-Ground Selection</span>
+                      {bowlingSelectionMode === 'MANUAL' && (
+                        <CheckCircle2 className="h-4 w-4 text-[#00E5FF] shrink-0" />
+                      )}
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-[#A3A097]">
+                      Pauses cleanly between overs so you choose the next bowler live.
+                    </div>
+                  </button>
+                </div>
+
+                {/* Preset Bar (Plan 1 & Plan 2) + Auto-Fill & Clear */}
+                {bowlingSelectionMode === 'PLAN' && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#2B2B33] pt-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {bowlingPlans.map((plan) => {
+                        const isActive = plan.id === activeBowlingPlanId;
+                        const filledCount = Array.from(
+                          { length: mode.oversPerInnings },
+                          (_, i) => plan.overs[i + 1],
+                        ).filter(Boolean).length;
+                        return (
+                          <button
+                            key={plan.id}
+                            type="button"
+                            data-bowling-preset={plan.id}
+                            onClick={() => {
+                              soundEngine.playButtonTouch();
+                              setActiveBowlingPlanId(plan.id);
+                              setPlanNotice(null);
+                              setError(null);
+                            }}
+                            className={`min-h-[42px] rounded-lg border px-3.5 py-1.5 text-xs font-extrabold transition ${
+                              isActive
+                                ? 'border-[#F5B041] bg-[#F5B041] text-[#0B0B0D]'
+                                : 'border-[#2B2B33] bg-[#141418] text-[#F8F6F0] hover:border-[#F5B041]/50'
+                            }`}
+                          >
+                            {plan.name}{' '}
+                            <span className="font-mono-num tabular-nums opacity-80">
+                              ({filledCount}/{mode.oversPerInnings})
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        data-auto-fill-plan="true"
+                        onClick={handleAutoFillBowlingPlan}
+                        className="min-h-[42px] inline-flex items-center gap-1.5 rounded-lg border border-[#F5B041]/60 bg-[#F5B041]/15 px-3 py-1.5 text-xs font-extrabold text-[#F5B041] hover:bg-[#F5B041] hover:text-[#0B0B0D] transition"
+                      >
+                        <Sparkles className="h-3.5 w-3.5" />
+                        <span>Auto-Fill Plan</span>
+                      </button>
+                      <button
+                        type="button"
+                        data-clear-plan="true"
+                        onClick={handleClearBowlingPlan}
+                        className="min-h-[42px] inline-flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-950/35 px-3 py-1.5 text-xs font-bold text-rose-200 hover:bg-rose-600 hover:text-white transition"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        <span>Clear (Manual)</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {planNotice && (
+                  <div className="rounded-lg border border-emerald-500/40 bg-emerald-950/35 px-3 py-2 text-xs text-emerald-200">
+                    {planNotice}
+                  </div>
+                )}
+              </div>
+
+              {/* Bowler Workload Summary Strip */}
+              {bowlingSelectionMode === 'PLAN' && (
+                <>
+                  <div className="neu-card p-3 space-y-2">
+                    <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-[#A3A097]">
+                      <span>Bowler Quota Allocation ({activeBowlingPlan.name})</span>
+                      <span className="font-mono-num tabular-nums text-[#F5B041]">
+                        {assignedOversCount}/{mode.oversPerInnings} Overs Set
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
+                      {eligibleBowlers.map((p) => {
+                        const used = countBowlerPlannedOvers(
+                          activeBowlingPlan.overs,
+                          p.id,
+                          mode.oversPerInnings,
+                        );
+                        const overList = getBowlerOverNumbers(
+                          activeBowlingPlan.overs,
+                          p.id,
+                          mode.oversPerInnings,
+                        );
+                        const tac = getBowlerTacticalProfile(p);
+                        if (!tac.isValidBowler && used === 0) return null;
+                        return (
+                          <div
+                            key={p.id}
+                            className="flex items-center justify-between gap-2 rounded-lg border border-[#2B2B33] bg-[#0B0B0D]/80 px-2.5 py-2 text-xs"
+                          >
+                            <div className="min-w-0">
+                              <div className="truncate font-bold text-[#F8F6F0]">
+                                {p.name}
+                              </div>
+                              <div className="text-[10px] text-[#A3A097] font-mono-num tabular-nums truncate">
+                                {tac.bowlingCode} · Acc {tac.accuracy}
+                                {overList.length > 0 ? ` · Ov ${overList.join(', ')}` : ''}
+                              </div>
+                            </div>
+                            <span
+                              className={`shrink-0 font-mono-num tabular-nums text-xs font-extrabold ${
+                                used >= mode.maxOversPerBowler
+                                  ? 'text-[#F5B041]'
+                                  : used > 0
+                                    ? 'text-emerald-400'
+                                    : 'text-[#A3A097]'
+                              }`}
+                            >
+                              {used}/{mode.maxOversPerBowler}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Over-by-Over Selector Grid */}
+                  <div className="neu-card p-3 space-y-2">
+                    <div className="text-[11px] font-bold uppercase tracking-wider text-[#A3A097]">
+                      Over-by-Over Assignment · Unassigned overs fall back to Manual Picker
+                    </div>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                      {Array.from(
+                        { length: mode.oversPerInnings },
+                        (_, idx) => idx + 1,
+                      ).map((overNum) => {
+                        const assignedId = activeBowlingPlan.overs[overNum] ?? '';
+                        const phaseLabel =
+                          overNum <= Math.min(6, Math.ceil(mode.oversPerInnings * 0.3))
+                            ? 'PP'
+                            : overNum >= Math.max(2, mode.oversPerInnings - 3)
+                              ? 'DEATH'
+                              : 'MID';
+                        return (
+                          <div
+                            key={overNum}
+                            className={`rounded-lg border p-2.5 space-y-1.5 ${
+                              assignedId
+                                ? 'border-[#F5B041]/40 bg-[#141418]'
+                                : 'border-[#2B2B33] bg-[#0B0B0D]/75'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between text-[11px] font-extrabold">
+                              <span className="font-mono-num tabular-nums text-white">
+                                Over {overNum}
+                              </span>
+                              <span
+                                className={`text-[9px] tracking-wider ${
+                                  phaseLabel === 'DEATH'
+                                    ? 'text-rose-300'
+                                    : phaseLabel === 'PP'
+                                      ? 'text-[#00E5FF]'
+                                      : 'text-[#A3A097]'
+                                }`}
+                              >
+                                {phaseLabel}
+                              </span>
+                            </div>
+                            <select
+                              aria-label={`Assign bowler for Over ${overNum}`}
+                              value={assignedId}
+                              onChange={(e) =>
+                                handleAssignOverBowler(
+                                  overNum,
+                                  e.target.value || null,
+                                )
+                              }
+                              className="min-h-[42px] w-full rounded-lg border border-[#2B2B33] bg-[#1E1E24] px-2 py-1.5 text-xs font-semibold text-[#F8F6F0] focus:border-[#F5B041] focus:outline-none"
+                            >
+                              <option value="">Manual Pick (Unassigned)</option>
+                              {eligibleBowlers.map((p) => {
+                                const used = countBowlerPlannedOvers(
+                                  activeBowlingPlan.overs,
+                                  p.id,
+                                  mode.oversPerInnings,
+                                );
+                                const tac = getBowlerTacticalProfile(p);
+                                const isSelf = assignedId === p.id;
+                                const isConsecutive =
+                                  activeBowlingPlan.overs[overNum - 1] === p.id ||
+                                  activeBowlingPlan.overs[overNum + 1] === p.id;
+                                const isCapped =
+                                  !isSelf && used >= mode.maxOversPerBowler;
+                                return (
+                                  <option
+                                    key={p.id}
+                                    value={p.id}
+                                    disabled={isConsecutive || isCapped}
+                                  >
+                                    {p.name} ({tac.bowlingCode} · {used}/{mode.maxOversPerBowler}
+                                    {isConsecutive ? ' · Consec.' : ''}
+                                    {isCapped ? ' · Full' : ''})
+                                  </option>
+                                );
+                              })}
+                            </select>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </>
               )}
             </section>
           )}

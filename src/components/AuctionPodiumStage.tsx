@@ -130,6 +130,8 @@ export const AuctionPodiumStage: React.FC<AuctionPodiumStageProps> = ({
           <CricketAthleteRig
             player={player}
             pose="auction_idle"
+            teamCode={highestBidder?.shortCode ?? null}
+            customJerseyKit={highestBidder?.customJerseyKit ?? null}
             isRankS={isRankS}
             className="h-full max-h-full w-auto max-w-[92%]"
           />

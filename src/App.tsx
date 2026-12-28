@@ -3,34 +3,46 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { Capacitor } from '@capacitor/core';
-import { ScreenOrientation } from '@capacitor/screen-orientation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AuctionArenaScreen } from './components/AuctionArenaScreen';
 import { BootLoadingScreen } from './components/BootLoadingScreen';
 import { CaptainSelectScreen } from './components/CaptainSelectScreen';
-import { CareerDynastyHubScreen } from './components/CareerDynastyHubScreen';
+import { CareerDynastyHubScreen, DynastyTab } from './components/CareerDynastyHubScreen';
 import { EngineDisclaimerModal } from './components/EngineDisclaimerModal';
 import { ChampionScreen } from './components/ChampionScreen';
 import { FranchiseSelectScreen } from './components/FranchiseSelectScreen';
 import { HomeScreen } from './components/HomeScreen';
+import { JerseyStudioModal } from './components/JerseyStudioModal';
 import { LegacyVaultModal } from './components/LegacyVaultModal';
 import { LineupScreen } from './components/LineupScreen';
 import { MatchSimScreen } from './components/MatchSimScreen';
 import { OffseasonCareerScreen } from './components/OffseasonCareerScreen';
 import { SaveSlotsModal } from './components/SaveSlotsModal';
+import { Season16ClosingCeremonyScreen } from './components/Season16ClosingCeremonyScreen';
 import { SquadAuditCard } from './components/SquadAuditCard';
 import { TossResultPayload, TossScreen } from './components/TossScreen';
 import { TournamentHubScreen } from './components/TournamentHubScreen';
 import { registerCustomFranchiseKit } from './engine/athleteRig';
+import { createInstantQuickModeTournament } from './engine/batchAuctionEngine';
 import {
   DEV_MODE_PASSCODE,
   DEV_UNLIMITED_PURSE_CR,
   DEV_UNLIMITED_TREASURY_CR,
   DYNASTY_MAX_SEASONS,
+  DYNASTY_MEGA_PURSE_CAP_CR,
+  calculateDynastyRetentionSlabCr,
   createInitialCareerDynastyState,
+  createProceduralExpansionFranchises,
+  generateAnnualYouthRegenBatch,
+  getDynastyExpansionWaveForSeason,
   processEndOfSeasonBoardAndLifecycle,
+  seedBalancedSeason1Squad,
+  validateDynastyMegaRetentions,
 } from './engine/careerDynastyEngine';
+import {
+  generateFictionalLeagueFranchises,
+  generateProceduralCareerPool,
+} from './engine/fictionalCareerGenerator';
 import { ensureSquadJerseyNumbers } from './engine/jerseyStudioEngine';
 import {
   assignAllBotCaptains,
@@ -71,17 +83,24 @@ import {
   calculatePointsTable,
   computeTournamentLeaderboards,
   generateLeagueSchedule,
+  isFixtureUnlocked,
   simulateFixtureInstant,
 } from './engine/tournamentScheduler';
 import {
   ALL_ERAS,
   AuctionDeckMode,
+  AuctionSetId,
+  AuctionState,
+  BowlingPlanPreset,
+  BowlingPlanPresetId,
+  BowlingSelectionMode,
   CareerState,
   CustomGroundProfile,
   Franchise,
   LiveMatchSnapshot,
   MatchFixture,
   MatchLineup,
+  Player,
   RoomConfig,
   ScreenRoute,
   SessionState,
@@ -104,6 +123,55 @@ import { soundFx } from './utils/soundFx';
 
 function makeSeasonId(): string {
   return `season_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+const PROCEDURAL_SET_ORDER = ['MARQUEE', 'BAT', 'WK', 'ALL', 'BOWL'];
+
+function buildProceduralCareerAuctionState(
+  config: RoomConfig,
+  extraPlayers: Player[] = [],
+  existingSquadIds: Set<string> = new Set(),
+  poolSize = 140,
+): AuctionState {
+  const mode = resolveModeSpec(config);
+  const generated: Player[] = generateProceduralCareerPool(poolSize).map((p) => {
+    const auctionSet: AuctionSetId =
+      (p.ovr ?? 0) >= 86
+        ? 'MARQUEE'
+        : p.role === 'AR'
+          ? 'ALL'
+          : p.role;
+    return { ...p, auctionSet };
+  });
+  const mergedMap = new Map<string, Player>();
+  for (const p of [...extraPlayers, ...generated]) {
+    if (!existingSquadIds.has(p.id) && !mergedMap.has(p.id)) {
+      mergedMap.set(p.id, p);
+    }
+  }
+  const pool = [...mergedMap.values()].sort((a, b) => {
+    const idxA = PROCEDURAL_SET_ORDER.indexOf(String(a.auctionSet ?? 'BOWL'));
+    const idxB = PROCEDURAL_SET_ORDER.indexOf(String(b.auctionSet ?? 'BOWL'));
+    const orderDiff = (idxA === -1 ? 99 : idxA) - (idxB === -1 ? 99 : idxB);
+    if (orderDiff !== 0) return orderDiff;
+    return (b.ovr ?? 0) - (a.ovr ?? 0);
+  });
+  return {
+    deckMode: 'SET_WISE',
+    pool,
+    deferredSetPlayers: [],
+    unsoldPool: [],
+    isAcceleratedRound: false,
+    activeSet: pool[0]?.auctionSet ?? 'MARQUEE',
+    currentIndex: 0,
+    currentBidCr: pool[0]?.basePriceCr ?? 0.3,
+    highestBidderId: null,
+    skippedByFranchiseIds: [],
+    skippedSetByFranchiseIds: [],
+    secondsRemaining: mode.bidTimerSeconds,
+    soldLog: [],
+    status: pool.length > 0 ? 'SET_PREVIEW' : 'COMPLETE',
+  };
 }
 
 function createInitialSession(): SessionState {
@@ -181,24 +249,15 @@ export default function App() {
   const [legacyVaultOpen, setLegacyVaultOpen] = useState<boolean>(false);
   const [devModeUnlocked, setDevModeUnlocked] = useState<boolean>(false);
   const [devModeEnabled, setDevModeEnabled] = useState<boolean>(false);
+  const [dynastyInitialTab, setDynastyInitialTab] = useState<DynastyTab>('OVERVIEW');
+  const [showClosingCeremony, setShowClosingCeremony] = useState(false);
+  const [awardsJerseyModalOpen, setAwardsJerseyModalOpen] = useState<boolean>(false);
   const [autoSaveToastVisible, setAutoSaveToastVisible] = useState<boolean>(false);
   const autoSaveTimerRef = useRef<number | null>(null);
   const liveMatchProviderRef = useRef<(() => LiveMatchSnapshot) | null>(null);
 
   useEffect(() => {
-    try {
-      if (Capacitor.isNativePlatform?.()) {
-        ScreenOrientation.lock({ orientation: 'landscape' }).catch(() => {});
-      }
-      const screenOrientation = window.screen?.orientation as
-        | (ScreenOrientation & { lock?: (o: string) => Promise<void> })
-        | undefined;
-      if (typeof screenOrientation?.lock === 'function') {
-        screenOrientation.lock('landscape').catch(() => {});
-      }
-    } catch {
-      // Ignore browser orientation lock restrictions
-    }
+    // Allow full-screen portrait mobile-first play without forcing landscape lock.
     return () => {
       if (autoSaveTimerRef.current) {
         window.clearTimeout(autoSaveTimerRef.current);
@@ -379,6 +438,14 @@ export default function App() {
     setDevModeUnlocked(true);
     setDevModeEnabled(true);
     setSession((prev) => {
+      const userFr = prev.franchises.find((f) => f.id === prev.userFranchiseId);
+      const snapshot = prev.devModeEnabled && prev.devModeSnapshot
+        ? prev.devModeSnapshot
+        : {
+            clubTreasuryCr: prev.careerDynasty?.clubTreasuryCr,
+            purseRemainingCr: userFr?.purseRemainingCr,
+            devModeUsedBefore: Boolean(prev.devModeUsed),
+          };
       const nextDynasty = prev.careerDynasty
         ? {
             ...prev.careerDynasty,
@@ -394,6 +461,7 @@ export default function App() {
         ...prev,
         devModeEnabled: true,
         devModeUsed: true,
+        devModeSnapshot: snapshot,
         careerDynasty: nextDynasty,
         franchises: nextFranchises,
       };
@@ -404,25 +472,57 @@ export default function App() {
   const toggleDevMode = useCallback(() => {
     setDevModeEnabled((prevEnabled) => {
       const nextEnabled = !prevEnabled;
-      setSession((prev) => ({
-        ...prev,
-        devModeEnabled: nextEnabled,
-        devModeUsed: prev.devModeUsed || nextEnabled,
-        careerDynasty:
-          nextEnabled && prev.careerDynasty
-            ? {
-                ...prev.careerDynasty,
-                clubTreasuryCr: Math.max(prev.careerDynasty.clubTreasuryCr, DEV_UNLIMITED_TREASURY_CR),
-              }
-            : prev.careerDynasty,
-        franchises: nextEnabled
-          ? prev.franchises.map((f) =>
+      setSession((prev) => {
+        if (nextEnabled) {
+          const userFr = prev.franchises.find((f) => f.id === prev.userFranchiseId);
+          const snapshot = prev.devModeSnapshot ?? {
+            clubTreasuryCr: prev.careerDynasty?.clubTreasuryCr,
+            purseRemainingCr: userFr?.purseRemainingCr,
+            devModeUsedBefore: Boolean(prev.devModeUsed),
+          };
+          return {
+            ...prev,
+            devModeEnabled: true,
+            devModeUsed: true,
+            devModeSnapshot: snapshot,
+            careerDynasty: prev.careerDynasty
+              ? {
+                  ...prev.careerDynasty,
+                  clubTreasuryCr: Math.max(prev.careerDynasty.clubTreasuryCr, DEV_UNLIMITED_TREASURY_CR),
+                }
+              : prev.careerDynasty,
+            franchises: prev.franchises.map((f) =>
               f.id === prev.userFranchiseId
                 ? { ...f, purseRemainingCr: Math.max(f.purseRemainingCr, DEV_UNLIMITED_PURSE_CR) }
                 : f,
-            )
-          : prev.franchises,
-      }));
+            ),
+          };
+        }
+
+        // Turning Dev Mode OFF: cleanly restore exact original Club Treasury & Auction Purse balances
+        const snap = prev.devModeSnapshot;
+        return {
+          ...prev,
+          devModeEnabled: false,
+          devModeUsed: snap ? Boolean(snap.devModeUsedBefore) : false,
+          devModeSnapshot: null,
+          careerDynasty:
+            prev.careerDynasty && snap?.clubTreasuryCr !== undefined
+              ? {
+                  ...prev.careerDynasty,
+                  clubTreasuryCr: snap.clubTreasuryCr,
+                }
+              : prev.careerDynasty,
+          franchises:
+            snap?.purseRemainingCr !== undefined
+              ? prev.franchises.map((f) =>
+                  f.id === prev.userFranchiseId
+                    ? { ...f, purseRemainingCr: snap.purseRemainingCr! }
+                    : f,
+                )
+              : prev.franchises,
+        };
+      });
       return nextEnabled;
     });
   }, []);
@@ -573,6 +673,46 @@ export default function App() {
     });
   };
 
+  const handleStartQuickMode = () => {
+    const seedCfg: RoomConfig = {
+      roomId: 'QUICK_INSTANT',
+      roomPin: '0000',
+      hostFranchiseName: 'Mumbai Indians',
+      totalTeams: 4,
+      botAllowance: 3,
+      mode: 'BLITZ',
+      selectedEras: ALL_ERAS,
+      matchesPerTeam: 2,
+      leagueRounds: 1,
+      rtmEnabled: false,
+      difficulty: 'PRO',
+      activeRules: loadSavedSlot1ActiveRules() ?? undefined,
+    };
+    const allFranchises = createInitialFranchises({ ...seedCfg, totalTeams: 10, botAllowance: 9 });
+    const pool = createInitialAuctionState(seedCfg).pool;
+    const instant = createInstantQuickModeTournament({
+      pool,
+      allFranchises,
+      activeRules: loadSavedSlot1ActiveRules() ?? undefined,
+    });
+    soundEngine.playScreenSlide();
+    setSession({
+      seasonId: makeSeasonId(),
+      route: 'TOURNAMENT_HUB',
+      career: createInitialCareerState(),
+      config: instant.config,
+      franchises: instant.franchises,
+      userFranchiseId: instant.userFranchiseId,
+      auction: null,
+      fixtures: instant.fixtures,
+      releasedPlayers: [],
+      incomingOffers: [],
+      activeFixtureId: null,
+      activeHomeLineup: null,
+      activeAwayLineup: null,
+    });
+  };
+
   const handleResumeCareer = (snapshot: CareerSnapshot) => {
     if (snapshot.config?.customFranchise) {
       registerCustomFranchiseKit(snapshot.config.customFranchise);
@@ -680,6 +820,7 @@ export default function App() {
 
   const handlePlayMatch = (fixture: MatchFixture) => {
     if (!session.config) return;
+    if (!isFixtureUnlocked(session.fixtures, fixture.id)) return;
     const mode = resolveModeSpec(session.config);
     const home = session.franchises.find((f) => f.id === fixture.homeFranchiseId);
     const away = session.franchises.find((f) => f.id === fixture.awayFranchiseId);
@@ -715,7 +856,14 @@ export default function App() {
     }
   };
 
-  const handleLockLineup = (userLineup: MatchLineup) => {
+  const handleLockLineup = (
+    userLineup: MatchLineup,
+    bowlingPlansPayload?: {
+      savedBowlingPlans: BowlingPlanPreset[];
+      activeBowlingPlanId: BowlingPlanPresetId;
+      bowlingSelectionMode: BowlingSelectionMode;
+    },
+  ) => {
     if (!session.config || !session.activeFixtureId) return;
     const mode = resolveModeSpec(session.config);
     const fixture = session.fixtures.find((f) => f.id === session.activeFixtureId);
@@ -747,7 +895,17 @@ export default function App() {
     setSession((prev) => {
       const nextFranchises = prev.franchises.map((f) =>
         f.id === prev.userFranchiseId
-          ? { ...f, savedTournamentXI: userLineup }
+          ? {
+              ...f,
+              savedTournamentXI: userLineup,
+              ...(bowlingPlansPayload
+                ? {
+                    savedBowlingPlans: bowlingPlansPayload.savedBowlingPlans,
+                    activeBowlingPlanId: bowlingPlansPayload.activeBowlingPlanId,
+                    bowlingSelectionMode: bowlingPlansPayload.bowlingSelectionMode,
+                  }
+                : {}),
+            }
           : f,
       );
       const next: SessionState = {
@@ -775,7 +933,15 @@ export default function App() {
       fixture.pitch,
       session.config.difficulty,
     );
-    handleLockLineup(resolved.lineup);
+    const activePlan = (userTeam.savedBowlingPlans ?? []).find(
+      (p) => p.id === (userTeam.activeBowlingPlanId ?? 'plan_1'),
+    );
+    handleLockLineup({
+      ...resolved.lineup,
+      bowlingSelectionMode: userTeam.bowlingSelectionMode ?? 'MANUAL',
+      activeBowlingPlanId: userTeam.activeBowlingPlanId ?? 'plan_1',
+      bowlingPlanOvers: activePlan?.overs ?? {},
+    });
   };
 
   const handleTossComplete = (toss: TossResultPayload) => {
@@ -826,6 +992,9 @@ export default function App() {
     const mode = resolveModeSpec(session.config);
     const difficulty = session.config.difficulty ?? 'PRO';
     setSession((prev) => {
+      if (!isFixtureUnlocked(prev.fixtures, fixtureId)) {
+        return prev;
+      }
       const updated = prev.fixtures.map((fx) =>
         fx.id === fixtureId && !fx.completed
           ? simulateFixtureInstant(
@@ -1075,6 +1244,7 @@ export default function App() {
         <HomeScreen
           onStartOfflineAuction={handleStartOfflineAuction}
           onStartCareerDynasty={handleStartCareerDynasty}
+          onStartQuickMode={handleStartQuickMode}
           onResumeCareer={handleResumeCareer}
           onOpenLegacyVault={() => setLegacyVaultOpen(true)}
         />
@@ -1084,6 +1254,7 @@ export default function App() {
         <FranchiseSelectScreen
           pendingConfig={session.config}
           initialSelectedFranchiseId={session.selectedFranchiseId ?? null}
+          isCareerDynasty={Boolean(session.pendingCareerDynastyStart || session.isCareerDynasty)}
           onBack={() =>
             setSession((prev) => ({
               ...prev,
@@ -1114,31 +1285,72 @@ export default function App() {
               customFranchise: customFranchise ?? null,
             };
             if (session.pendingCareerDynastyStart) {
+              // Career Dynasty strictly launches with 4 participating procedural franchises
+              const dynastyCfg: RoomConfig = {
+                ...enrichedCfg,
+                totalTeams: 4,
+                botAllowance: 3,
+              };
               const dynasty = createInitialCareerDynastyState({
                 franchiseName: club.name,
                 primaryHex: customFranchise?.primaryHex ?? club.primaryHex,
                 secondaryHex: customFranchise?.secondaryHex ?? club.secondaryHex,
                 homeStadiumName: club.homeFortress,
               });
+              const baseFranchises = createInitialFranchises(dynastyCfg);
+              const baseUserPurse =
+                baseFranchises.find((f) => f.id === 'team_host')?.purseRemainingCr ?? 100;
+              const baseTreasury = dynasty.clubTreasuryCr;
               if (devModeEnabled) {
                 dynasty.clubTreasuryCr = DEV_UNLIMITED_TREASURY_CR;
               }
-              const franchises = createInitialFranchises(enrichedCfg).map((f) =>
-                f.id === 'team_host'
-                  ? {
-                      ...f,
-                      customJerseyKit: dynasty.jerseyKit,
-                      purseRemainingCr: devModeEnabled
-                        ? Math.max(f.purseRemainingCr, DEV_UNLIMITED_PURSE_CR)
-                        : f.purseRemainingCr,
-                    }
-                  : f,
-              );
+              const fictionalClubs = generateFictionalLeagueFranchises(4, club);
+              // Career Dynasty Mode operates strictly on procedural non-IPL rosters
+              const season1Pool = generateProceduralCareerPool(140);
+              const usedSeedIds = new Set<string>();
+              const franchises = baseFranchises.map((f, idx) => {
+                const fic = fictionalClubs[idx] ?? club;
+                const availableSeedPool = season1Pool.filter((p) => !usedSeedIds.has(p.id));
+                const seededSquad = seedBalancedSeason1Squad(
+                  availableSeedPool.length >= 12 ? availableSeedPool : season1Pool,
+                  f.id,
+                );
+                for (const s of seededSquad) usedSeedIds.add(s.player.id);
+                const anchorCaptainId =
+                  seededSquad.find((s) => s.player.isAnchorStar)?.player.id ??
+                  seededSquad[0]?.player.id ??
+                  null;
+                if (f.id === 'team_host') {
+                  return {
+                    ...f,
+                    name: club.name,
+                    shortCode: club.shortCode,
+                    accentHex: customFranchise?.primaryHex ?? club.primaryHex,
+                    secondaryHex: customFranchise?.secondaryHex ?? club.secondaryHex,
+                    customJerseyKit: dynasty.jerseyKit,
+                    squad: seededSquad,
+                    captainId: anchorCaptainId,
+                    purseRemainingCr: devModeEnabled
+                      ? Math.max(f.purseRemainingCr, DEV_UNLIMITED_PURSE_CR)
+                      : DYNASTY_MEGA_PURSE_CAP_CR,
+                  };
+                }
+                return {
+                  ...f,
+                  name: fic.name,
+                  shortCode: fic.shortCode,
+                  accentHex: fic.primaryHex,
+                  secondaryHex: fic.secondaryHex,
+                  squad: seededSquad,
+                  captainId: anchorCaptainId,
+                  purseRemainingCr: DYNASTY_MEGA_PURSE_CAP_CR,
+                };
+              });
               const nextSession: SessionState = {
                 seasonId: makeSeasonId(),
                 route: 'CAREER_HUB',
                 career: { ...createInitialCareerState(), maxYears: DYNASTY_MAX_SEASONS },
-                config: enrichedCfg,
+                config: dynastyCfg,
                 franchises,
                 userFranchiseId: 'team_host',
                 selectedFranchiseId: club.id,
@@ -1148,6 +1360,13 @@ export default function App() {
                 careerDynasty: dynasty,
                 devModeEnabled,
                 devModeUsed: devModeEnabled,
+                devModeSnapshot: devModeEnabled
+                  ? {
+                      clubTreasuryCr: baseTreasury,
+                      purseRemainingCr: baseUserPurse,
+                      devModeUsedBefore: false,
+                    }
+                  : null,
                 auction: null,
                 fixtures: [],
                 releasedPlayers: [],
@@ -1156,6 +1375,7 @@ export default function App() {
                 activeHomeLineup: null,
                 activeAwayLineup: null,
               };
+              setDynastyInitialTab('OVERVIEW');
               soundEngine.playScreenSlide();
               setSession(nextSession);
               triggerAutoSaveSlot1(nextSession);
@@ -1177,6 +1397,7 @@ export default function App() {
           userFranchiseId={session.userFranchiseId}
           fixtures={session.fixtures}
           devMode={devModeEnabled}
+          initialTab={dynastyInitialTab}
           onUpdateDynasty={(nextDynasty, nextFranchises) => {
             setSession((prev) => {
               const baseFranchises = nextFranchises ?? prev.franchises;
@@ -1228,21 +1449,16 @@ export default function App() {
             if (!session.config) return;
             const cfg = session.config;
             const hasSquad = (userFranchise?.squad.length ?? 0) > 0;
-            const nextAuction = hasSquad
-              ? buildMiniAuctionState(
-                  session.franchises,
-                  session.releasedPlayers,
-                  cfg,
-                  Math.random,
-                  session.careerDynasty?.seasonNumber ?? session.career.currentYear,
-                )
-              : selectAuctionDeckMode(
-                  createInitialAuctionState(cfg),
-                  cfg,
-                  session.pendingLaunchDeckMode ?? 'BALANCED_SHUFFLE',
-                  Math.random,
-                  cfg.shuffleDeckConfig,
-                );
+            const existingIds = new Set(
+              session.franchises.flatMap((f) => f.squad.map((s) => s.player.id)),
+            );
+            const customRookies = cfg.activeRules?.customPlayers ?? [];
+            const nextAuction = buildProceduralCareerAuctionState(
+              cfg,
+              [...session.releasedPlayers, ...customRookies],
+              existingIds,
+              hasSquad ? 64 : 140,
+            );
             const nextFranchises = devModeEnabled
               ? session.franchises.map((f) =>
                   f.id === session.userFranchiseId
@@ -1316,16 +1532,52 @@ export default function App() {
           }}
           onAdvanceNextSeason={() => {
             if (!session.careerDynasty || !session.config) return;
-            const nextSeason = Math.min(
-              DYNASTY_MAX_SEASONS,
-              session.careerDynasty.seasonNumber + 1,
+            const currentSeason = session.careerDynasty.seasonNumber;
+            // Trigger Season 16 Closing Ceremony & Hall of Fame Recap
+            if (currentSeason >= DYNASTY_MAX_SEASONS) {
+              setShowClosingCeremony(true);
+              return;
+            }
+            const nextSeason = Math.min(DYNASTY_MAX_SEASONS, currentSeason + 1);
+            const existingIds = new Set(
+              session.franchises.flatMap((f) => f.squad.map((s) => s.player.id)),
             );
-            const miniAuction = buildMiniAuctionState(
-              session.franchises,
-              session.releasedPlayers,
+            // Annual Youth Regen Injection (ages 18–20) scaled by Scouting Network tier
+            const yearlyRegens = generateAnnualYouthRegenBatch({
+              seasonNumber: nextSeason,
+              scoutingTier: session.careerDynasty.scouting.tier,
+              count: 20,
+              excludeIds: existingIds,
+            });
+            // After Season 3 & Season 6, open Mega Retention portal for Expansion Waves 1 & 2
+            if (currentSeason === 3 || currentSeason === 6) {
+              soundEngine.playScreenSlide();
+              setSession((prev) => {
+                const next: SessionState = {
+                  ...prev,
+                  route: 'OFFSEASON',
+                  career: {
+                    ...prev.career,
+                    currentYear: currentSeason,
+                    phase: 'MEGA_RETENTION',
+                  },
+                  releasedPlayers: [...prev.releasedPlayers, ...yearlyRegens],
+                  careerDynasty: prev.careerDynasty
+                    ? { ...prev.careerDynasty, tradeWindowSurgeActive: true }
+                    : prev.careerDynasty,
+                };
+                persistCareer(next);
+                triggerAutoSaveSlot1(next);
+                return next;
+              });
+              return;
+            }
+            const customRookies = session.config.activeRules?.customPlayers ?? [];
+            const miniAuction = buildProceduralCareerAuctionState(
               session.config,
-              Math.random,
-              nextSeason,
+              [...session.releasedPlayers, ...yearlyRegens, ...customRookies],
+              existingIds,
+              72,
             );
             soundEngine.playScreenSlide();
             setSession((prev) => {
@@ -1343,6 +1595,7 @@ export default function App() {
                       ...prev.careerDynasty,
                       seasonNumber: nextSeason,
                       seasonArchivedForCurrentYear: false,
+                      tradeWindowSurgeActive: false,
                     }
                   : prev.careerDynasty,
                 auction: miniAuction,
@@ -1356,6 +1609,17 @@ export default function App() {
             });
           }}
           onOpenLegacyVault={() => setLegacyVaultOpen(true)}
+        />
+      )}
+
+      {showClosingCeremony && session.careerDynasty?.closingCeremonySummary && (
+        <Season16ClosingCeremonyScreen
+          summary={session.careerDynasty.closingCeremonySummary}
+          onOpenLegacyVault={() => setLegacyVaultOpen(true)}
+          onReturnToMainMenu={() => {
+            setShowClosingCeremony(false);
+            handleReturnToSetup();
+          }}
         />
       )}
 
@@ -1402,6 +1666,8 @@ export default function App() {
           pointsTable={pointsTable}
           userFranchiseId={session.userFranchiseId}
           career={session.career}
+          dynasty={session.isCareerDynasty ? (session.careerDynasty ?? null) : null}
+          devMode={devModeEnabled}
           auctionSoldLog={session.auction?.soldLog ?? []}
           onPlayMatch={handlePlayMatch}
           onSimSingleFixture={handleSimSingleFixture}
@@ -1409,9 +1675,54 @@ export default function App() {
           onOpenLegacyVault={() => setLegacyVaultOpen(true)}
           onOpenDynastyHub={
             session.isCareerDynasty && session.careerDynasty
-              ? () => setSession((prev) => ({ ...prev, route: 'CAREER_HUB' }))
+              ? (targetTab) => {
+                  setDynastyInitialTab((targetTab as DynastyTab) ?? 'OVERVIEW');
+                  setSession((prev) => ({ ...prev, route: 'CAREER_HUB' }));
+                }
               : undefined
           }
+          onUpdateDynasty={
+            session.isCareerDynasty && session.careerDynasty
+              ? (nextDynasty, nextFranchises) => {
+                  setSession((prev) => {
+                    const base = nextFranchises ?? prev.franchises;
+                    const next: SessionState = {
+                      ...prev,
+                      careerDynasty: nextDynasty,
+                      franchises: base.map((f) =>
+                        f.id === prev.userFranchiseId
+                          ? { ...f, customJerseyKit: nextDynasty.jerseyKit }
+                          : f,
+                      ),
+                    };
+                    persistCareer(next);
+                    triggerAutoSaveSlot1(next);
+                    return next;
+                  });
+                }
+              : undefined
+          }
+          onOpenJerseyStudio={
+            session.isCareerDynasty && session.careerDynasty
+              ? () => setAwardsJerseyModalOpen(true)
+              : undefined
+          }
+          onUpdateCaptaincy={(captainId, viceCaptainId) => {
+            setSession((prev) => {
+              const nextFranchises = prev.franchises.map((f) =>
+                f.id === prev.userFranchiseId
+                  ? { ...f, captainId, viceCaptainId }
+                  : f,
+              );
+              const next: SessionState = {
+                ...prev,
+                franchises: nextFranchises,
+              };
+              persistCareer(next);
+              triggerAutoSaveSlot1(next);
+              return next;
+            });
+          }}
           onViewChampion={() => {
             soundFx.playChampionFanfare();
             setSession((prev) => {
@@ -1504,6 +1815,15 @@ export default function App() {
               onToggleMute={toggleMute}
               initialMatchSnapshot={session.restoredMatchSnapshot ?? null}
               seasonFixtures={session.fixtures}
+              onOpenDynastyHub={
+                session.isCareerDynasty && session.careerDynasty
+                  ? () => {
+                      persistCareer(session);
+                      setDynastyInitialTab('FACILITIES');
+                      setSession((prev) => ({ ...prev, route: 'CAREER_HUB' }));
+                    }
+                  : undefined
+              }
               onBackToHub={() => {
                 persistCareer(session);
                 setSession((prev) => ({
@@ -1567,6 +1887,7 @@ export default function App() {
           releasedPlayers={session.releasedPlayers}
           incomingOffers={session.incomingOffers}
           seasonPerformances={session.lastSeasonPerformances}
+          isCareerDynasty={Boolean(session.isCareerDynasty)}
           onReleasePlayer={(playerId) => {
             const existingSlot = session.franchises
               .find((f) => f.id === session.userFranchiseId)
@@ -1762,6 +2083,138 @@ export default function App() {
           }}
           onConfirmMegaRetentions={(retainedPlayerIds) => {
             if (!session.config) return { error: 'Missing config' };
+            if (session.isCareerDynasty && session.careerDynasty && userFranchise) {
+              const currentYear = session.careerDynasty.seasonNumber;
+              const check = validateDynastyMegaRetentions(
+                retainedPlayerIds,
+                userFranchise.squad,
+              );
+              if (!check.valid) return { error: check.error ?? 'Invalid retention selection.' };
+
+              const retainedIdsSet = new Set(retainedPlayerIds);
+              let nextFranchises: Franchise[] = session.franchises.map((f) => {
+                if (f.id === session.userFranchiseId) {
+                  const keptSlots = retainedPlayerIds
+                    .map((pid, idx) => {
+                      const s = f.squad.find((x) => x.player.id === pid);
+                      if (!s) return null;
+                      return {
+                        player: { ...s.player, cycleRetentionCount: 0, mandatoryReleaseDue: false },
+                        boughtPriceCr: calculateDynastyRetentionSlabCr(idx),
+                      };
+                    })
+                    .filter((x): x is NonNullable<typeof x> => Boolean(x));
+                  return {
+                    ...f,
+                    purseRemainingCr: check.remainingPurseCr,
+                    squad: keptSlots,
+                    captainId:
+                      f.captainId && retainedIdsSet.has(f.captainId)
+                        ? f.captainId
+                        : keptSlots[0]?.player.id ?? null,
+                  };
+                }
+                // AI bots retain up to 4 core stars under same fixed ₹21/₹18 slabs
+                const top = [...f.squad]
+                  .sort(
+                    (a, b) =>
+                      (b.player.currentFranchiseOVR ?? b.player.ovr ?? 70) -
+                      (a.player.currentFranchiseOVR ?? a.player.ovr ?? 70),
+                  )
+                  .slice(0, 4);
+                const botCost = top.reduce(
+                  (sum, _, idx) => sum + calculateDynastyRetentionSlabCr(idx),
+                  0,
+                );
+                return {
+                  ...f,
+                  purseRemainingCr: Math.max(25, DYNASTY_MEGA_PURSE_CAP_CR - botCost),
+                  squad: top.map((s, idx) => ({
+                    player: { ...s.player, cycleRetentionCount: 0, mandatoryReleaseDue: false },
+                    boughtPriceCr: calculateDynastyRetentionSlabCr(idx),
+                  })),
+                  captainId: top[0]?.player.id ?? null,
+                };
+              });
+
+              const wave = getDynastyExpansionWaveForSeason(currentYear);
+              let nextConfig = session.config;
+              const announcements: string[] = [];
+              const completedWaves = new Set(session.careerDynasty.expansionWavesCompleted ?? []);
+              if (wave && nextFranchises.length < wave.targetTotal) {
+                const added = createProceduralExpansionFranchises(
+                  nextFranchises,
+                  wave.addTeams,
+                  currentYear,
+                );
+                if (added.length > 0) {
+                  nextFranchises = [...nextFranchises, ...added];
+                  const nextTotal = Math.min(8, nextFranchises.length) as 4 | 6 | 8;
+                  nextConfig = {
+                    ...session.config,
+                    totalTeams: nextTotal,
+                    botAllowance: Math.max(0, nextTotal - 1),
+                  };
+                  completedWaves.add(currentYear);
+                  announcements.push(
+                    `${wave.waveLabel}: ${added.map((a) => a.name).join(' & ')} joined with ₹${DYNASTY_MEGA_PURSE_CAP_CR} Cr purses!`,
+                  );
+                }
+              }
+
+              const keptAllIds = new Set(
+                nextFranchises.flatMap((f) => f.squad.map((s) => s.player.id)),
+              );
+              const nextYear = Math.min(DYNASTY_MAX_SEASONS, currentYear + 1);
+              const megaRegens = generateAnnualYouthRegenBatch({
+                seasonNumber: nextYear,
+                scoutingTier: session.careerDynasty.scouting.tier,
+                count: 24,
+                excludeIds: keptAllIds,
+              });
+              const targetMegaPoolSize = Math.max(120, nextFranchises.length * 18);
+              const megaAuction = buildProceduralCareerAuctionState(
+                nextConfig,
+                [...session.releasedPlayers, ...megaRegens],
+                keptAllIds,
+                targetMegaPoolSize,
+              );
+
+              setSession((prev) => {
+                const next: SessionState = {
+                  ...prev,
+                  seasonId: makeSeasonId(),
+                  route: 'AUCTION',
+                  config: nextConfig,
+                  career: {
+                    ...prev.career,
+                    currentYear: nextYear,
+                    phase: 'MEGA_AUCTION',
+                    expansionLog: [...(prev.career.expansionLog ?? []), ...announcements],
+                  },
+                  careerDynasty: prev.careerDynasty
+                    ? {
+                        ...prev.careerDynasty,
+                        seasonNumber: nextYear,
+                        seasonArchivedForCurrentYear: false,
+                        tradeWindowSurgeActive: false,
+                        expansionWavesCompleted: Array.from(completedWaves),
+                        pendingExpansionAnnouncement: announcements,
+                      }
+                    : prev.careerDynasty,
+                  franchises: nextFranchises,
+                  auction: megaAuction,
+                  fixtures: [],
+                  releasedPlayers: [],
+                  incomingOffers: [],
+                };
+                persistCareer(next);
+                triggerAutoSaveSlot1(next);
+                return next;
+              });
+              return { error: null };
+            }
+
             const res = buildMegaAuctionRetentionState({
               franchises: session.franchises,
               userFranchiseId: session.userFranchiseId,
@@ -1841,35 +2294,89 @@ export default function App() {
 
       <SaveSlotsModal />
 
+      {awardsJerseyModalOpen &&
+        session.isCareerDynasty &&
+        session.careerDynasty &&
+        userFranchise && (
+          <JerseyStudioModal
+            open={awardsJerseyModalOpen}
+            onClose={() => setAwardsJerseyModalOpen(false)}
+            franchise={userFranchise}
+            dynasty={session.careerDynasty}
+            devMode={devModeEnabled}
+            retiredNumbers={session.careerDynasty.retiredNumbers ?? []}
+            onUpdateKit={(nextKit, nextTreasuryCr, chargedCr, logLabel, updatedNum) => {
+              setSession((prev) => {
+                if (!prev.careerDynasty) return prev;
+                const nextDynasty = {
+                  ...prev.careerDynasty,
+                  clubTreasuryCr: nextTreasuryCr,
+                  jerseyKit: nextKit,
+                  ledger:
+                    chargedCr > 0
+                      ? [
+                          {
+                            id: `led_${Date.now()}`,
+                            season: prev.careerDynasty.seasonNumber,
+                            category: 'JERSEY_STUDIO' as const,
+                            label: logLabel,
+                            amountCr: -chargedCr,
+                            createdAtIso: new Date().toISOString(),
+                          },
+                          ...prev.careerDynasty.ledger,
+                        ].slice(0, 40)
+                      : prev.careerDynasty.ledger,
+                };
+                const nextFranchises = prev.franchises.map((f) => {
+                  if (f.id !== prev.userFranchiseId) return f;
+                  return {
+                    ...f,
+                    customJerseyKit: nextKit,
+                    squad: updatedNum
+                      ? f.squad.map((s) =>
+                          s.player.id === updatedNum.playerId
+                            ? {
+                                ...s,
+                                player: {
+                                  ...s.player,
+                                  jerseyNumber: updatedNum.jerseyNumber,
+                                  jerseyNumberLabel:
+                                    updatedNum.jerseyNumberLabel ?? String(updatedNum.jerseyNumber),
+                                },
+                              }
+                            : s,
+                        )
+                      : f.squad,
+                  };
+                });
+                const next: SessionState = {
+                  ...prev,
+                  careerDynasty: nextDynasty,
+                  franchises: nextFranchises,
+                  devModeUsed: prev.devModeUsed || devModeEnabled,
+                };
+                persistCareer(next);
+                triggerAutoSaveSlot1(next);
+                return next;
+              });
+            }}
+          />
+        )}
+
       {autoSaveToastVisible && (
         <div
           role="status"
           aria-live="polite"
           data-testid="autosave-slot1-toast"
-          className="pointer-events-none fixed right-4 top-3 z-[90] flex items-center gap-2 rounded-lg border border-[#F5B82E]/70 bg-[#0A1328]/95 px-3.5 py-2 shadow-[0_10px_28px_rgba(2,4,14,0.85)]"
+          className="pointer-events-none fixed right-4 top-3 z-[90] flex items-center gap-2 rounded-lg border border-[#F5B041]/70 bg-[#141418]/95 px-3.5 py-2 shadow-[0_10px_28px_rgba(2,4,14,0.85)]"
         >
           <span className="h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]" />
-          <span className="font-display text-xs font-extrabold uppercase tracking-[0.14em] text-[#FDE047]">
+          <span className="font-display text-xs font-extrabold uppercase tracking-[0.14em] text-[#F5B041]">
             AUTO-SAVED TO SLOT 1
           </span>
         </div>
       )}
 
-      {/* Portrait Mobile Orientation Prompt Fallback */}
-      <div
-        data-testid="portrait-rotate-overlay"
-        className="fixed inset-0 z-[100] hidden flex-col items-center justify-center bg-[#070812]/96 px-8 text-center [@media(orientation:portrait)_and_(max-width:900px)]:flex"
-      >
-        <div className="mb-5 flex h-16 w-24 items-center justify-center rounded-2xl border-2 border-[#F5B82E]/70 bg-[#0F295C]/60 shadow-[0_0_32px_rgba(245,184,46,0.22)]">
-          <div className="h-7 w-12 rounded border border-sky-300/70 bg-sky-400/20" />
-        </div>
-        <h2 className="font-display text-2xl font-extrabold uppercase tracking-[0.14em] text-[#FDE047]">
-          Rotate Device to Landscape
-        </h2>
-        <p className="mt-2 max-w-xs text-xs leading-relaxed text-slate-300">
-          My Auction Squad is built exclusively for 16:9 widescreen broadcast controls. Rotate your phone sideways to play.
-        </p>
-      </div>
       <EngineDisclaimerModal />
     </SaveSystemContext.Provider>
   );

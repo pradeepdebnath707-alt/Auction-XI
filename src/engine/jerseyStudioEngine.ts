@@ -21,116 +21,180 @@ export interface JerseyStyleSpec {
   description: string;
 }
 
+/* ==================== WCAG AA CONTRAST AUTO-PAIRING ==================== */
+
+function srgbChannelToLinear(c: number): number {
+  const s = c / 255;
+  return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+}
+
+export function relativeLuminance(hex: string): number {
+  const clean = hex.replace('#', '');
+  if (clean.length !== 6) return 0;
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  return (
+    0.2126 * srgbChannelToLinear(r) +
+    0.7152 * srgbChannelToLinear(g) +
+    0.0722 * srgbChannelToLinear(b)
+  );
+}
+
+export function computeWcagContrastRatio(hexA: string, hexB: string): number {
+  const l1 = relativeLuminance(hexA);
+  const l2 = relativeLuminance(hexB);
+  const hi = Math.max(l1, l2);
+  const lo = Math.min(l1, l2);
+  return Number(((hi + 0.05) / (lo + 0.05)).toFixed(2));
+}
+
+export function autoPairContrastText(bgHex: string): {
+  textHex: string;
+  contrastRatio: number;
+} {
+  const light = '#F8F6F0';
+  const dark = '#0B0B0D';
+  const lightRatio = computeWcagContrastRatio(bgHex, light);
+  const darkRatio = computeWcagContrastRatio(bgHex, dark);
+  return lightRatio >= darkRatio
+    ? { textHex: light, contrastRatio: lightRatio }
+    : { textHex: dark, contrastRatio: darkRatio };
+}
+
+function makePalette(
+  id: string,
+  group: JerseyColorPalette['group'],
+  name: string,
+  primary: string,
+  secondary: string,
+  accent: string,
+): JerseyColorPalette {
+  const pair = autoPairContrastText(primary);
+  return {
+    id,
+    group,
+    name,
+    primary,
+    secondary,
+    accent,
+    textHex: pair.textHex,
+    contrastRatio: pair.contrastRatio,
+  };
+}
+
+/* ==================== 15 PREMIUM JERSEY STYLES ==================== */
+
 export const JERSEY_STYLES: JerseyStyleSpec[] = [
   // Starter (5)
   {
-    id: 'classic_solid',
-    name: 'Classic Solid',
+    id: 'classic_collar',
+    name: 'Classic Collar',
     tier: 'STARTER',
     costCr: 0,
-    description: 'Clean heritage base with balanced tonal shading.',
+    description: 'Timeless heritage silhouette with structured contrast collar.',
   },
   {
-    id: 'dual_tone_split',
-    name: 'Dual-Tone Split',
+    id: 'pinstripe',
+    name: 'Pinstripe',
     tier: 'STARTER',
     costCr: 1.5,
-    description: 'Sharp vertical two-tone franchise split.',
-  },
-  {
-    id: 'heritage_pinstripe',
-    name: 'Heritage Pinstripe',
-    tier: 'STARTER',
-    costCr: 2.0,
     description: 'Tailored vertical pinstripes honoring classic T20 kits.',
   },
   {
     id: 'diagonal_sash',
     name: 'Diagonal Sash',
     tier: 'STARTER',
-    costCr: 2.2,
+    costCr: 2.0,
     description: 'Bold shoulder-to-hip diagonal accent ribbon.',
   },
   {
-    id: 'gradient_fade',
-    name: 'Gradient Fade',
+    id: 'color_block_split',
+    name: 'Color-Block Split',
+    tier: 'STARTER',
+    costCr: 2.2,
+    description: 'Crisp two-tone split with architectural seam balance.',
+  },
+  {
+    id: 'solar_gradient',
+    name: 'Solar Gradient',
     tier: 'STARTER',
     costCr: 2.5,
-    description: 'Smooth vertical transition across torso.',
+    description: 'Warm sunlit vertical fade across chest to hem.',
   },
   // Pro (5)
   {
-    id: 'chevron_wave',
-    name: 'Chevron Wave',
+    id: 'apex_chevron',
+    name: 'Apex Chevron',
     tier: 'PRO',
     costCr: 4.0,
     minSeason: 2,
-    description: 'Repeating angular wave chevrons across chest.',
+    description: 'Stacked forward-pointing chevrons framing the chest crest.',
   },
   {
-    id: 'camo_pulse',
-    name: 'Camo Pulse',
+    id: 'hex_mesh',
+    name: 'Hex-Mesh',
     tier: 'PRO',
     costCr: 4.5,
     minSeason: 2,
-    description: 'Tactical geometric camo micro-blocks.',
+    description: 'Micro-hex tactical armor grid engineered for floodlights.',
   },
   {
-    id: 'lightning_bolt',
-    name: 'Lightning Bolt',
+    id: 'asymmetric_blaze',
+    name: 'Asymmetric Blaze',
     tier: 'PRO',
     costCr: 5.0,
     minSeason: 3,
-    description: 'Electric diagonal strike motif down center torso.',
+    description: 'Swept flame-cut side blade running shoulder to waist.',
   },
-  {
-    id: 'royal_crown',
-    name: 'Royal Crown',
-    tier: 'PRO',
-    costCr: 5.5,
-    minSeason: 3,
-    description: 'Majestic crest arches framing the team wordmark.',
-  },
-  {
-    id: 'neon_circuit',
-    name: 'Neon Circuit',
-    tier: 'PRO',
-    costCr: 6.0,
-    minSeason: 4,
-    description: 'High-tech angled circuit linework for night games.',
-  },
-  // Signature / Unlockable (5)
   {
     id: 'tribal_armor',
     name: 'Tribal Armor',
-    tier: 'SIGNATURE',
-    costCr: 8.5,
-    minSeason: 4,
-    description: 'Layered sculpted chest armor chevrons.',
+    tier: 'PRO',
+    costCr: 6.0,
+    minSeason: 3,
+    description: 'Layered geometric shoulder plates and torso chevron.',
   },
   {
     id: 'horizon_sunrise',
     name: 'Horizon Sunrise',
-    tier: 'SIGNATURE',
-    costCr: 9.0,
+    tier: 'PRO',
+    costCr: 7.0,
     minSeason: 2,
-    description: 'Signature v1.3 Black & Sunrise Golden horizon bands.',
+    description: 'Signature Black & Sunrise Golden horizon bands.',
+  },
+  // Signature / Graphic Motifs (5)
+  {
+    id: 'dragon',
+    name: 'Dragon',
+    tier: 'SIGNATURE',
+    costCr: 8.5,
+    minSeason: 3,
+    description: 'Coiled crimson/gold dragon silhouette climbing the ribs.',
   },
   {
     id: 'elemental_ember',
     name: 'Elemental Ember',
     tier: 'SIGNATURE',
-    costCr: 10.0,
+    costCr: 9.5,
     minTitles: 1,
-    description: 'Solar flare energy arcs surging from the hem.',
+    description: 'Rising solar-flare arcs surging from the lower hem.',
   },
   {
     id: 'storm_vortex',
     name: 'Storm Vortex',
     tier: 'SIGNATURE',
-    costCr: 11.0,
+    costCr: 10.5,
     minTitles: 1,
-    description: 'Swirling storm-violet geometric vortex panel.',
+    description: 'Swirling storm-violet geometric vortex centerpiece.',
+  },
+  {
+    id: 'champion_gold_trim',
+    name: 'Champion Gold-Trim',
+    tier: 'SIGNATURE',
+    costCr: 12.0,
+    minTitles: 1,
+    description: 'Gold-braided sleeves, collar & side piping for holders.',
   },
   {
     id: 'dynasty_legend',
@@ -138,42 +202,46 @@ export const JERSEY_STYLES: JerseyStyleSpec[] = [
     tier: 'SIGNATURE',
     costCr: 14.0,
     minTitles: 2,
-    description: 'Championship gold-trimmed legacy crown kit.',
+    description: 'Imperial multi-title crest and gold crown motif.',
   },
 ];
 
+/* ==================== 25 CURATED WCAG AA PALETTES ==================== */
+
 export const JERSEY_COLOR_PALETTES: JerseyColorPalette[] = [
-  // Signature & Elemental (5)
-  { id: 'obsidian_sunrise', group: 'Signature & Elemental', name: 'Obsidian & Sunrise Gold', primary: '#0B0B0D', secondary: '#F5B041', accent: '#D9822B' },
-  { id: 'solar_ember', group: 'Signature & Elemental', name: 'Solar Ember', primary: '#1C1917', secondary: '#E85D3F', accent: '#F5B041' },
-  { id: 'frost_wave', group: 'Signature & Elemental', name: 'Frost Wave', primary: '#0F172A', secondary: '#38BDF8', accent: '#F0F9FF' },
-  { id: 'verdant_earth', group: 'Signature & Elemental', name: 'Verdant Earth', primary: '#064E3B', secondary: '#22C55E', accent: '#F8F6F0' },
-  { id: 'storm_vortex', group: 'Signature & Elemental', name: 'Storm Vortex', primary: '#1E1B4B', secondary: '#8B5CF6', accent: '#CBD5E1' },
-  // Classic Franchise (5)
-  { id: 'royal_blue_gold', group: 'Classic Franchise', name: 'Royal Blue & Gold', primary: '#1D4ED8', secondary: '#FBBF24', accent: '#FFFFFF' },
-  { id: 'crimson_charcoal', group: 'Classic Franchise', name: 'Crimson & Charcoal', primary: '#B91C1C', secondary: '#1F2937', accent: '#E5E7EB' },
-  { id: 'emerald_cream', group: 'Classic Franchise', name: 'Emerald & Cream', primary: '#047857', secondary: '#FEF3C7', accent: '#D97706' },
-  { id: 'saffron_navy', group: 'Classic Franchise', name: 'Saffron & Navy', primary: '#F97316', secondary: '#1E3A8A', accent: '#FFFFFF' },
-  { id: 'sky_blue_silver', group: 'Classic Franchise', name: 'Sky Blue & Silver', primary: '#0284C7', secondary: '#94A3B8', accent: '#0F172A' },
+  // Signature & Elemental (6)
+  makePalette('obsidian_venom', 'Signature & Elemental', 'Obsidian Venom', '#0B0B0D', '#047857', '#D4AF37'),
+  makePalette('obsidian_sunrise', 'Signature & Elemental', 'Obsidian & Sunrise Gold', '#0B0B0D', '#F5B041', '#D9822B'),
+  makePalette('solar_ember', 'Signature & Elemental', 'Solar Ember', '#1C1917', '#E85D3F', '#F5B041'),
+  makePalette('frost_wave', 'Signature & Elemental', 'Frost Wave', '#0F172A', '#38BDF8', '#F0F9FF'),
+  makePalette('verdant_earth', 'Signature & Elemental', 'Verdant Earth', '#064E3B', '#22C55E', '#F8F6F0'),
+  makePalette('storm_vortex', 'Signature & Elemental', 'Storm Vortex', '#1E1B4B', '#8B5CF6', '#CBD5E1'),
+  // Classic Franchise (4)
+  makePalette('royal_blue_gold', 'Classic Franchise', 'Royal Blue & Gold', '#1D4ED8', '#FBBF24', '#FFFFFF'),
+  makePalette('crimson_charcoal', 'Classic Franchise', 'Crimson & Charcoal', '#991B1B', '#1F2937', '#F8F6F0'),
+  makePalette('emerald_cream', 'Classic Franchise', 'Emerald & Cream', '#065F46', '#FEF3C7', '#D97706'),
+  makePalette('sky_slate', 'Classic Franchise', 'Deep Sky & Silver', '#075985', '#CBD5E1', '#F5B041'),
   // Bold & Modern (5)
-  { id: 'magenta_obsidian', group: 'Bold & Modern', name: 'Magenta & Obsidian', primary: '#DB2777', secondary: '#0B0B0D', accent: '#F9A8D4' },
-  { id: 'teal_coral', group: 'Bold & Modern', name: 'Teal & Coral', primary: '#0F766E', secondary: '#FB7185', accent: '#FDE68A' },
-  { id: 'electric_lime_slate', group: 'Bold & Modern', name: 'Electric Lime & Slate', primary: '#1E293B', secondary: '#84CC16', accent: '#09090B' },
-  { id: 'burnt_orange_black', group: 'Bold & Modern', name: 'Burnt Orange & Jet Black', primary: '#111827', secondary: '#EA580C', accent: '#D6D3D1' },
-  { id: 'ruby_pearl', group: 'Bold & Modern', name: 'Ruby & Pearl', primary: '#9F1239', secondary: '#F8FAFC', accent: '#FB7185' },
+  makePalette('magenta_obsidian', 'Bold & Modern', 'Magenta & Obsidian', '#831843', '#0B0B0D', '#F9A8D4'),
+  makePalette('teal_coral', 'Bold & Modern', 'Teal & Coral', '#115E59', '#FB7185', '#FDE68A'),
+  makePalette('lime_slate', 'Bold & Modern', 'Electric Lime & Slate', '#1E293B', '#84CC16', '#F8F6F0'),
+  makePalette('burnt_orange_black', 'Bold & Modern', 'Burnt Orange & Jet', '#111827', '#EA580C', '#F8F6F0'),
+  makePalette('ruby_pearl', 'Bold & Modern', 'Ruby & Pearl', '#881337', '#F8FAFC', '#FB7185'),
   // Heritage & Royal (5)
-  { id: 'maroon_champagne', group: 'Heritage & Royal', name: 'Maroon & Champagne', primary: '#581C87', secondary: '#FCD34D', accent: '#FFFBEB' },
-  { id: 'purple_antique_gold', group: 'Heritage & Royal', name: 'Purple & Antique Gold', primary: '#4C1D95', secondary: '#D97706', accent: '#DDD6FE' },
-  { id: 'ivory_forest', group: 'Heritage & Royal', name: 'Ivory & Forest Green', primary: '#FAF9F6', secondary: '#14532D', accent: '#CA8A04' },
-  { id: 'bronze_onyx', group: 'Heritage & Royal', name: 'Bronze & Onyx', primary: '#18181B', secondary: '#B45309', accent: '#F59E0B' },
-  { id: 'platinum_sapphire', group: 'Heritage & Royal', name: 'Platinum & Sapphire', primary: '#1E40AF', secondary: '#E2E8F0', accent: '#0F172A' },
+  makePalette('maroon_champagne', 'Heritage & Royal', 'Maroon & Champagne', '#4A1432', '#FCD34D', '#FFFBEB'),
+  makePalette('purple_antique_gold', 'Heritage & Royal', 'Purple & Antique Gold', '#3B0764', '#D97706', '#DDD6FE'),
+  makePalette('ivory_forest', 'Heritage & Royal', 'Ivory & Forest Green', '#F8F6F0', '#14532D', '#0B0B0D'),
+  makePalette('bronze_onyx', 'Heritage & Royal', 'Bronze & Onyx', '#18181B', '#B45309', '#F5B041'),
+  makePalette('platinum_sapphire', 'Heritage & Royal', 'Platinum & Sapphire', '#1E3A8A', '#E2E8F0', '#F5B041'),
   // Neon & Night-Match (5)
-  { id: 'cyber_cyan_pitch', group: 'Neon & Night-Match', name: 'Cyber Cyan & Pitch Black', primary: '#020617', secondary: '#06B6D4', accent: '#ECFEFF' },
-  { id: 'ultraviolet_chrome', group: 'Neon & Night-Match', name: 'Ultraviolet & Chrome', primary: '#2E1065', secondary: '#A855F7', accent: '#F1F5F9' },
-  { id: 'midnight_teal_volt', group: 'Neon & Night-Match', name: 'Midnight Teal & Volt', primary: '#042F2E', secondary: '#EAB308', accent: '#5EEAD4' },
-  { id: 'carbon_crimson', group: 'Neon & Night-Match', name: 'Carbon & Crimson Glow', primary: '#27272A', secondary: '#EF4444', accent: '#F97316' },
-  { id: 'arctic_cobalt', group: 'Neon & Night-Match', name: 'Arctic White & Cobalt', primary: '#FFFFFF', secondary: '#2563EB', accent: '#64748B' },
+  makePalette('cyber_cyan_pitch', 'Neon & Night-Match', 'Cyber Cyan & Pitch', '#020617', '#38BDF8', '#ECFEFF'),
+  makePalette('ultraviolet_chrome', 'Neon & Night-Match', 'Ultraviolet & Chrome', '#2E1065', '#A855F7', '#F1F5F9'),
+  makePalette('midnight_teal_volt', 'Neon & Night-Match', 'Midnight Teal & Volt', '#042F2E', '#EAB308', '#5EEAD4'),
+  makePalette('carbon_crimson', 'Neon & Night-Match', 'Carbon & Crimson', '#1C1C22', '#E85D3F', '#F5B041'),
+  makePalette('arctic_cobalt', 'Neon & Night-Match', 'Arctic White & Cobalt', '#F8FAFC', '#1D4ED8', '#0B0B0D'),
 ];
+
+/* ==================== 7 MATERIAL FINISHES ==================== */
 
 export const JERSEY_MATERIALS: Array<{
   id: JerseyMaterialId;
@@ -182,11 +250,16 @@ export const JERSEY_MATERIALS: Array<{
   costCr: number;
   sheenNote: string;
 }> = [
-  { id: 'matte', name: 'Matte Performance', tier: 'STARTER', costCr: 0, sheenNote: 'Low-glare breathable weave.' },
-  { id: 'glossy', name: 'Glossy Broadcast', tier: 'PRO', costCr: 2.5, sheenNote: 'High-contrast floodlight sheen.' },
-  { id: 'knit', name: 'Heritage Knit', tier: 'PRO', costCr: 3.0, sheenNote: 'Micro-ribbed woven texture.' },
-  { id: 'metallic', name: 'Metallic Foil Weave', tier: 'SIGNATURE', costCr: 5.5, sheenNote: 'Reflective metallic thread shimmer.' },
+  { id: 'matte', name: 'Matte', tier: 'STARTER', costCr: 0, sheenNote: 'Low-glare breathable knit base.' },
+  { id: 'micro_perforated', name: 'Micro-Perforated', tier: 'STARTER', costCr: 1.5, sheenNote: 'Laser-cut cooling mesh panels.' },
+  { id: 'satin_sheen', name: 'Satin Sheen', tier: 'PRO', costCr: 2.5, sheenNote: 'Silky floodlight-catching finish.' },
+  { id: 'jacquard_weave', name: 'Jacquard Weave', tier: 'PRO', costCr: 3.0, sheenNote: 'Raised tonal geometric fabric pattern.' },
+  { id: 'ribbed', name: 'Ribbed', tier: 'PRO', costCr: 3.2, sheenNote: 'Structured vertical pro-league rib texture.' },
+  { id: 'carbon_weave', name: 'Carbon Weave', tier: 'SIGNATURE', costCr: 4.5, sheenNote: 'Cross-hatch matte carbon diagonal weave.' },
+  { id: 'metallic_gold_foil', name: 'Metallic Gold-Foil', tier: 'SIGNATURE', costCr: 6.0, sheenNote: 'Mirror-gold embossed foil shimmer.' },
 ];
+
+/* ==================== 4 TYPOGRAPHY STYLES ==================== */
 
 export const JERSEY_FONTS: Array<{
   id: JerseyFontId;
@@ -194,12 +267,12 @@ export const JERSEY_FONTS: Array<{
   costCr: number;
   cssFamily: string;
   letterSpacing: string;
+  italic?: boolean;
 }> = [
-  { id: 'modern_sans_bold', name: 'Modern Sans Bold', costCr: 0, cssFamily: '"Space Grotesk", sans-serif', letterSpacing: '0.06em' },
-  { id: 'classic_block_athletic', name: 'Classic Block Athletic', costCr: 1.2, cssFamily: 'Impact, "Arial Black", sans-serif', letterSpacing: '0.04em' },
-  { id: 'condensed_varsity', name: 'Condensed Varsity', costCr: 1.5, cssFamily: '"Barlow Condensed", "Space Grotesk", sans-serif', letterSpacing: '0.09em' },
-  { id: 'brush_script_accent', name: 'Brush / Script Accent', costCr: 2.0, cssFamily: 'Georgia, "Times New Roman", serif', letterSpacing: '0.02em' },
-  { id: 'scifi_geometric', name: 'Sci-Fi Geometric', costCr: 2.4, cssFamily: '"JetBrains Mono", monospace', letterSpacing: '0.1em' },
+  { id: 'modern_geometric', name: 'Modern Geometric', costCr: 0, cssFamily: '"Plus Jakarta Sans", "Space Grotesk", sans-serif', letterSpacing: '0.07em' },
+  { id: 'athletic_block', name: 'Athletic Block', costCr: 1.4, cssFamily: 'Impact, "Arial Black", sans-serif', letterSpacing: '0.04em' },
+  { id: 'heritage_serif', name: 'Heritage Serif', costCr: 1.8, cssFamily: 'Georgia, "Times New Roman", serif', letterSpacing: '0.05em' },
+  { id: 'dynamic_velocity_italic', name: 'Dynamic Velocity Italic', costCr: 2.2, cssFamily: '"Barlow Condensed", "Oswald", sans-serif', letterSpacing: '0.08em', italic: true },
 ];
 
 export const JERSEY_COLLARS: Array<{
@@ -232,8 +305,8 @@ export const CUSTOM_JERSEY_NUMBER_COST_CR = 0.75;
 
 export function createDefaultJerseyKit(
   primaryHex = '#0B0B0D',
-  secondaryHex = '#F5B041',
-  accentHex = '#D9822B',
+  secondaryHex = '#047857',
+  accentHex = '#D4AF37',
 ): JerseyKitConfig {
   const matched =
     JERSEY_COLOR_PALETTES.find(
@@ -243,22 +316,22 @@ export function createDefaultJerseyKit(
     ) ?? JERSEY_COLOR_PALETTES[0];
 
   return {
-    styleId: 'classic_solid',
+    styleId: 'apex_chevron',
     paletteId: matched.id,
     primaryHex: primaryHex || matched.primary,
     secondaryHex: secondaryHex || matched.secondary,
     accentHex: accentHex || matched.accent,
     customSwatchesUnlocked: false,
-    materialId: 'matte',
-    fontId: 'modern_sans_bold',
+    materialId: 'micro_perforated',
+    fontId: 'athletic_block',
     collarId: 'crew_neck',
-    trimId: 'solid_cuff',
+    trimId: 'angled_chevron',
     prestigeGoldFoil: false,
-    unlockedStyleIds: ['classic_solid'],
-    unlockedMaterialIds: ['matte'],
-    unlockedFontIds: ['modern_sans_bold'],
+    unlockedStyleIds: ['classic_collar', 'apex_chevron'],
+    unlockedMaterialIds: ['matte', 'micro_perforated'],
+    unlockedFontIds: ['modern_geometric', 'athletic_block'],
     unlockedCollarIds: ['crew_neck'],
-    unlockedTrimIds: ['solid_cuff'],
+    unlockedTrimIds: ['solid_cuff', 'angled_chevron'],
     customNumberPlayerIds: [],
   };
 }
@@ -500,51 +573,132 @@ export function assignRandomJerseyNumber(
   return 99;
 }
 
-export function ensureSquadJerseyNumbers(players: Player[], rng: () => number = Math.random): Player[] {
+export function ensureSquadJerseyNumbers(
+  players: Player[],
+  rng: () => number = Math.random,
+): Player[] {
   const used = players
     .map((p) => p.jerseyNumber)
-    .filter((n): n is number => typeof n === 'number' && n >= 1 && n <= 99);
+    .filter((n): n is number => typeof n === 'number' && n >= 0 && n <= 99);
   return players.map((p) => {
-    if (typeof p.jerseyNumber === 'number' && p.jerseyNumber >= 1 && p.jerseyNumber <= 99) {
-      return p;
+    if (
+      typeof p.jerseyNumber === 'number' &&
+      p.jerseyNumber >= 0 &&
+      p.jerseyNumber <= 99
+    ) {
+      return {
+        ...p,
+        jerseyNumberLabel: p.jerseyNumberLabel ?? String(p.jerseyNumber),
+      };
     }
     const num = assignRandomJerseyNumber(used, rng);
     used.push(num);
-    return { ...p, jerseyNumber: num };
+    return { ...p, jerseyNumber: num, jerseyNumberLabel: String(num) };
   });
+}
+
+export function normalizeJerseyNumberInput(raw: string | number): {
+  ok: boolean;
+  label: string;
+  numericValue: number;
+  error?: string;
+} {
+  const str = String(raw).trim();
+  if (str === '00') {
+    return { ok: true, label: '00', numericValue: 0 };
+  }
+  if (!/^\d{1,2}$/.test(str)) {
+    return {
+      ok: false,
+      label: '',
+      numericValue: 7,
+      error: 'Enter a valid jersey number (0–99 or 00).',
+    };
+  }
+  const n = Number(str);
+  if (!Number.isInteger(n) || n < 0 || n > 99) {
+    return {
+      ok: false,
+      label: '',
+      numericValue: 7,
+      error: 'Choose a number between 0 and 99 (or 00).',
+    };
+  }
+  return { ok: true, label: String(n), numericValue: n };
 }
 
 export function assignCustomJerseyNumber(
   kit: JerseyKitConfig,
   playerId: string,
-  desiredNumber: number,
+  desiredNumber: string | number,
   treasuryCr: number,
   devMode = false,
+  conflictOpts?: {
+    squadPlayers?: Array<{ id: string; name: string; jerseyNumber?: number; jerseyNumberLabel?: string }>;
+    retiredNumbers?: string[];
+  },
 ): {
   ok: boolean;
   error?: string;
   kit: JerseyKitConfig;
   jerseyNumber: number;
+  jerseyNumberLabel: string;
   treasuryCr: number;
   chargedCr: number;
 } {
-  const num = Math.max(0, Math.min(99, Math.round(desiredNumber)));
-  if (!Number.isFinite(num) || num < 0 || num > 99) {
+  const parsed = normalizeJerseyNumberInput(desiredNumber);
+  if (!parsed.ok) {
     return {
       ok: false,
-      error: 'Choose a valid number between 0 and 99.',
+      error: parsed.error,
       kit,
       jerseyNumber: 7,
+      jerseyNumberLabel: '7',
       treasuryCr,
       chargedCr: 0,
     };
   }
+
+  // Retired Hall of Fame number lock check
+  const retired = new Set((conflictOpts?.retiredNumbers ?? []).map((x) => x.trim()));
+  if (retired.has(parsed.label)) {
+    return {
+      ok: false,
+      error: `Jersey #${parsed.label} is permanently retired in the Hall of Fame.`,
+      kit,
+      jerseyNumber: parsed.numericValue,
+      jerseyNumberLabel: parsed.label,
+      treasuryCr,
+      chargedCr: 0,
+    };
+  }
+
+  // Squad duplicate conflict check
+  const dupe = (conflictOpts?.squadPlayers ?? []).find(
+    (p) =>
+      p.id !== playerId &&
+      (p.jerseyNumberLabel ?? (p.jerseyNumber !== undefined ? String(p.jerseyNumber) : '')) ===
+        parsed.label,
+  );
+  if (dupe) {
+    return {
+      ok: false,
+      error: `#${parsed.label} is already worn by ${dupe.name}. Choose a unique number.`,
+      kit,
+      jerseyNumber: parsed.numericValue,
+      jerseyNumberLabel: parsed.label,
+      treasuryCr,
+      chargedCr: 0,
+    };
+  }
+
   if (!canAfford(treasuryCr, CUSTOM_JERSEY_NUMBER_COST_CR, devMode)) {
     return {
       ok: false,
       error: `Need ₹${CUSTOM_JERSEY_NUMBER_COST_CR.toFixed(2)} Cr in Club Treasury to assign a custom number.`,
       kit,
-      jerseyNumber: num,
+      jerseyNumber: parsed.numericValue,
+      jerseyNumberLabel: parsed.label,
       treasuryCr,
       chargedCr: 0,
     };
@@ -555,7 +709,8 @@ export function assignCustomJerseyNumber(
   return {
     ok: true,
     kit: { ...kit, customNumberPlayerIds: nextIds },
-    jerseyNumber: num,
+    jerseyNumber: parsed.numericValue,
+    jerseyNumberLabel: parsed.label,
     treasuryCr: deductCost(treasuryCr, CUSTOM_JERSEY_NUMBER_COST_CR, devMode),
     chargedCr: devMode ? 0 : CUSTOM_JERSEY_NUMBER_COST_CR,
   };

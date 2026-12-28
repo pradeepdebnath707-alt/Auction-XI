@@ -4,22 +4,73 @@ import { matchSfx } from '../utils/matchSfx';
 import { soundEngine } from '../utils/soundEngine';
 import { resolvePlayerKitColors } from '../components/AuctionPlayerCharacter';
 import {
+  autoFillBowlingPlan,
+  createDefaultBowlingPlans,
+  getNormalizedBowlingPlans,
+  resolveScheduledBowlerForOver,
+  validateBowlingPlanAssignment,
+} from './bowlingPlanEngine';
+import { detectNewlyTriggeredMilestones } from './milestoneEngine';
+import {
+  getNextActiveFixtureId,
+  isFixtureUnlocked,
+} from './tournamentScheduler';
+import {
+  applyJerseyKitConfigToResolvedKit,
+  resolveAthleteKit,
+} from './athleteRig';
+import {
+  clearCharacterProfileCache,
+  resolveAthleteLodTier,
+  resolveCharacterProfile,
+} from './characterProfileEngine';
+import {
   DEV_MODE_PASSCODE,
   DYNASTY_MAX_SEASONS,
+  DYNASTY_MEGA_PURSE_CAP_CR,
+  ROOKIE_ACADEMY_LEVELS,
+  STYLING_SALON_COST_CR,
   applyStylingSalonCustomization,
+  buildSeason16ClosingSummary,
+  calculateDynastyRetentionSlabCr,
+  computeOffBooksSwapPreview,
   computePitchTacticalPreview,
   createInitialCareerDynastyState,
   createMentorshipPairing,
+  createProceduralExpansionFranchises,
   createRookieSchoolPlayer,
+  evaluateCycleRetentionStatus,
   executeOffBooksSwap,
+  generateAnnualYouthRegenBatch,
+  getDynastyExpansionWaveForSeason,
   getRetirementForecasts,
   processEndOfSeasonBoardAndLifecycle,
+  seedBalancedSeason1Squad,
   unlockOrInstallModularPitch,
   upgradeCoachSlot,
   upgradeMedicalFacility,
+  upgradeRookieAcademy,
   upgradeScoutingNetwork,
   upgradeStadiumTier,
+  upgradeTrainingFacility,
+  validateDynastyMegaRetentions,
+  validateRookieSchoolEntry,
 } from './careerDynastyEngine';
+import {
+  computeCommittedPurseCr,
+  createInstantQuickModeTournament,
+  createQuickModeSession,
+  finalizeBatchAuction,
+  getAvailablePurseCr,
+  launchNextBatchPool,
+  placeBatchBid,
+  tickBatchAuction,
+} from './batchAuctionEngine';
+import {
+  FICTIONAL_STATE_CITIES,
+  generateFictionalLeagueFranchises,
+  generateProceduralCareerPool,
+} from './fictionalCareerGenerator';
 import {
   CUSTOM_JERSEY_NUMBER_COST_CR,
   CUSTOM_SWATCH_OVERRIDE_COST_CR,
@@ -38,6 +89,7 @@ import {
   togglePrestigeGoldFoil,
   unlockOrUpdateCustomSwatches,
 } from './jerseyStudioEngine';
+import { Franchise, STANDARD_LOCKED_SPONSOR_NAME } from './types';
 import {
   addCr,
   assignAllBotCaptains,
@@ -5319,10 +5371,10 @@ test('unified athleteRig enforces matte-black MEME LORDS kit before purchase and
   assert.equal(releasedRes.releasedPlayer?.currentTeamId, null);
   assert.equal(resolveAthleteKit(releasedRes.releasedPlayer).isMemeKit, true);
 
-  // Custom Indian Army & Navy tribute franchise kit (default + editable colors)
-  assert.equal(DEFAULT_TRIBUTE_PRIMARY_HEX, '#0B1F3A');
-  assert.equal(DEFAULT_TRIBUTE_SECONDARY_HEX, '#2F5D3A');
-  assert.equal(INDIAN_ARMY_NAVY_TRIBUTE_BADGE, 'INDIAN ARMY • NAVY');
+  // Custom franchise default kit (Obsidian Venom Black & Emerald Green)
+  assert.equal(DEFAULT_TRIBUTE_PRIMARY_HEX, '#0B0B0D');
+  assert.equal(DEFAULT_TRIBUTE_SECONDARY_HEX, '#047857');
+  assert.equal(INDIAN_ARMY_NAVY_TRIBUTE_BADGE, 'StudyPilot AI');
   assert.equal(
     INDIAN_ARMY_NAVY_TRIBUTE_MESSAGE,
     'Jai Hind! This custom franchise honors the bravery and dedication of the Indian Army & Indian Navy.',
@@ -5341,7 +5393,7 @@ test('unified athleteRig enforces matte-black MEME LORDS kit before purchase and
   const customMemeKit = resolveAthleteKit(memes[0], 'RTG');
   assert.equal(customMemeKit.isCustomTribute, true);
   assert.equal(customMemeKit.customTeamName, 'Royal Tigers');
-  assert.equal(customMemeKit.tributeBadge, 'INDIAN ARMY • NAVY');
+  assert.equal(customMemeKit.tributeBadge, 'StudyPilot AI');
   assert.equal(customMemeKit.primary, '#0B1F3A');
   assert.equal(customMemeKit.secondary, '#2F5D3A');
   assert.equal(customMemeKit.hasMandatoryHelmet, true);
@@ -5351,7 +5403,7 @@ test('unified athleteRig enforces matte-black MEME LORDS kit before purchase and
   const editedKit = resolveAthleteKit(realPlayer, 'RTG', editedCustom);
   assert.equal(editedKit.primary, '#1D4ED8');
   assert.equal(editedKit.secondary, '#16A34A');
-  assert.equal(editedKit.tributeBadge, 'INDIAN ARMY • NAVY');
+  assert.equal(editedKit.tributeBadge, 'StudyPilot AI');
 
   // Verify 7.5-head athletic proportions (crown→cleat ≈ 304, head height = 2 * headHalfH)
   for (const build of ['lean', 'athletic', 'muscular'] as const) {
@@ -5494,18 +5546,26 @@ test('4-part update: custom user players inject across ALL modes with randomized
   assert.equal(savedRecord.customPlayers?.length, 5);
   const meta = JSON.parse(mockStorage.getItem('save_slot_1')!);
   assert.equal(meta.customGround.spinPct, 92);
-  assert.equal(meta.customFranchise.tributeBadge, 'INDIAN ARMY • NAVY');
+  assert.equal(meta.customFranchise.tributeBadge, 'StudyPilot AI');
   assert.equal(meta.customPlayers.length, 5);
 });
 
-test('v1.3.00 Jersey Studio: 15 styles × 25 palettes (375 pairings), milestone locks, finishes, gold foil, and custom jersey numbers', () => {
+test('v1.3.00+ Jersey Studio: 15 styles × 25 WCAG AA palettes (375 pairings), 7 finishes, 4 fonts, gold foil, and 00/0-99 conflict & retired number checks', () => {
   assert.equal(JERSEY_STYLES.length, 15, 'Must define exactly 15 jersey styles across 3 tiers');
   assert.equal(JERSEY_COLOR_PALETTES.length, 25, 'Must define exactly 25 curated color palettes');
   assert.equal(JERSEY_STYLES.length * JERSEY_COLOR_PALETTES.length, 375);
-  assert.equal(JERSEY_MATERIALS.length, 4);
-  assert.equal(JERSEY_FONTS.length, 5);
+  for (const p of JERSEY_COLOR_PALETTES) {
+    assert.ok((p.contrastRatio ?? 0) >= 4.5, `Palette ${p.id} must meet WCAG AA contrast >= 4.5:1`);
+    assert.ok(Boolean(p.textHex), `Palette ${p.id} must pair a legible textHex`);
+  }
+  assert.equal(JERSEY_MATERIALS.length, 7);
+  assert.equal(JERSEY_FONTS.length, 4);
   assert.equal(JERSEY_COLLARS.length, 5);
   assert.equal(JERSEY_TRIMS.length, 5);
+  assert.equal(
+    JERSEY_FONTS.find((f) => f.id === 'dynamic_velocity_italic')?.italic,
+    true,
+  );
 
   let kit = createDefaultJerseyKit('#0B0B0D', '#F5B041', '#D9822B');
   let treasury = 80;
@@ -5517,7 +5577,7 @@ test('v1.3.00 Jersey Studio: 15 styles × 25 palettes (375 pairings), milestone 
   assert.equal(blocked.ok, false);
   assert.equal(blocked.treasuryCr, treasury);
 
-  // Eligible Starter style purchase deducts Treasury (Pro styles may have milestone unlocks)
+  // Eligible Starter style purchase deducts Treasury
   const proStyle = JERSEY_STYLES.find((s) => s.costCr > 0 && !s.minTitles && !s.minSeason)!;
   const boughtStyle = purchaseOrEquipJerseyStyle(kit, proStyle.id, treasury, 1, 0, false);
   assert.equal(boughtStyle.ok, true);
@@ -5526,12 +5586,12 @@ test('v1.3.00 Jersey Studio: 15 styles × 25 palettes (375 pairings), milestone 
   treasury = boughtStyle.treasuryCr;
 
   // Material, font, collar, trim, swatch override, and Prestige Gold Foil purchases
-  const matRes = purchaseOrEquipUpgrade(kit, 'material', 'metallic', treasury, false);
+  const matRes = purchaseOrEquipUpgrade(kit, 'material', 'carbon_weave', treasury, false);
   assert.equal(matRes.ok, true);
   kit = matRes.kit;
   treasury = matRes.treasuryCr;
 
-  const fontRes = purchaseOrEquipUpgrade(kit, 'font', 'classic_block_athletic', treasury, false);
+  const fontRes = purchaseOrEquipUpgrade(kit, 'font', 'athletic_block', treasury, false);
   assert.equal(fontRes.ok, true);
   kit = fontRes.kit;
   treasury = fontRes.treasuryCr;
@@ -5564,14 +5624,41 @@ test('v1.3.00 Jersey Studio: 15 styles × 25 palettes (375 pairings), milestone 
   assert.equal(devUnlock.ok, true);
   assert.equal(devUnlock.chargedCr, 0);
 
-  // Random default + paid custom jersey numbers
+  // Random default + paid custom jersey numbers ('00' + 0-99) + duplicate & HoF retired locks
   const samplePlayers = getBasePlayers().slice(0, 4).map((p) => ({ ...p, jerseyNumber: undefined }));
   const numbered = ensureSquadJerseyNumbers(samplePlayers, () => 0.25);
   assert.equal(new Set(numbered.map((p) => p.jerseyNumber)).size, 4, 'Assigned random jersey numbers should be unique');
-  const numRes = assignCustomJerseyNumber(kit, numbered[0].id, 18, 20, false);
-  assert.equal(numRes.ok, true);
-  assert.equal(numRes.jerseyNumber, 18);
-  assert.equal(numRes.chargedCr, CUSTOM_JERSEY_NUMBER_COST_CR);
+
+  const zeroZeroRes = assignCustomJerseyNumber(kit, numbered[0].id, '00', 20, false, {
+    squadPlayers: numbered,
+    retiredNumbers: [],
+  });
+  assert.equal(zeroZeroRes.ok, true);
+  assert.equal(zeroZeroRes.jerseyNumberLabel, '00');
+  assert.equal(zeroZeroRes.chargedCr, CUSTOM_JERSEY_NUMBER_COST_CR);
+
+  const squadWithZeroZero = numbered.map((p, idx) =>
+    idx === 0 ? { ...p, jerseyNumber: 0, jerseyNumberLabel: '00' } : p,
+  );
+  const dupRes = assignCustomJerseyNumber(
+    zeroZeroRes.kit,
+    numbered[1].id,
+    '00',
+    20,
+    false,
+    { squadPlayers: squadWithZeroZero, retiredNumbers: [] },
+  );
+  assert.equal(dupRes.ok, false, 'Duplicate jersey numbers across squad must be blocked');
+
+  const hofRes = assignCustomJerseyNumber(
+    zeroZeroRes.kit,
+    numbered[1].id,
+    '7',
+    20,
+    false,
+    { squadPlayers: squadWithZeroZero, retiredNumbers: ['7'] },
+  );
+  assert.equal(hofRes.ok, false, 'Hall of Fame retired jersey numbers must be locked');
 });
 
 test('v1.3.00 Career Dynasty Engine: treasury separation, upgrades, stadium/pitch preview, rookie school, salon, off-books swaps, mentorship, Board & HoF archival, and Dev Mode 0000 flag', () => {
@@ -5717,4 +5804,803 @@ test('v1.3.00 Career Dynasty Engine: treasury separation, upgrades, stadium/pitc
   assert.equal(savedRecord.devModeUsed, true);
   assert.equal(savedRecord.phaseLabel, 'Dynasty Hub · S1');
   assert.equal(savedRecord.clubTreasuryCr, evalRes.state.clubTreasuryCr);
+});
+
+test('v1.3.00+ Career Mode Fictional Franchises, Procedural Players, Rookie Academy Curve (50-58), Locked StudyPilot AI Sponsor & Salon Fee', () => {
+  assert.equal(STANDARD_LOCKED_SPONSOR_NAME, 'StudyPilot AI');
+  assert.equal(STYLING_SALON_COST_CR, 1.25);
+  assert.equal(FICTIONAL_STATE_CITIES.length, 12);
+
+  const fictionalLeague = generateFictionalLeagueFranchises(6);
+  assert.equal(fictionalLeague.length, 6);
+  const pool = generateProceduralCareerPool(80, () => 0.42);
+  assert.equal(pool.length, 80);
+  const bannedRealNames = ['virat kohli', 'rohit sharma', 'ms dhoni', 'david warner', 'lasith malinga'];
+  for (const p of pool) {
+    assert.ok(!bannedRealNames.includes(p.name.toLowerCase()), `Real cricketer name ${p.name} leaked into Career Mode`);
+  }
+  const overseasPlayers = generateProceduralCareerPool(50, () => 0.12);
+  assert.ok(overseasPlayers.some((p) => p.isOverseas && p.abilities?.includes('OVERSEAS')));
+
+  // Rookie Academy potential curve: 50, 52, 54, 56, 58 (+1 slot per level)
+  assert.deepEqual(
+    Object.values(ROOKIE_ACADEMY_LEVELS).map((l) => l.maxPotential),
+    [50, 52, 54, 56, 58],
+  );
+  assert.deepEqual(
+    Object.values(ROOKIE_ACADEMY_LEVELS).map((l) => l.maxSlots),
+    [1, 2, 3, 4, 5],
+  );
+
+  let dynasty = createInitialCareerDynastyState({
+    franchiseName: 'Pune Kings',
+    primaryHex: '#0B1F3A',
+    secondaryHex: '#F5B041',
+    homeStadiumName: 'Pune Grand Arena',
+  });
+  // Blank name rejected inline
+  assert.equal(
+    validateRookieSchoolEntry({
+      name: '',
+      academyLevel: 1,
+      rookiesCreatedCount: 0,
+      requestedPotential: 50,
+    }).ok,
+    false,
+  );
+  assert.equal(
+    validateRookieSchoolEntry({
+      name: 'Aarav Test',
+      academyLevel: 1,
+      rookiesCreatedCount: 0,
+      requestedPotential: 55,
+    }).ok,
+    false,
+    'Level 1 must cap potential at 50',
+  );
+  assert.equal(
+    validateRookieSchoolEntry({
+      name: 'Aarav Test',
+      academyLevel: 1,
+      rookiesCreatedCount: 0,
+      requestedPotential: 50,
+    }).ok,
+    true,
+  );
+
+  const up = upgradeRookieAcademy(dynasty, false);
+  assert.equal(up.ok, true);
+  assert.equal(up.state.academyLevel, 2);
+  dynasty = up.state;
+  const lv2Rookie = createRookieSchoolPlayer({
+    name: 'Devansh Joshi',
+    role: 'BAT',
+    battingBase: 55,
+    bowlingBase: 40,
+    potential: 60,
+    academyLevel: 2,
+  });
+  assert.ok(
+    lv2Rookie.abilities?.includes('Potential 52'),
+    'Level 2 rookie potential must clamp to 52',
+  );
+});
+
+test('Sequential fixture lock strictly unlocks only Match 1 -> Match 2 -> Match 3', () => {
+  const mkFx = (id: string, completed: boolean) => ({
+    id,
+    stage: 'LEAGUE' as const,
+    label: id,
+    homeFranchiseId: 'f1',
+    awayFranchiseId: 'f2',
+    completed,
+    winnerId: completed ? 'f1' : null,
+    resultSummary: null,
+    innings1: null,
+    innings2: null,
+  });
+
+  const fixtures = [mkFx('m1', false), mkFx('m2', false), mkFx('m3', false)];
+  assert.equal(getNextActiveFixtureId(fixtures), 'm1');
+  assert.equal(isFixtureUnlocked(fixtures, 'm1'), true);
+  assert.equal(isFixtureUnlocked(fixtures, 'm2'), false);
+  assert.equal(isFixtureUnlocked(fixtures, 'm3'), false);
+
+  const afterM1 = [mkFx('m1', true), mkFx('m2', false), mkFx('m3', false)];
+  assert.equal(getNextActiveFixtureId(afterM1), 'm2');
+  assert.equal(isFixtureUnlocked(afterM1, 'm1'), false);
+  assert.equal(isFixtureUnlocked(afterM1, 'm2'), true);
+  assert.equal(isFixtureUnlocked(afterM1, 'm3'), false);
+
+  const allDone = [mkFx('m1', true), mkFx('m2', true), mkFx('m3', true)];
+  assert.equal(getNextActiveFixtureId(allDone), null);
+  assert.equal(isFixtureUnlocked(allDone, 'm3'), false);
+});
+
+test('Bowling plan presets enforce max-over caps, no consecutive overs, WK guard, auto-fill, and manual fallback', () => {
+  const defaults = createDefaultBowlingPlans();
+  assert.equal(defaults.length, 2);
+  assert.equal(defaults[0].id, 'plan_1');
+  assert.equal(defaults[1].id, 'plan_2');
+
+  const normalized = getNormalizedBowlingPlans([{ id: 'plan_1', name: 'Bowling Plan 1', overs: { 1: 'b1' } }]);
+  assert.equal(normalized.length, 2);
+  assert.equal(normalized[0].overs[1], 'b1');
+
+  const playingIds = ['wk1', 'b1', 'b2', 'b3', 'b4', 'b5'];
+  // Block designated WK
+  assert.equal(
+    validateBowlingPlanAssignment({
+      overs: {},
+      overNumber: 1,
+      bowlerId: 'wk1',
+      maxOvers: 20,
+      maxOversPerBowler: 4,
+      playingIds,
+      designatedWkId: 'wk1',
+    }).valid,
+    false,
+  );
+  // Block consecutive overs
+  assert.equal(
+    validateBowlingPlanAssignment({
+      overs: { 1: 'b1' },
+      overNumber: 2,
+      bowlerId: 'b1',
+      maxOvers: 20,
+      maxOversPerBowler: 4,
+      playingIds,
+      designatedWkId: 'wk1',
+    }).valid,
+    false,
+  );
+  // Block exceeding maxOversPerBowler (4)
+  assert.equal(
+    validateBowlingPlanAssignment({
+      overs: { 1: 'b1', 3: 'b1', 5: 'b1', 7: 'b1' },
+      overNumber: 9,
+      bowlerId: 'b1',
+      maxOvers: 20,
+      maxOversPerBowler: 4,
+      playingIds,
+      designatedWkId: 'wk1',
+    }).valid,
+    false,
+  );
+
+  // Auto-fill 10 overs with 5 bowlers (max 2/bowler)
+  const makeBowler = (id: string, role: 'BOWL' | 'WK' = 'BOWL'): any => ({
+    id,
+    name: `Bowler ${id}`,
+    role,
+    nationality: 'IND',
+    isOverseas: false,
+    auctionSet: 'FAST_BOWLERS',
+    basePriceCr: 1,
+    ovr: role === 'WK' ? 75 : 80,
+    eras: ['2020s'],
+    abilities: [],
+    bowlingStyle: role === 'WK' ? 'None' : 'Right-arm fast',
+    skinTone: 'medium_tan',
+    bodyBuild: 'athletic',
+    publicStats: {
+      matches: 10,
+      runs: 100,
+      strikeRate: 120,
+      wickets: role === 'WK' ? 0 : 15,
+      economy: role === 'WK' ? 0 : 7.5,
+    },
+    hiddenEngine: {
+      power: 50,
+      timing: 55,
+      paceSkill: role === 'WK' ? 0 : 80,
+      spinSkill: 40,
+      deathBowling: role === 'WK' ? 0 : 78,
+      wicketTaking: role === 'WK' ? 0 : 80,
+      economyControl: role === 'WK' ? 0 : 76,
+    },
+  });
+  const players = [
+    makeBowler('wk1', 'WK'),
+    makeBowler('b1'),
+    makeBowler('b2'),
+    makeBowler('b3'),
+    makeBowler('b4'),
+    makeBowler('b5'),
+  ];
+  const filled = autoFillBowlingPlan({
+    playingPlayers: players,
+    designatedWkId: 'wk1',
+    maxOvers: 10,
+    maxOversPerBowler: 2,
+  });
+  const counts = new Map<string, number>();
+  for (let ov = 1; ov <= 10; ov++) {
+    const bid = filled[ov];
+    assert.ok(bid, `Over ${ov} must be assigned`);
+    assert.notEqual(bid, 'wk1');
+    if (ov > 1) assert.notEqual(bid, filled[ov - 1], 'No consecutive overs allowed');
+    counts.set(bid, (counts.get(bid) ?? 0) + 1);
+  }
+  for (const [, c] of counts) {
+    assert.ok(c <= 2, 'No bowler should exceed maxOversPerBowler');
+  }
+
+  // Fallback check on subbedOut bowler
+  const mockInnings: any = {
+    ballsBowled: 0,
+    maxOvers: 10,
+    maxOversPerBowler: 2,
+    designatedWkId: 'wk1',
+    lastBowlerId: null,
+    bowlingCard: [
+      { playerId: 'b1', name: 'B1', isDesignatedWk: false, subbedOut: true, oversBalls: 0 },
+      { playerId: 'b2', name: 'B2', isDesignatedWk: false, subbedOut: false, oversBalls: 0 },
+    ],
+  };
+  assert.equal(
+    resolveScheduledBowlerForOver({
+      innings: mockInnings,
+      mode: 'PLAN',
+      planOvers: { 1: 'b1' },
+    }).bowlerId,
+    null,
+    'Subbed-out bowler must trigger manual fallback',
+  );
+  assert.equal(
+    resolveScheduledBowlerForOver({
+      innings: mockInnings,
+      mode: 'PLAN',
+      planOvers: { 1: 'b2' },
+    }).bowlerId,
+    'b2',
+  );
+  assert.equal(
+    resolveScheduledBowlerForOver({
+      innings: mockInnings,
+      mode: 'MANUAL',
+      planOvers: { 1: 'b2' },
+    }).bowlerId,
+    null,
+    'Manual mode must never auto-assign',
+  );
+});
+
+test('Milestone engine detects 50, 100, 3-wicket haul, triple burst, hat-trick, and maiden wicket over without duplicates', () => {
+  const seen = new Set<string>();
+  const baseInnings: any = {
+    ballsBowled: 6,
+    wickets: 3,
+    currentOverWickets: 0,
+    battingCard: [
+      { playerId: 'bat1', name: 'Star Batter', runs: 52, balls: 30, fours: 6, sixes: 2 },
+    ],
+    bowlingCard: [
+      { playerId: 'bwl1', name: 'Ace Pacers', wickets: 3, runsConceded: 12, oversBalls: 12 },
+    ],
+    overSummaries: [
+      { overNumber: 2, bowlerId: 'bwl1', bowlerName: 'Ace Pacers', runs: 0, wickets: 3, fours: 0, sixes: 0, wicketDescriptions: [], balls: ['W', '0', 'W', '0', 'W', '0'] },
+    ],
+    events: [
+      { overNumber: 2, ballInOver: 6, runs: 0, isWicket: true, batterName: 'Star Batter', bowlerName: 'Ace Pacers' },
+      { overNumber: 2, ballInOver: 5, runs: 0, isWicket: true, batterName: 'Other', bowlerName: 'Ace Pacers' },
+      { overNumber: 2, ballInOver: 4, runs: 0, isWicket: true, batterName: 'Third', bowlerName: 'Ace Pacers' },
+    ],
+  };
+
+  const firstPass = detectNewlyTriggeredMilestones(baseInnings, 1, seen);
+  const kinds = firstPass.map((m) => m.kind);
+  assert.ok(kinds.includes('HAT_TRICK'));
+  assert.ok(kinds.includes('MAIDEN_WICKET_OVER'));
+  assert.ok(kinds.includes('TRIPLE_WICKET_BURST'));
+  assert.ok(kinds.includes('THREE_WICKETS'));
+  assert.ok(kinds.includes('FIFTY'));
+
+  const mwo = firstPass.find((m) => m.kind === 'MAIDEN_WICKET_OVER');
+  assert.ok(mwo);
+  assert.equal(mwo.statLabel, '3/12 (2.0)');
+
+  // Re-running with same seen set must not emit duplicates
+  const secondPass = detectNewlyTriggeredMilestones(baseInnings, 1, seen);
+  assert.equal(secondPass.length, 0);
+
+  // Crossing 100 fires CENTURY
+  baseInnings.battingCard[0].runs = 104;
+  const thirdPass = detectNewlyTriggeredMilestones(baseInnings, 1, seen);
+  assert.ok(thirdPass.some((m) => m.kind === 'CENTURY'));
+});
+
+test('Parametric character profile engine differentiates builds, preserves Chris Gayle signature cape & accessories, honors Salon overrides, syncs kits, and selects adaptive LOD', () => {
+  clearCharacterProfileCache();
+
+  // Chris Gayle iconic Universe Boss signature preset
+  const gayle = resolveCharacterProfile({
+    id: 'chris-gayle',
+    name: 'Chris Gayle',
+    role: 'BAT',
+    ovr: 95,
+    rank: 'S',
+    skinTone: 'deep_dark',
+    bodyBuild: 'muscular',
+  });
+  assert.equal(gayle.archetype, 'broad_shouldered');
+  assert.equal(gayle.cape.style, 'universe_boss_royal');
+  assert.equal(gayle.cape.source, 'LEGEND');
+  assert.equal(gayle.specsStyle, 'aviator_shades');
+  assert.equal(gayle.beardStyle, 'full_beard');
+  assert.equal(gayle.hasGoldChain, true);
+  assert.ok(gayle.metrics.shoulderHalf > 43);
+  assert.ok(gayle.metrics.muscleDefinition > 0.9);
+
+  // Differentiated physique between Chris Gayle and slender bowler
+  const bowler = resolveCharacterProfile({
+    id: 'thin-spinner-42',
+    name: 'Aarav Rao',
+    role: 'BOWL',
+    ovr: 76,
+    bodyBuild: 'lean',
+  });
+  assert.ok(gayle.metrics.shoulderHalf > bowler.metrics.shoulderHalf + 6);
+  assert.ok(gayle.metrics.massIndex > bowler.metrics.massIndex);
+  assert.equal(bowler.cape.style, 'none');
+
+  // Top star OVR >= 92 earns automatic star_mantle cape
+  const star = resolveCharacterProfile({
+    id: 'fictional-star-99',
+    name: 'Vikram Dev',
+    role: 'AR',
+    ovr: 93,
+  });
+  assert.equal(star.cape.style, 'star_mantle');
+  assert.equal(star.cape.source, 'STAR_OVR');
+
+  // Salon override takes highest priority (including long_hair, man_bun, capeStyle: 'none' or 'imperial_gold')
+  const gayleNoCape = resolveCharacterProfile({
+    id: 'chris-gayle',
+    name: 'Chris Gayle',
+    appearance: {
+      hairStyle: 'man_bun',
+      beardStyle: 'imperial',
+      specsStyle: 'classic_frames',
+      capeStyle: 'none',
+    },
+  });
+  assert.equal(gayleNoCape.hairStyle, 'man_bun');
+  assert.equal(gayleNoCape.beardStyle, 'imperial');
+  assert.equal(gayleNoCape.specsStyle, 'classic_frames');
+  assert.equal(gayleNoCape.cape.style, 'none');
+  assert.equal(gayleNoCape.cape.source, 'CUSTOM_OVERRIDE');
+
+  const customLongHair = resolveCharacterProfile({
+    id: 'rookie-7',
+    name: 'Kabir Sen',
+    ovr: 68,
+    appearance: {
+      hairStyle: 'long_hair',
+      beardStyle: 'clean',
+      specsStyle: 'none',
+      capeStyle: 'imperial_gold',
+      accessoryGoldChain: true,
+    },
+  });
+  assert.equal(customLongHair.hairStyle, 'long_hair');
+  assert.equal(customLongHair.cape.style, 'imperial_gold');
+  assert.equal(customLongHair.hasGoldChain, true);
+
+  // Shared Jersey Studio kit sync overrides base franchise kit identically
+  const baseKit = resolveAthleteKit({ previousTeam: 'RCB' });
+  const studioKit = createDefaultJerseyKit('#111827', '#F5B041', '#E85D3F');
+  studioKit.styleId = 'dragon';
+  studioKit.prestigeGoldFoil = true;
+  const syncedKit = applyJerseyKitConfigToResolvedKit(baseKit, studioKit);
+  assert.equal(syncedKit.primary, '#111827');
+  assert.equal(syncedKit.secondary, '#F5B041');
+  assert.equal(syncedKit.trim, '#E85D3F');
+  assert.equal(syncedKit.chestText, '#F5B041');
+
+  // Adaptive LOD tiers
+  assert.equal(resolveAthleteLodTier(0.68), 'LOW');
+  assert.equal(resolveAthleteLodTier(0.95), 'MEDIUM');
+  assert.equal(resolveAthleteLodTier(1.32), 'HIGH');
+  assert.equal(resolveAthleteLodTier(0.7, true), 'HIGH');
+});
+
+test('Career Dynasty: balanced Season 1 seed, combined player+cash swap with non-negative treasury guard, 3-cycle retention & 1-2yr aging decline forecasts', () => {
+  let seed = 1337;
+  const rng = () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+  const pool = generateProceduralCareerPool(90, rng);
+  const seeded = seedBalancedSeason1Squad(pool, 'team_host', rng);
+  assert.ok(seeded.length >= 10, 'Balanced Season 1 squad should populate role quotas');
+  assert.ok(seeded.filter((s) => s.player.isOverseas).length <= 4, 'Season 1 overseas seed must stay <= 4');
+  assert.ok(seeded.some((s) => s.player.role === 'WK'), 'Season 1 squad must include a WK');
+  assert.ok(seeded.some((s) => s.player.role === 'BAT'), 'Season 1 squad must include a BAT');
+  assert.ok(seeded.some((s) => s.player.role === 'BOWL'), 'Season 1 squad must include a BOWL');
+
+  const rivalSeed = seedBalancedSeason1Squad(
+    pool.filter((p) => !seeded.some((s) => s.player.id === p.id)),
+    'team_bot_1',
+    rng,
+  );
+  const franchises: Franchise[] = [
+    {
+      id: 'team_host',
+      name: 'Alpha Kings',
+      shortCode: 'ALK',
+      isHost: true,
+      isBot: false,
+      accentHex: '#F5B041',
+      purseRemainingCr: 50,
+      squad: seeded,
+      captainId: seeded[0].player.id,
+    },
+    {
+      id: 'team_bot_1',
+      name: 'Beta Royals',
+      shortCode: 'BTR',
+      isHost: false,
+      isBot: true,
+      accentHex: '#38BDF8',
+      purseRemainingCr: 50,
+      squad: rivalSeed,
+      captainId: rivalSeed[0].player.id,
+    },
+  ];
+  const dynasty = createInitialCareerDynastyState({
+    franchiseName: 'Alpha Kings',
+    primaryHex: '#F5B041',
+    secondaryHex: '#111827',
+    homeStadiumName: 'Alpha Arena',
+  });
+  const outgoing = seeded.find((s) => s.player.role !== 'WK')!.player;
+  const incoming = rivalSeed[0].player;
+
+  // Reject cash exceeding treasury (strict non-negative balance check)
+  const overBudgetPreview = computeOffBooksSwapPreview({
+    state: dynasty,
+    franchises,
+    userFranchiseId: 'team_host',
+    targetFranchiseId: 'team_bot_1',
+    targetPlayerId: incoming.id,
+    outgoingPlayerId: outgoing.id,
+    treasuryCashPaidCr: dynasty.clubTreasuryCr + 50,
+  });
+  assert.equal(overBudgetPreview.valid, false);
+  assert.equal(overBudgetPreview.treasurySolvent, false);
+
+  // Combined player-for-player + INR cash trade succeeds atomically
+  const validSwap = executeOffBooksSwap({
+    state: dynasty,
+    franchises,
+    userFranchiseId: 'team_host',
+    targetFranchiseId: 'team_bot_1',
+    targetPlayerId: incoming.id,
+    outgoingPlayerId: outgoing.id,
+    treasuryCashPaidCr: 3.5,
+  });
+  assert.equal(validSwap.ok, true);
+  assert.ok(validSwap.state.clubTreasuryCr >= 0);
+  const nextUser = validSwap.franchises.find((f) => f.id === 'team_host')!;
+  const nextRival = validSwap.franchises.find((f) => f.id === 'team_bot_1')!;
+  assert.ok(nextUser.squad.some((s) => s.player.id === incoming.id));
+  assert.ok(!nextUser.squad.some((s) => s.player.id === outgoing.id));
+  assert.ok(nextRival.squad.some((s) => s.player.id === outgoing.id));
+
+  // Pure player-for-player swap (₹0 Cr) works cleanly
+  const pureSwap = executeOffBooksSwap({
+    state: validSwap.state,
+    franchises: validSwap.franchises,
+    userFranchiseId: 'team_host',
+    targetFranchiseId: 'team_bot_1',
+    targetPlayerId: outgoing.id,
+    outgoingPlayerId: incoming.id,
+    treasuryCashPaidCr: 0,
+  });
+  assert.equal(pureSwap.ok, true);
+  assert.equal(pureSwap.state.clubTreasuryCr, validSwap.state.clubTreasuryCr);
+
+  // 3-cycle retention & Mega Auction every 3rd season
+  const s3Retention = evaluateCycleRetentionStatus(
+    3,
+    nextUser.squad.map((s, idx) =>
+      idx === 0 ? { ...s, player: { ...s.player, cycleRetentionCount: 3 } } : s,
+    ),
+  );
+  assert.equal(s3Retention.isMegaAuctionSeason, true);
+  assert.equal(s3Retention.mandatoryReleaseCount >= 1, true);
+  const s2Retention = evaluateCycleRetentionStatus(2, nextUser.squad);
+  assert.equal(s2Retention.isMegaAuctionSeason, false);
+  assert.equal(s2Retention.seasonsUntilMegaAuction, 1);
+
+  // Aging decline projections (1-2 seasons) for 36yo bowler
+  const veteran = { ...seeded[0].player, age: 36, role: 'BOWL' as const, ovr: 86, currentFranchiseOVR: 86, retirementAge: 39 };
+  const forecasts = getRetirementForecasts([veteran]);
+  assert.equal(forecasts.length, 1);
+  assert.ok(forecasts[0].projectedOvrNextSeason < forecasts[0].ovr);
+  assert.ok(forecasts[0].projectedOvrTwoSeasons < forecasts[0].projectedOvrNextSeason);
+});
+
+test('Quick Mode Batch Auction: 18-player pool, committed-purse overbid guard, live bot counter-bids, atomic finalize & next batch', () => {
+  const pool = generateProceduralCareerPool(80, () => 0.44);
+  const teams: Franchise[] = ['A', 'B', 'C', 'D'].map((code, idx) => ({
+    id: `qteam_${idx}`,
+    name: `Club ${code}`,
+    shortCode: `C${code}`,
+    isHost: idx === 0,
+    isBot: idx !== 0,
+    accentHex: '#F5B041',
+    purseRemainingCr: 100,
+    squad: [],
+    captainId: null,
+  }));
+
+  let batch = createQuickModeSession({
+    pool,
+    allFranchises: teams,
+    difficulty: 'PRO',
+    rulesPreset: 'STANDARD',
+    batchSize: 18,
+    rng: () => 0.15,
+  });
+  assert.equal(batch.lots.length, 18);
+  assert.equal(batch.finalized, false);
+
+  const userTeamId = batch.userFranchiseId;
+  const startingPurse = batch.franchises.find((f) => f.id === userTeamId)!.purseRemainingCr;
+
+  // Bid on first lot reserves committed purse
+  const firstLot = batch.lots[0];
+  const bid1 = placeBatchBid(batch, firstLot.lotId, userTeamId);
+  assert.equal(bid1.ok, true);
+  batch = bid1.state;
+  const committed = computeCommittedPurseCr(batch, userTeamId);
+  assert.equal(committed, firstLot.basePriceCr);
+  assert.equal(getAvailablePurseCr(batch, userTeamId), Number((startingPurse - committed).toFixed(2)));
+
+  // Overbid guard blocks a custom bid exceeding uncommitted purse
+  const overbid = placeBatchBid(batch, batch.lots[1].lotId, userTeamId, 500);
+  assert.equal(overbid.ok, false);
+
+  // Live bot tick decreases countdown & places competing bids
+  const preCountdown = batch.countdownSec;
+  const ticked = tickBatchAuction(batch, 2, () => 0.1);
+  assert.ok(ticked.countdownSec <= preCountdown);
+  batch = ticked;
+
+  // Finalize atomically awards winning lots and deducts purses
+  const finalized = finalizeBatchAuction(batch);
+  assert.equal(finalized.finalized, true);
+  assert.ok(finalized.lots.every((l) => l.status === 'WON' || l.status === 'UNSOLD'));
+  assert.ok(finalized.wonInLastBatch.length >= 1);
+
+  // Launch next batch pool
+  const nextRes = launchNextBatchPool(finalized, 18, () => 0.3);
+  assert.equal(nextRes.ok, true);
+  assert.equal(nextRes.state.batchNumber, 2);
+  assert.equal(nextRes.state.finalized, false);
+  assert.ok(nextRes.state.lots.length >= 15);
+});
+
+test('Instant Quick Mode creates random 4-team league with balanced non-overlapping squads & Career Dynasty Season 1 stays 100% procedural', () => {
+  let seed = 4242;
+  const seededRng = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 0x100000000;
+  };
+
+  const pool = getBasePlayers();
+  const allFranchises: Franchise[] = [
+    'Mumbai Indians',
+    'Chennai Super Kings',
+    'Royal Challengers Bengaluru',
+    'Kolkata Knight Riders',
+    'Sunrisers Hyderabad',
+    'Rajasthan Royals',
+  ].map((name, idx) => ({
+    id: `inst_team_${idx}`,
+    name,
+    shortCode: `T${idx}`,
+    isHost: idx === 0,
+    isBot: idx !== 0,
+    accentHex: '#F5B041',
+    purseRemainingCr: 100,
+    squad: [],
+    captainId: null,
+  }));
+
+  const instant = createInstantQuickModeTournament({
+    pool,
+    allFranchises,
+    rng: seededRng,
+  });
+
+  assert.equal(instant.franchises.length, 4);
+  assert.equal(instant.franchises.filter((f) => f.isHost).length, 1);
+  assert.equal(instant.franchises.filter((f) => f.isBot).length, 3);
+  assert.equal(instant.franchises.find((f) => f.isHost)?.id, instant.userFranchiseId);
+  assert.ok(['CASUAL', 'STANDARD', 'PRO'].includes(instant.assignedDifficulty));
+  assert.ok(['STANDARD', 'BLITZ', 'SUPER_REALISTIC'].includes(instant.assignedRulesPreset));
+  assert.ok(instant.fixtures.length > 0);
+  assert.equal(instant.config.totalTeams, 4);
+
+  const seenPlayerIds = new Set<string>();
+  for (const team of instant.franchises) {
+    assert.ok(team.squad.length >= 11, `Team ${team.shortCode} should have >= 11 players`);
+    assert.ok(Boolean(team.captainId), `Team ${team.shortCode} should have an auto-assigned captain`);
+    const overseasCount = team.squad.filter((s) => s.player.isOverseas).length;
+    assert.ok(overseasCount <= 4, `Team ${team.shortCode} overseas count ${overseasCount} exceeds 4`);
+    for (const slot of team.squad) {
+      assert.equal(seenPlayerIds.has(slot.player.id), false, `Player ${slot.player.name} duplicated across squads`);
+      seenPlayerIds.add(slot.player.id);
+    }
+  }
+
+  // Verify Career Dynasty Season 1 procedural pool contains zero banned real IPL names
+  const bannedNames = new Set([
+    'virat kohli',
+    'rohit sharma',
+    'ms dhoni',
+    'david warner',
+    'lasith malinga',
+  ]);
+  const proceduralPool = generateProceduralCareerPool(100, seededRng);
+  assert.equal(proceduralPool.length, 100);
+  for (const p of proceduralPool) {
+    assert.equal(
+      bannedNames.has(p.name.trim().toLowerCase()),
+      false,
+      `Real IPL player leaked into Career Dynasty pool: ${p.name}`,
+    );
+  }
+  const s1Squad = seedBalancedSeason1Squad(proceduralPool, 'dynasty_host', seededRng);
+  assert.equal(s1Squad.length, 12);
+  for (const slot of s1Squad) {
+    assert.equal(bannedNames.has(slot.player.name.trim().toLowerCase()), false);
+  }
+});
+
+test('Career Dynasty v1.3.00+: Anchor Stars, 4→6→8 Expansion Waves, ₹21/₹18 Cr Mega Slabs, Youth Regens (18–20), Training Facility & S16 Closing Ceremony', () => {
+  let s = 1337;
+  const rng = () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 0x100000000;
+  };
+
+  // 1. Season 1 initial squad: 12 players = 2 Anchor Stars + 10 default-tier depth
+  const pool = generateProceduralCareerPool(100, rng);
+  const s1 = seedBalancedSeason1Squad(pool, 'dyn_host', rng);
+  assert.equal(s1.length, 12);
+  const anchors = s1.filter((slot) => slot.player.isAnchorStar);
+  const depth = s1.filter((slot) => !slot.player.isAnchorStar);
+  assert.equal(anchors.length, 2, 'Season 1 squad must have exactly 2 procedural Anchor Stars');
+  assert.equal(depth.length, 10, 'Season 1 squad must have exactly 10 default-tier depth players');
+  for (const a of anchors) {
+    assert.ok((a.player.ovr ?? 0) >= 86, 'Anchor Stars must have high OVR (>=86)');
+    assert.ok((a.player.anchorTraits?.length ?? 0) >= 1, 'Anchor Stars must have tactical/leadership traits');
+  }
+  for (const d of depth) {
+    assert.ok((d.player.ovr ?? 0) <= 72, 'Default-tier depth players must stay <=72 OVR');
+  }
+
+  // 2. Expansion waves: S3 (4→6), S6 (6→8), none otherwise
+  assert.equal(getDynastyExpansionWaveForSeason(2), null);
+  assert.deepEqual(getDynastyExpansionWaveForSeason(3)?.targetTotal, 6);
+  assert.deepEqual(getDynastyExpansionWaveForSeason(6)?.targetTotal, 8);
+  assert.equal(getDynastyExpansionWaveForSeason(9), null);
+
+  const initial4: Franchise[] = ['A', 'B', 'C', 'D'].map((c, idx) => ({
+    id: `exp_base_${idx}`,
+    name: `City${c} Kings`,
+    shortCode: `C${c}`,
+    isHost: idx === 0,
+    isBot: idx !== 0,
+    accentHex: '#F5B041',
+    purseRemainingCr: 100,
+    squad: s1,
+    captainId: s1[0].player.id,
+  }));
+  const wave1 = createProceduralExpansionFranchises(initial4, 2, 3, rng);
+  assert.equal(wave1.length, 2);
+  assert.equal(wave1[0].purseRemainingCr, DYNASTY_MEGA_PURSE_CAP_CR);
+  const league6 = [...initial4, ...wave1];
+  const wave2 = createProceduralExpansionFranchises(league6, 2, 6, rng);
+  assert.equal(wave2.length, 2);
+  assert.equal([...league6, ...wave2].length, 8);
+
+  // 3. Fixed Mega Auction retention slabs: Slot 1 = ₹21 Cr, Slots 2–6 = ₹18 Cr under strict ₹100 Cr cap
+  assert.equal(calculateDynastyRetentionSlabCr(0), 21);
+  assert.equal(calculateDynastyRetentionSlabCr(1), 18);
+  assert.equal(calculateDynastyRetentionSlabCr(5), 18);
+  const keep4 = validateDynastyMegaRetentions(s1.slice(0, 4).map((x) => x.player.id), s1);
+  assert.equal(keep4.valid, true);
+  assert.equal(keep4.totalCostCr, 75);
+  assert.equal(keep4.remainingPurseCr, 25);
+  const keep5 = validateDynastyMegaRetentions(s1.slice(0, 5).map((x) => x.player.id), s1);
+  assert.equal(keep5.valid, true);
+  assert.equal(keep5.totalCostCr, 93);
+  assert.equal(keep5.remainingPurseCr, 7);
+  const keep6 = validateDynastyMegaRetentions(s1.slice(0, 6).map((x) => x.player.id), s1);
+  assert.equal(keep6.valid, false, '6 players at ₹21 + 5×₹18 = ₹111 Cr must be blocked by ₹100 Cr cap');
+
+  // 4. Annual Youth Regens (ages 18–20) scaled by Scouting Network Tier
+  const lowRegens = generateAnnualYouthRegenBatch({ seasonNumber: 2, scoutingTier: 1, count: 16, rng });
+  const highRegens = generateAnnualYouthRegenBatch({ seasonNumber: 2, scoutingTier: 5, count: 16, rng });
+  assert.equal(lowRegens.length, 16);
+  for (const r of [...lowRegens, ...highRegens]) {
+    assert.ok((r.age ?? 0) >= 18 && (r.age ?? 0) <= 20, `Regen age ${r.age} must be 18–20`);
+    assert.ok((r.potentialCeiling ?? 0) > (r.ovr ?? 0));
+  }
+  const avgLowOvr = lowRegens.reduce((sum, r) => sum + (r.ovr ?? 0), 0) / lowRegens.length;
+  const avgHighOvr = highRegens.reduce((sum, r) => sum + (r.ovr ?? 0), 0) / highRegens.length;
+  assert.ok(avgHighOvr > avgLowOvr, 'Scouting Tier 5 regens must average higher OVR than Tier 1');
+
+  // 5. Streamlined Training Facility upgrade
+  const dynasty = createInitialCareerDynastyState({
+    franchiseName: 'Test Titans',
+    primaryHex: '#0B1F3A',
+    secondaryHex: '#F5B041',
+  });
+  const upgraded = upgradeTrainingFacility(dynasty, false);
+  assert.equal(upgraded.ok, true);
+  assert.equal(upgraded.state.trainingFacilityTier, 2);
+  assert.equal(upgraded.state.coaching.headCoachTier, 2);
+  assert.equal(upgraded.state.coaching.battingCoachTier, 2);
+
+  // 6. Season 16 Closing Ceremony & Player Loyalty Index summary
+  const summary = buildSeason16ClosingSummary({
+    state: {
+      ...upgraded.state,
+      seasonNumber: DYNASTY_MAX_SEASONS,
+      titlesWon: 4,
+      expansionWavesCompleted: [3, 6],
+      careerPlayerTotals: {
+        p_star: {
+          playerId: 'p_star',
+          playerName: 'Aarav Rao',
+          role: 'BAT',
+          jerseyNumber: 18,
+          matches: 180,
+          runs: 6420,
+          wickets: 4,
+          seasonsWithUserClub: 14,
+          isRetired: true,
+        },
+      },
+    },
+    userFranchise: initial4[0],
+    finalBoardGrade: 'A+',
+  });
+  assert.equal(summary.titlesWon, 4);
+  assert.equal(summary.leagueGrowthLabel, '4 → 6 → 8 Franchises');
+  assert.equal(summary.topRunScorers[0].playerName, 'Aarav Rao');
+  assert.equal(summary.loyaltyLeaderboard[0].seasonsWithUserClub, 14);
+});
+
+test('v1.3.00+ Obsidian Venom flagship default kit: unlocked Black & Emerald Green with Matte Gold trim and crisp white numbers', () => {
+  const defaultKit = createDefaultJerseyKit();
+  assert.equal(defaultKit.paletteId, 'obsidian_venom');
+  assert.equal(defaultKit.primaryHex, '#0B0B0D');
+  assert.equal(defaultKit.secondaryHex, '#047857');
+  assert.equal(defaultKit.accentHex, '#D4AF37');
+  assert.equal(defaultKit.styleId, 'apex_chevron');
+  assert.equal(defaultKit.materialId, 'micro_perforated');
+  assert.equal(defaultKit.fontId, 'athletic_block');
+  assert.equal(defaultKit.trimId, 'angled_chevron');
+  assert.ok(defaultKit.unlockedStyleIds.includes('apex_chevron'));
+  assert.ok(defaultKit.unlockedMaterialIds.includes('micro_perforated'));
+  assert.ok(defaultKit.unlockedFontIds.includes('athletic_block'));
+  assert.ok(defaultKit.unlockedTrimIds.includes('angled_chevron'));
+
+  const baseKit = resolveAthleteKit({ previousTeam: 'CSK' });
+  const venomResolved = applyJerseyKitConfigToResolvedKit(baseKit, defaultKit);
+  assert.equal(venomResolved.primary, '#0B0B0D');
+  assert.equal(venomResolved.secondary, '#047857');
+  assert.equal(venomResolved.trim, '#D4AF37');
+  assert.equal(venomResolved.collar, '#D4AF37');
+  assert.equal(venomResolved.chestText, '#FFFFFF');
+  assert.equal(venomResolved.shoeAccent, '#10B981');
+  assert.equal(JERSEY_COLOR_PALETTES[0].id, 'obsidian_venom');
+  assert.ok(JERSEY_COLOR_PALETTES[0].contrastRatio >= 4.5);
 });

@@ -1,14 +1,14 @@
 import React, { useId } from 'react';
 import {
+  applyJerseyKitConfigToResolvedKit,
   AthletePose,
   AthleteVisualInput,
-  BUILD_METRICS,
   PlayerBodyBuild,
   PlayerSkinTone,
   resolveAthleteKit,
   SKIN_PALETTES,
-  stableAthleteHash,
 } from '../engine/athleteRig';
+import { resolveCharacterProfile } from '../engine/characterProfileEngine';
 import { JERSEY_FONTS } from '../engine/jerseyStudioEngine';
 import {
   CustomFranchiseConfig,
@@ -56,30 +56,16 @@ export const CricketAthleteRig: React.FC<CricketAthleteRigProps> = ({
 }) => {
   const uid = useId().replace(/:/g, '');
   const baseKit = resolveAthleteKit(player, teamCode, customFranchise);
-  const kit = customJerseyKit
-    ? {
-        ...baseKit,
-        primary: customJerseyKit.primaryHex,
-        primaryLight: customJerseyKit.primaryHex,
-        primaryMid: customJerseyKit.primaryHex,
-        primaryDark: '#0B0B0D',
-        secondary: customJerseyKit.secondaryHex,
-        trim: customJerseyKit.accentHex,
-        collar: customJerseyKit.accentHex,
-        chestText: customJerseyKit.prestigeGoldFoil
-          ? '#F5B041'
-          : customJerseyKit.secondaryHex,
-        shoeAccent: customJerseyKit.secondaryHex,
-      }
-    : baseKit;
+  const kit = applyJerseyKitConfigToResolvedKit(baseKit, customJerseyKit);
   const activeFont =
     JERSEY_FONTS.find((f) => f.id === customJerseyKit?.fontId) ?? JERSEY_FONTS[0];
-  const skinKey: PlayerSkinTone = player.skinTone ?? 'medium_tan';
+  const profile = resolveCharacterProfile(player);
+  const skinKey: PlayerSkinTone = profile.skinTone;
   const buildKey: PlayerBodyBuild = player.bodyBuild ?? 'athletic';
   const skin = SKIN_PALETTES[skinKey] ?? SKIN_PALETTES.medium_tan;
-  const m = BUILD_METRICS[buildKey] ?? BUILD_METRICS.athletic;
-  const h = stableAthleteHash(player.id + player.name);
-  const jerseyNumber = player.jerseyNumber ?? ((h % 99) + 1);
+  const m = profile.metrics;
+  const face = profile.face;
+  const jerseyNumberLabel = profile.jerseyNumberLabel;
   const appearance = player.appearance;
 
   const showHelmet =
@@ -97,20 +83,13 @@ export const CricketAthleteRig: React.FC<CricketAthleteRigProps> = ({
   const isCrouch = pose === 'wk_crouch';
   const isSprint = pose === 'field_sprint';
 
-  const hairStyle =
-    appearance?.hairStyle === 'fade_pomp'
-      ? 1
-      : appearance?.hairStyle === 'slick_back'
-        ? 2
-        : appearance?.hairStyle === 'curly_volume'
-          ? 1
-          : appearance?.hairStyle === 'buzz'
-            ? 2
-            : h % 3;
-  const hasBeard = appearance
-    ? appearance.beardStyle !== 'clean'
-    : h % 2 === 0 && !player.name.toLowerCase().includes('sooryavanshi');
-  const hairColor = skinKey === 'fair' && h % 4 === 0 ? '#4A3628' : '#161212';
+  const hairStyleId = profile.hairStyle;
+  const beardStyleId = profile.beardStyle;
+  const specsStyleId = profile.specsStyle;
+  const hasBeard = beardStyleId !== 'clean';
+  const hairColor = profile.hairColor;
+  const jawW = m.headHalfW * face.jawWidthRatio;
+  const jawSq = face.jawSquareness;
 
   // Authentic ~7.5-head human landmark coordinates (total crown→cleat ~304px, head ~40.5px)
   const cx = 110;
@@ -167,6 +146,12 @@ export const CricketAthleteRig: React.FC<CricketAthleteRigProps> = ({
       data-helmet-color={kit.helmetShell}
       data-skin-tone={skinKey}
       data-body-build={buildKey}
+      data-body-archetype={profile.archetype}
+      data-cape-style={profile.cape.style}
+      data-hair-style={hairStyleId}
+      data-beard-style={beardStyleId}
+      data-jersey-style={customJerseyKit?.styleId ?? 'default'}
+      data-jersey-number={jerseyNumberLabel}
       viewBox="0 0 220 340"
       preserveAspectRatio="xMidYMax meet"
       role="img"
@@ -271,6 +256,21 @@ export const CricketAthleteRig: React.FC<CricketAthleteRigProps> = ({
           <stop offset="56%" stopColor="#E7C48B" />
           <stop offset="100%" stopColor="#9B6E38" />
         </linearGradient>
+
+        {/* Obsidian Venom Emerald-to-Electric-Jade chevron gradient */}
+        <linearGradient id={`venom-${uid}`} x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stopColor="#047857" />
+          <stop offset="52%" stopColor="#10B981" />
+          <stop offset="100%" stopColor="#047857" />
+        </linearGradient>
+
+        {/* Floodlight micro-mesh sheen for athletic finishes */}
+        <linearGradient id={`sheen-${uid}`} x1="15%" y1="0%" x2="85%" y2="100%">
+          <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.16" />
+          <stop offset="35%" stopColor="#10B981" stopOpacity="0.06" />
+          <stop offset="70%" stopColor="#FFFFFF" stopOpacity="0" />
+          <stop offset="100%" stopColor="#D4AF37" stopOpacity="0.08" />
+        </linearGradient>
       </defs>
 
       {/* ==================== GROUNDED CONTACT SHADOW ==================== */}
@@ -290,14 +290,61 @@ export const CricketAthleteRig: React.FC<CricketAthleteRigProps> = ({
       />
 
       {/* Soft Aura Backdrop behind S-Rank / Meme Lords shoulders */}
-      {(isRankS || kit.isMemeKit) && (
+      {(isRankS || kit.isMemeKit || profile.cape.style !== 'none') && (
         <ellipse
           cx={cx}
           cy={138 + crouchDrop * 0.6}
           rx={m.shoulderHalf + 24}
           ry={98}
-          fill={kit.isMemeKit ? '#F5D26A' : rimColor}
+          fill={
+            kit.isMemeKit
+              ? '#F5D26A'
+              : profile.cape.style !== 'none'
+                ? profile.cape.trimHex
+                : rimColor
+          }
           opacity={kit.isMemeKit ? 0.08 : 0.075}
+        />
+      )}
+
+      {/* ==================== SIGNATURE MARQUEE CAPE (BEHIND TORSO & LEGS) ==================== */}
+      {profile.cape.style !== 'none' && (
+        <g data-testid="athlete-signature-cape" data-cape-source={profile.cape.source}>
+          <path
+            d={`M ${cx - m.shoulderHalf * 0.92} ${shoulderY + 2}
+                Q ${cx - m.shoulderHalf - 16} ${shoulderY + 95 * profile.cape.lengthRatio},
+                  ${cx - m.shoulderHalf - 22} ${shoulderY + 188 * profile.cape.lengthRatio}
+                Q ${cx} ${shoulderY + 198 * profile.cape.lengthRatio},
+                  ${cx + m.shoulderHalf + 22} ${shoulderY + 188 * profile.cape.lengthRatio}
+                Q ${cx + m.shoulderHalf + 16} ${shoulderY + 95 * profile.cape.lengthRatio},
+                  ${cx + m.shoulderHalf * 0.92} ${shoulderY + 2} Z`}
+            fill={profile.cape.primaryHex}
+            stroke={profile.cape.trimHex}
+            strokeWidth="2.8"
+            strokeLinejoin="round"
+          />
+          <path
+            d={`M ${cx - m.shoulderHalf * 0.72} ${shoulderY + 8}
+                Q ${cx - m.shoulderHalf - 10} ${shoulderY + 92 * profile.cape.lengthRatio},
+                  ${cx - m.shoulderHalf - 14} ${shoulderY + 182 * profile.cape.lengthRatio}`}
+            fill="none"
+            stroke="#FFFFFF"
+            strokeOpacity="0.14"
+            strokeWidth="3.5"
+            strokeLinecap="round"
+          />
+        </g>
+      )}
+
+      {/* Back layer for Long Hair silhouette */}
+      {!showHelmet && hairStyleId === 'long_hair' && (
+        <rect
+          x={cx - m.headHalfW - 4.5}
+          y={headY - 8}
+          width={(m.headHalfW + 4.5) * 2}
+          height="50"
+          rx="10"
+          fill={hairColor}
         />
       )}
 
@@ -602,60 +649,87 @@ export const CricketAthleteRig: React.FC<CricketAthleteRigProps> = ({
                 L ${cx} ${shoulderY + 6}
                 L ${cx - m.neckHalf} ${shoulderY - 12} Z`}
             fill={kit.collar}
-            stroke={kit.isMemeKit ? '#F5D26A' : 'rgba(255,255,255,0.22)'}
-            strokeWidth={kit.isMemeKit ? '0.65' : '0.4'}
+            stroke={kit.isMemeKit ? '#F5D26A' : kit.trim === '#D4AF37' ? '#D4AF37' : 'rgba(255,255,255,0.22)'}
+            strokeWidth={kit.isMemeKit || kit.trim === '#D4AF37' ? '0.9' : '0.4'}
           />
         )}
 
-        {/* v1.3 Career Dynasty Jersey Studio Pattern Overlays (15 distinct styles) */}
-        {customJerseyKit && customJerseyKit.styleId !== 'classic_solid' && (
-          <g opacity="0.9">
-            {customJerseyKit.styleId === 'dual_tone_split' && (
-              <rect x={cx} y={shoulderY - 4} width={m.shoulderHalf + 4} height={hipY - shoulderY + 6} fill={customJerseyKit.secondaryHex} opacity="0.34" />
-            )}
-            {customJerseyKit.styleId === 'heritage_pinstripe' && (
-              <g stroke={customJerseyKit.secondaryHex} strokeWidth="0.9" opacity="0.55">
+        {/* v1.3.00+ Career Dynasty Jersey Studio Pattern Overlays (15 distinct styles) */}
+        {customJerseyKit && customJerseyKit.styleId !== 'classic_collar' && (
+          <g opacity="0.92">
+            {customJerseyKit.styleId === 'pinstripe' && (
+              <g stroke={customJerseyKit.secondaryHex} strokeWidth="0.9" opacity="0.58">
                 {[-22, -14, -6, 2, 10, 18, 26].map((dx) => (
                   <line key={dx} x1={cx + dx} y1={shoulderY + 2} x2={cx + dx} y2={hipY - 2} />
                 ))}
               </g>
             )}
             {customJerseyKit.styleId === 'diagonal_sash' && (
-              <polygon points={`${sL + 4},${shoulderY + 8} ${sL + 20},${shoulderY + 2} ${hR - 2},${hipY - 6} ${hR - 18},${hipY - 2}`} fill={customJerseyKit.secondaryHex} opacity="0.52" />
+              <polygon points={`${sL + 4},${shoulderY + 8} ${sL + 20},${shoulderY + 2} ${hR - 2},${hipY - 6} ${hR - 18},${hipY - 2}`} fill={customJerseyKit.secondaryHex} opacity="0.56" />
             )}
-            {customJerseyKit.styleId === 'gradient_fade' && (
-              <rect x={sL} y={pecY} width={m.shoulderHalf * 2} height={hipY - pecY} fill={customJerseyKit.accentHex} opacity="0.28" />
+            {customJerseyKit.styleId === 'color_block_split' && (
+              <rect x={cx} y={shoulderY - 4} width={m.shoulderHalf + 4} height={hipY - shoulderY + 6} fill={customJerseyKit.secondaryHex} opacity="0.38" />
             )}
-            {customJerseyKit.styleId === 'chevron_wave' && (
-              <g fill="none" stroke={customJerseyKit.secondaryHex} strokeWidth="3.2" opacity="0.65">
-                <path d={`M ${sL + 6} ${pecY + 4} L ${cx} ${pecY + 20} L ${sR - 6} ${pecY + 4}`} />
-                <path d={`M ${sL + 8} ${pecY + 18} L ${cx} ${pecY + 34} L ${sR - 8} ${pecY + 18}`} />
-                <path d={`M ${sL + 10} ${pecY + 32} L ${cx} ${pecY + 48} L ${sR - 10} ${pecY + 32}`} />
+            {customJerseyKit.styleId === 'solar_gradient' && (
+              <g>
+                <rect x={sL} y={pecY} width={m.shoulderHalf * 2} height={hipY - pecY} fill={customJerseyKit.accentHex} opacity="0.22" />
+                <rect x={sL} y={waistY - 12} width={m.shoulderHalf * 2} height={hipY - waistY + 12} fill={customJerseyKit.secondaryHex} opacity="0.26" />
               </g>
             )}
-            {customJerseyKit.styleId === 'camo_pulse' && (
-              <g fill={customJerseyKit.accentHex} opacity="0.34">
-                <rect x={cx - 24} y={pecY - 8} width="16" height="9" rx="2" />
-                <rect x={cx + 8} y={pecY + 12} width="18" height="10" rx="2" />
-                <rect x={cx - 18} y={waistY - 12} width="22" height="9" rx="2" />
+            {customJerseyKit.styleId === 'apex_chevron' && (
+              <g fill="none" strokeLinecap="round" strokeLinejoin="round">
+                <path
+                  d={`M ${sL + 6} ${pecY + 4} L ${cx} ${pecY + 20} L ${sR - 6} ${pecY + 4}`}
+                  stroke={customJerseyKit.paletteId === 'obsidian_venom' ? `url(#venom-${uid})` : customJerseyKit.secondaryHex}
+                  strokeWidth="3.8"
+                  opacity="0.92"
+                />
+                <path
+                  d={`M ${sL + 8} ${pecY + 18} L ${cx} ${pecY + 34} L ${sR - 8} ${pecY + 18}`}
+                  stroke={customJerseyKit.paletteId === 'obsidian_venom' ? '#10B981' : customJerseyKit.secondaryHex}
+                  strokeWidth="2.8"
+                  opacity="0.82"
+                />
+                <path
+                  d={`M ${sL + 10} ${pecY + 32} L ${cx} ${pecY + 48} L ${sR - 10} ${pecY + 32}`}
+                  stroke={customJerseyKit.paletteId === 'obsidian_venom' ? '#047857' : customJerseyKit.secondaryHex}
+                  strokeWidth="2.2"
+                  opacity="0.72"
+                />
+                {customJerseyKit.paletteId === 'obsidian_venom' && (
+                  <path
+                    d={`M ${sL + 6} ${pecY + 4} L ${cx} ${pecY + 20} L ${sR - 6} ${pecY + 4}`}
+                    stroke="#D4AF37"
+                    strokeWidth="0.75"
+                    opacity="0.85"
+                  />
+                )}
               </g>
             )}
-            {customJerseyKit.styleId === 'lightning_bolt' && (
-              <polygon points={`${cx + 8},${shoulderY + 4} ${cx - 10},${pecY + 18} ${cx + 2},${pecY + 18} ${cx - 8},${hipY - 8} ${cx + 14},${pecY + 10} ${cx + 2},${pecY + 10}`} fill={customJerseyKit.secondaryHex} opacity="0.72" />
+            {customJerseyKit.styleId === 'hex_mesh' && (
+              <g fill="none" stroke={customJerseyKit.accentHex} strokeWidth="0.9" opacity="0.46">
+                {[-18, 0, 18].map((dx) => (
+                  <polygon
+                    key={`hex1-${dx}`}
+                    points={`${cx + dx},${pecY + 8} ${cx + dx + 8},${pecY + 13} ${cx + dx + 8},${pecY + 22} ${cx + dx},${pecY + 27} ${cx + dx - 8},${pecY + 22} ${cx + dx - 8},${pecY + 13}`}
+                  />
+                ))}
+                {[-9, 9].map((dx) => (
+                  <polygon
+                    key={`hex2-${dx}`}
+                    points={`${cx + dx},${pecY + 24} ${cx + dx + 8},${pecY + 29} ${cx + dx + 8},${pecY + 38} ${cx + dx},${pecY + 43} ${cx + dx - 8},${pecY + 38} ${cx + dx - 8},${pecY + 29}`}
+                  />
+                ))}
+              </g>
             )}
-            {customJerseyKit.styleId === 'royal_crown' && (
-              <path d={`M ${cx - 22} ${pecY + 14} L ${cx - 14} ${pecY + 4} L ${cx} ${pecY + 12} L ${cx + 14} ${pecY + 4} L ${cx + 22} ${pecY + 14}`} fill="none" stroke={customJerseyKit.secondaryHex} strokeWidth="2.4" opacity="0.82" />
-            )}
-            {customJerseyKit.styleId === 'neon_circuit' && (
-              <g fill="none" stroke={customJerseyKit.accentHex} strokeWidth="1.2" opacity="0.72">
-                <path d={`M ${sL + 6} ${pecY + 2} L ${cx - 10} ${pecY + 2} L ${cx - 10} ${waistY - 4}`} />
-                <path d={`M ${sR - 6} ${pecY + 2} L ${cx + 10} ${pecY + 2} L ${cx + 10} ${waistY - 4}`} />
-                <circle cx={cx - 10} cy={waistY - 4} r="2.2" fill={customJerseyKit.secondaryHex} />
-                <circle cx={cx + 10} cy={waistY - 4} r="2.2" fill={customJerseyKit.secondaryHex} />
+            {customJerseyKit.styleId === 'asymmetric_blaze' && (
+              <g>
+                <polygon points={`${sR - 16},${shoulderY + 2} ${sR + 2},${shoulderY + 12} ${hR - 4},${hipY - 4} ${cx + 4},${waistY + 10}`} fill={customJerseyKit.secondaryHex} opacity="0.58" />
+                <path d={`M ${sR - 20} ${shoulderY + 8} L ${cx - 2} ${waistY + 14}`} stroke={customJerseyKit.accentHex} strokeWidth="2" opacity="0.8" />
               </g>
             )}
             {customJerseyKit.styleId === 'tribal_armor' && (
-              <g fill={customJerseyKit.secondaryHex} opacity="0.38">
+              <g fill={customJerseyKit.secondaryHex} opacity="0.42">
                 <polygon points={`${sL + 4},${shoulderY + 12} ${cx},${pecY + 12} ${sR - 4},${shoulderY + 12} ${cx},${pecY + 22}`} />
                 <polygon points={`${sL + 9},${pecY + 16} ${cx},${waistY + 2} ${sR - 9},${pecY + 16} ${cx},${waistY + 10}`} />
               </g>
@@ -667,34 +741,101 @@ export const CricketAthleteRig: React.FC<CricketAthleteRigProps> = ({
                 <path d={`M ${cx - 20} ${waistY - 12} A 20 14 0 0 1 ${cx + 20} ${waistY - 12}`} fill="#F5B041" opacity="0.45" />
               </g>
             )}
+            {customJerseyKit.styleId === 'dragon' && (
+              <g data-jersey-pattern="dragon">
+                <path
+                  d={`M ${sL + 6} ${hipY - 6} C ${sL + 18} ${waistY - 4}, ${cx - 16} ${pecY + 18}, ${cx + 8} ${pecY + 8} C ${sR - 14} ${pecY - 2}, ${sR - 8} ${shoulderY + 14}, ${cx + 2} ${shoulderY + 8}`}
+                  fill="none"
+                  stroke="#E85D3F"
+                  strokeWidth="4.2"
+                  strokeLinecap="round"
+                  opacity="0.72"
+                />
+                <path
+                  d={`M ${sL + 10} ${hipY - 8} C ${sL + 20} ${waistY - 2}, ${cx - 12} ${pecY + 20}, ${cx + 10} ${pecY + 10}`}
+                  fill="none"
+                  stroke="#F5B041"
+                  strokeWidth="1.6"
+                  strokeDasharray="4 3"
+                  opacity="0.9"
+                />
+                <polygon
+                  points={`${cx - 2},${shoulderY + 6} ${cx + 11},${shoulderY + 4} ${cx + 6},${shoulderY + 15}`}
+                  fill="#F5B041"
+                  opacity="0.88"
+                />
+              </g>
+            )}
             {customJerseyKit.styleId === 'elemental_ember' && (
-              <g fill="none" stroke="#E85D3F" strokeWidth="2.2" opacity="0.78">
+              <g fill="none" stroke="#E85D3F" strokeWidth="2.4" opacity="0.82">
                 <path d={`M ${cx - 24} ${hipY - 4} Q ${cx - 8} ${waistY - 16} ${cx - 2} ${pecY + 18}`} />
                 <path d={`M ${cx + 24} ${hipY - 4} Q ${cx + 8} ${waistY - 16} ${cx + 2} ${pecY + 18}`} />
               </g>
             )}
             {customJerseyKit.styleId === 'storm_vortex' && (
-              <ellipse cx={cx} cy={pecY + 24} rx="22" ry="14" fill="none" stroke="#8B5CF6" strokeWidth="3.2" strokeDasharray="8 4" opacity="0.78" />
+              <ellipse cx={cx} cy={pecY + 24} rx="22" ry="14" fill="none" stroke="#8B5CF6" strokeWidth="3.2" strokeDasharray="8 4" opacity="0.8" />
+            )}
+            {customJerseyKit.styleId === 'champion_gold_trim' && (
+              <g fill="none" stroke="#F5B041" strokeWidth="2.4" opacity="0.92">
+                <line x1={sL + 5} y1={shoulderY + 6} x2={hL + 4} y2={hipY - 4} />
+                <line x1={sR - 5} y1={shoulderY + 6} x2={hR - 4} y2={hipY - 4} />
+                <path d={`M ${cx - 18} ${pecY + 12} Q ${cx} ${pecY + 22} ${cx + 18} ${pecY + 12}`} strokeWidth="1.8" />
+              </g>
             )}
             {customJerseyKit.styleId === 'dynasty_legend' && (
               <g>
-                <path d={`M ${sL + 4} ${shoulderY + 8} L ${cx} ${waistY + 12} L ${sR - 4} ${shoulderY + 8}`} fill="none" stroke="#F5B041" strokeWidth="3" opacity="0.9" />
+                <path d={`M ${sL + 4} ${shoulderY + 8} L ${cx} ${waistY + 12} L ${sR - 4} ${shoulderY + 8}`} fill="none" stroke="#F5B041" strokeWidth="3" opacity="0.92" />
                 <polygon points={`${cx - 10},${shoulderY + 16} ${cx},${shoulderY + 8} ${cx + 10},${shoulderY + 16}`} fill="#F5B041" />
               </g>
             )}
           </g>
         )}
 
-        {/* Material Sheen Overlay */}
-        {customJerseyKit?.materialId === 'glossy' && (
-          <path d={`M ${sL + 4} ${shoulderY + 6} L ${cx - 4} ${hipY - 6} L ${cx + 6} ${hipY - 6} L ${sL + 22} ${shoulderY + 2} Z`} fill="#FFFFFF" opacity="0.16" />
+        {/* 7 Material Finish Overlays */}
+        {customJerseyKit?.materialId === 'micro_perforated' && (
+          <g>
+            <rect x={sL} y={shoulderY - 2} width={m.shoulderHalf * 2} height={hipY - shoulderY} fill={`url(#sheen-${uid})`} opacity="0.7" />
+            <g fill="#FFFFFF" opacity="0.16">
+              {[-22, -13, -4, 5, 14, 23].map((dx) =>
+                [0, 11, 22, 33].map((dy) => (
+                  <circle key={`perf-${dx}-${dy}`} cx={cx + dx} cy={pecY + 6 + dy} r="0.75" />
+                )),
+              )}
+            </g>
+          </g>
         )}
-        {customJerseyKit?.materialId === 'metallic' && (
-          <path d={`M ${sL + 4} ${shoulderY + 6} L ${cx + 12} ${hipY - 6} L ${cx + 26} ${hipY - 6} L ${sL + 22} ${shoulderY + 2} Z`} fill="#F5B041" opacity="0.22" />
+        {customJerseyKit?.materialId === 'satin_sheen' && (
+          <path d={`M ${sL + 4} ${shoulderY + 6} L ${cx - 4} ${hipY - 6} L ${cx + 8} ${hipY - 6} L ${sL + 24} ${shoulderY + 2} Z`} fill="#FFFFFF" opacity="0.18" />
+        )}
+        {customJerseyKit?.materialId === 'jacquard_weave' && (
+          <g fill="none" stroke="#FFFFFF" strokeWidth="0.7" opacity="0.14">
+            <path d={`M ${cx - 22} ${pecY + 8} L ${cx} ${pecY + 26} L ${cx + 22} ${pecY + 8}`} />
+            <path d={`M ${cx - 22} ${pecY + 26} L ${cx} ${pecY + 44} L ${cx + 22} ${pecY + 26}`} />
+          </g>
+        )}
+        {customJerseyKit?.materialId === 'ribbed' && (
+          <g stroke="#FFFFFF" strokeWidth="0.65" opacity="0.12">
+            {[-24, -18, -12, -6, 0, 6, 12, 18, 24].map((dx) => (
+              <line key={`rib-${dx}`} x1={cx + dx} y1={shoulderY + 4} x2={cx + dx} y2={hipY - 4} />
+            ))}
+          </g>
+        )}
+        {customJerseyKit?.materialId === 'carbon_weave' && (
+          <g stroke="#F8F6F0" strokeWidth="0.7" opacity="0.12">
+            {[-20, -8, 4, 16].map((dx) => (
+              <line key={`cw1-${dx}`} x1={cx + dx} y1={shoulderY + 4} x2={cx + dx + 18} y2={hipY - 4} />
+            ))}
+            {[-8, 4, 16, 28].map((dx) => (
+              <line key={`cw2-${dx}`} x1={cx + dx} y1={shoulderY + 4} x2={cx + dx - 18} y2={hipY - 4} />
+            ))}
+          </g>
+        )}
+        {customJerseyKit?.materialId === 'metallic_gold_foil' && (
+          <path d={`M ${sL + 4} ${shoulderY + 6} L ${cx + 12} ${hipY - 6} L ${cx + 26} ${hipY - 6} L ${sL + 22} ${shoulderY + 2} Z`} fill="#F5B041" opacity="0.28" />
         )}
 
         {/* Sleeve Trim / Collar Style Overrides */}
-        {customJerseyKit && customJerseyKit.collarId !== 'classic_v_neck' && (
+        {customJerseyKit && customJerseyKit.collarId !== 'crew_neck' && (
           <rect
             x={cx - m.neckHalf - 4}
             y={shoulderY - 10}
@@ -707,18 +848,45 @@ export const CricketAthleteRig: React.FC<CricketAthleteRigProps> = ({
           />
         )}
 
+        {/* Cape Shoulder Clasps & Signature Gold Chain (Front View) */}
+        {view !== 'BACK' && (
+          <>
+            {profile.cape.style !== 'none' && (
+              <g data-testid="athlete-cape-clasps">
+                <circle cx={cx - m.shoulderHalf * 0.56} cy={shoulderY + 4} r="3.4" fill={profile.cape.claspHex} stroke="#0B0B0D" strokeWidth="0.6" />
+                <circle cx={cx + m.shoulderHalf * 0.56} cy={shoulderY + 4} r="3.4" fill={profile.cape.claspHex} stroke="#0B0B0D" strokeWidth="0.6" />
+              </g>
+            )}
+            {profile.hasGoldChain && (
+              <g data-testid="athlete-gold-chain">
+                <path
+                  d={`M ${cx - m.neckHalf - 1} ${shoulderY - 5} Q ${cx} ${shoulderY + 20} ${cx + m.neckHalf + 1} ${shoulderY - 5}`}
+                  fill="none"
+                  stroke="#F5B041"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                />
+                <circle cx={cx} cy={shoulderY + 9.5} r="2.2" fill="#FBE497" stroke="#92400E" strokeWidth="0.4" />
+              </g>
+            )}
+          </>
+        )}
+
         {/* Chest Wordmark (FRONT) or Custom Name & Jersey Number (BACK) */}
         {view === 'BACK' ? (
-          <g data-testid="jersey-back-view">
+          <g data-testid="jersey-back-view" style={{ filter: 'drop-shadow(0 1px 2px rgba(0,0,0,0.9))' }}>
             <text
               x={cx}
               y={pecY - 8}
               textAnchor="middle"
               fontFamily={activeFont.cssFamily}
+              fontStyle={activeFont.italic ? 'italic' : 'normal'}
               fontWeight="800"
               fontSize="7.8"
               letterSpacing={activeFont.letterSpacing}
-              fill={customJerseyKit?.prestigeGoldFoil ? '#F5B041' : '#F8F6F0'}
+              fill={customJerseyKit?.prestigeGoldFoil ? '#F5B041' : '#FFFFFF'}
+              stroke="#0B0B0D"
+              strokeWidth="0.35"
             >
               {(player.appearance?.nickname || player.name.split(' ').pop() || player.name).toUpperCase().slice(0, 12)}
             </text>
@@ -727,14 +895,15 @@ export const CricketAthleteRig: React.FC<CricketAthleteRigProps> = ({
               y={pecY + 31}
               textAnchor="middle"
               fontFamily={activeFont.cssFamily}
+              fontStyle={activeFont.italic ? 'italic' : 'normal'}
               fontWeight="900"
               fontSize="33"
               letterSpacing="0.02em"
               fill={customJerseyKit?.prestigeGoldFoil ? '#F5B041' : kit.chestText}
               stroke={customJerseyKit?.prestigeGoldFoil ? '#D9822B' : '#0B0B0D'}
-              strokeWidth={customJerseyKit?.prestigeGoldFoil ? '1.3' : '0.9'}
+              strokeWidth={customJerseyKit?.prestigeGoldFoil ? '1.3' : '1.0'}
             >
-              {jerseyNumber}
+              {jerseyNumberLabel}
             </text>
           </g>
         ) : kit.isCustomTribute ? (
@@ -889,7 +1058,7 @@ export const CricketAthleteRig: React.FC<CricketAthleteRigProps> = ({
           />
           <path
             d={`M ${lElbowX - m.bicepR * 0.56} ${shoulderY + 35} L ${lElbowX + m.bicepR * 0.78} ${shoulderY + 32}`}
-            stroke={kit.secondary}
+            stroke={kit.trim === '#D4AF37' ? '#D4AF37' : kit.secondary}
             strokeWidth="2.6"
             strokeLinecap="round"
           />
@@ -905,7 +1074,7 @@ export const CricketAthleteRig: React.FC<CricketAthleteRigProps> = ({
           />
           <path
             d={`M ${rElbowX + m.bicepR * 0.56} ${shoulderY + 35} L ${rElbowX - m.bicepR * 0.78} ${shoulderY + 32}`}
-            stroke={kit.secondary}
+            stroke={kit.trim === '#D4AF37' ? '#D4AF37' : kit.secondary}
             strokeWidth="2.6"
             strokeLinecap="round"
           />
@@ -1120,118 +1289,188 @@ export const CricketAthleteRig: React.FC<CricketAthleteRigProps> = ({
             />
           </g>
         ) : showHelmet ? (
-          <g>
+          <g data-testid="helmet-3d-shell">
             {/* Neck base visible beneath helmet chin guard */}
             <path
               d={`M ${cx - m.headHalfW + 1} ${headY + 5}
                   L ${cx + m.headHalfW - 1} ${headY + 5}
-                  L ${cx + m.headHalfW - 2.5} ${headY + 18}
-                  Q ${cx} ${headY + 25} ${cx - m.headHalfW + 2.5} ${headY + 18} Z`}
+                  L ${cx + m.headHalfW - 2.5} ${headY + 19}
+                  Q ${cx} ${headY + 25.5} ${cx - m.headHalfW + 2.5} ${headY + 19} Z`}
               fill={skin.shadow}
             />
-            {/* Sleek Matte-Black / Franchise Protective Helmet Dome */}
+            {/* Contoured 3D Ear Guards */}
             <path
-              d={`M ${cx - m.headHalfW - 3.5} ${headY + 5}
-                  C ${cx - m.headHalfW - 5} ${headY - m.headHalfH - 8}, ${cx + m.headHalfW + 5} ${headY - m.headHalfH - 8}, ${cx + m.headHalfW + 3.5} ${headY + 5}
-                  L ${cx + m.headHalfW + 1} ${headY + 15}
-                  L ${cx + m.headHalfW - 1} ${headY + 10}
-                  Q ${cx} ${headY - 2} ${cx - m.headHalfW + 1} ${headY + 10}
-                  L ${cx - m.headHalfW - 1} ${headY + 15} Z`}
+              d={`M ${cx - m.headHalfW - 4.2} ${headY + 2} Q ${cx - m.headHalfW - 5.5} ${headY + 10} ${cx - m.headHalfW - 1.5} ${headY + 16.5} L ${cx - m.headHalfW + 1} ${headY + 11} Z`}
               fill={`url(#helm-${uid})`}
-              stroke={kit.isMemeKit ? 'rgba(245,210,106,0.48)' : 'rgba(255,255,255,0.28)'}
-              strokeWidth="0.9"
+              stroke="rgba(255,255,255,0.22)"
+              strokeWidth="0.7"
             />
-            {/* Glossy Overhead Crown Reflection */}
             <path
-              d={`M ${cx - 10} ${headY - m.headHalfH + 1} Q ${cx - 2} ${headY - m.headHalfH - 3.5} ${cx + 8} ${headY - m.headHalfH + 2}`}
+              d={`M ${cx + m.headHalfW + 4.2} ${headY + 2} Q ${cx + m.headHalfW + 5.5} ${headY + 10} ${cx + m.headHalfW + 1.5} ${headY + 16.5} L ${cx + m.headHalfW - 1} ${headY + 11} Z`}
+              fill={`url(#helm-${uid})`}
+              stroke="rgba(255,255,255,0.22)"
+              strokeWidth="0.7"
+            />
+            {/* Sculpted Protective Helmet Dome with Ambient Rim */}
+            <path
+              d={`M ${cx - m.headHalfW - 3.8} ${headY + 5}
+                  C ${cx - m.headHalfW - 5.8} ${headY - m.headHalfH - 9}, ${cx + m.headHalfW + 5.8} ${headY - m.headHalfH - 9}, ${cx + m.headHalfW + 3.8} ${headY + 5}
+                  L ${cx + m.headHalfW + 1.4} ${headY + 15.5}
+                  L ${cx + m.headHalfW - 1} ${headY + 10}
+                  Q ${cx} ${headY - 2.5} ${cx - m.headHalfW + 1} ${headY + 10}
+                  L ${cx - m.headHalfW - 1.4} ${headY + 15.5} Z`}
+              fill={`url(#helm-${uid})`}
+              stroke={kit.isMemeKit ? 'rgba(245,210,106,0.58)' : 'rgba(255,255,255,0.34)'}
+              strokeWidth="0.95"
+            />
+            {/* Stadium-Light Dual Specular Reflection Arcs */}
+            <path
+              d={`M ${cx - 11} ${headY - m.headHalfH + 1.5} Q ${cx - 2} ${headY - m.headHalfH - 4.2} ${cx + 9} ${headY - m.headHalfH + 1.8}`}
               fill="none"
-              stroke="rgba(255,255,255,0.34)"
-              strokeWidth="2.0"
+              stroke="rgba(255,255,255,0.52)"
+              strokeWidth="2.3"
               strokeLinecap="round"
             />
-            {/* Helmet Crest Emblem (Subtle Gold V-piping for Meme Lords) */}
+            <path
+              d={`M ${cx - 7} ${headY - m.headHalfH + 5} Q ${cx} ${headY - m.headHalfH + 2.2} ${cx + 5} ${headY - m.headHalfH + 5}`}
+              fill="none"
+              stroke="rgba(255,255,255,0.22)"
+              strokeWidth="1.2"
+              strokeLinecap="round"
+            />
+            {/* Helmet Crest Emblem (Gold V-piping for Meme Lords) */}
             {kit.isMemeKit && (
               <path
-                d={`M ${cx - 4} ${headY - 12} L ${cx} ${headY - 7} L ${cx + 4} ${headY - 12}`}
+                d={`M ${cx - 4.5} ${headY - 12.5} L ${cx} ${headY - 6.8} L ${cx + 4.5} ${headY - 12.5}`}
                 fill="none"
                 stroke="#F5D26A"
-                strokeWidth="1.2"
+                strokeWidth="1.35"
                 strokeLinecap="round"
               />
             )}
-            {/* Tinted Protective Visor Peak */}
+            {/* Tinted Protective Visor Peak with Cast Shadow */}
             <path
-              d={`M ${cx - m.headHalfW - 5} ${headY + 0.5}
-                  Q ${cx} ${headY - 5.5} ${cx + m.headHalfW + 5} ${headY + 0.5}
-                  Q ${cx} ${headY + 4.5} ${cx - m.headHalfW - 5} ${headY + 0.5} Z`}
-              fill={kit.helmetVisor}
-              stroke={kit.isMemeKit ? '#F5D26A' : '#475569'}
-              strokeWidth="0.6"
-              strokeOpacity="0.65"
+              d={`M ${cx - m.headHalfW - 4.6} ${headY + 2.2} Q ${cx} ${headY + 6.2} ${cx + m.headHalfW + 4.6} ${headY + 2.2}`}
+              fill="none"
+              stroke="rgba(0,0,0,0.45)"
+              strokeWidth="2.2"
             />
-            {/* Eyes subtly peeking through helmet visor opening */}
-            <ellipse cx={cx - 5.2} cy={headY + 6.5} rx="1.7" ry="1.0" fill="#0F0B0B" opacity="0.82" />
-            <ellipse cx={cx + 5.2} cy={headY + 6.5} rx="1.7" ry="1.0" fill="#0F0B0B" opacity="0.82" />
-            {/* Metallic Face Grille Cage */}
-            <g stroke={`url(#grl-${uid})`} strokeWidth="1.5" strokeLinecap="round" fill="none">
-              <path d={`M ${cx - m.headHalfW - 1.5} ${headY + 9.5} Q ${cx} ${headY + 13} ${cx + m.headHalfW + 1.5} ${headY + 9.5}`} />
-              <path d={`M ${cx - m.headHalfW + 1} ${headY + 14.5} Q ${cx} ${headY + 18.5} ${cx + m.headHalfW - 1} ${headY + 14.5}`} />
-              <path d={`M ${cx - m.headHalfW + 4} ${headY + 19} Q ${cx} ${headY + 23.5} ${cx + m.headHalfW - 4} ${headY + 19}`} />
-              <line x1={cx - 7.5} y1={headY + 3.5} x2={cx - 5.5} y2={headY + 21} />
-              <line x1={cx} y1={headY + 4} x2={cx} y2={headY + 22.5} />
-              <line x1={cx + 7.5} y1={headY + 3.5} x2={cx + 5.5} y2={headY + 21} />
+            <path
+              d={`M ${cx - m.headHalfW - 5.4} ${headY + 0.4}
+                  Q ${cx} ${headY - 5.8} ${cx + m.headHalfW + 5.4} ${headY + 0.4}
+                  Q ${cx} ${headY + 4.8} ${cx - m.headHalfW - 5.4} ${headY + 0.4} Z`}
+              fill={kit.helmetVisor}
+              stroke={kit.isMemeKit ? '#F5D26A' : '#64748B'}
+              strokeWidth="0.65"
+              strokeOpacity="0.72"
+            />
+            {/* Subtle Eyes & Brow Shadow inside Visor Opening */}
+            <ellipse cx={cx - 5.2} cy={headY + 6.4} rx="1.8" ry="1.05" fill="#0F0B0B" opacity="0.86" />
+            <ellipse cx={cx + 5.2} cy={headY + 6.4} rx="1.8" ry="1.05" fill="#0F0B0B" opacity="0.86" />
+            <circle cx={cx - 4.8} cy={headY + 6.1} r="0.38" fill="rgba(255,255,255,0.6)" />
+            <circle cx={cx + 5.6} cy={headY + 6.1} r="0.38" fill="rgba(255,255,255,0.6)" />
+            {/* Multi-Bar Metallic Face Grille Cage */}
+            <g stroke={`url(#grl-${uid})`} strokeWidth="1.35" strokeLinecap="round" fill="none">
+              <path d={`M ${cx - m.headHalfW - 2} ${headY + 8.5} Q ${cx} ${headY + 11.8} ${cx + m.headHalfW + 2} ${headY + 8.5}`} />
+              <path d={`M ${cx - m.headHalfW - 0.5} ${headY + 12.8} Q ${cx} ${headY + 16.5} ${cx + m.headHalfW + 0.5} ${headY + 12.8}`} />
+              <path d={`M ${cx - m.headHalfW + 2} ${headY + 16.8} Q ${cx} ${headY + 20.8} ${cx + m.headHalfW - 2} ${headY + 16.8}`} />
+              <path d={`M ${cx - m.headHalfW + 4.5} ${headY + 20.2} Q ${cx} ${headY + 24} ${cx + m.headHalfW - 4.5} ${headY + 20.2}`} />
+              <line x1={cx - 9.5} y1={headY + 3.2} x2={cx - 7.5} y2={headY + 20} />
+              <line x1={cx - 4.5} y1={headY + 3.8} x2={cx - 3.2} y2={headY + 22} />
+              <line x1={cx} y1={headY + 4} x2={cx} y2={headY + 23} />
+              <line x1={cx + 4.5} y1={headY + 3.8} x2={cx + 3.2} y2={headY + 22} />
+              <line x1={cx + 9.5} y1={headY + 3.2} x2={cx + 7.5} y2={headY + 20} />
             </g>
-            {/* Chin Strap */}
+            {/* Contoured Chin Cup & Strap */}
             <path
               d={`M ${cx - m.headHalfW + 0.5} ${headY + 12} L ${cx - 5} ${headY + 23.5}
                   M ${cx + m.headHalfW - 0.5} ${headY + 12} L ${cx + 5} ${headY + 23.5}`}
               stroke="#1A1E26"
-              strokeWidth="1.4"
+              strokeWidth="1.5"
               strokeLinecap="round"
             />
+            <ellipse cx={cx} cy={headY + 23.5} rx="4.2" ry="1.8" fill="#18181B" stroke="rgba(255,255,255,0.22)" strokeWidth="0.5" />
           </g>
         ) : (
-          <g>
+          <g data-testid="portrait-sculpted-face">
             {/* Ears with Inner Shadow */}
             <ellipse cx={cx - m.headHalfW - 1} cy={headY + 3} rx="2.8" ry="4.8" fill={skin.mid} />
+            <ellipse cx={cx - m.headHalfW - 0.8} cy={headY + 3.4} rx="1.2" ry="2.6" fill={skin.shadow} opacity="0.6" />
             <ellipse cx={cx + m.headHalfW + 1} cy={headY + 3} rx="2.8" ry="4.8" fill={skin.shadow} />
 
-            {/* Sculpted Realistic 7.5-Head Jaw & Cranium */}
+            {/* Sculpted Parametric Jaw & Cranium (unique jawline width & squareness per player) */}
             <path
               d={`M ${cx - m.headHalfW} ${headY - 6}
                   C ${cx - m.headHalfW} ${headY - m.headHalfH - 4}, ${cx + m.headHalfW} ${headY - m.headHalfH - 4}, ${cx + m.headHalfW} ${headY - 6}
-                  L ${cx + m.headHalfW - 0.5} ${headY + 7}
-                  C ${cx + m.headHalfW - 1} ${headY + 17.5}, ${cx + 6.5} ${headY + 22.5}, ${cx} ${headY + 23.5}
-                  C ${cx - 6.5} ${headY + 22.5}, ${cx - m.headHalfW + 1} ${headY + 17.5}, ${cx - m.headHalfW + 0.5} ${headY + 7}
+                  L ${cx + jawW} ${headY + 7.2}
+                  C ${cx + jawW} ${headY + 14.5 + jawSq * 5.2}, ${cx + jawW * (0.35 + jawSq * 0.34)} ${headY + 22.8}, ${cx} ${headY + 23.8}
+                  C ${cx - jawW * (0.35 + jawSq * 0.34)} ${headY + 22.8}, ${cx - jawW} ${headY + 14.5 + jawSq * 5.2}, ${cx - jawW} ${headY + 7.2}
                   Z`}
               fill={`url(#face-${uid})`}
             />
 
+            {/* Sculpted Cheekbone & Jaw Contour Shadow Planes */}
+            <path
+              d={`M ${cx - jawW + 1} ${headY + 6} Q ${cx - jawW + 5.5} ${headY + 11.5} ${cx - 4.5} ${headY + 19.5}`}
+              fill="none"
+              stroke={skin.shadow}
+              strokeWidth={1.8 + face.cheekboneProminence * 1.1}
+              strokeLinecap="round"
+              opacity={0.18 + face.cheekboneProminence * 0.22}
+            />
+            <path
+              d={`M ${cx + jawW - 1} ${headY + 6} Q ${cx + jawW - 5.5} ${headY + 11.5} ${cx + 4.5} ${headY + 19.5}`}
+              fill="none"
+              stroke={skin.shadow}
+              strokeWidth={1.6 + face.cheekboneProminence * 1.1}
+              strokeLinecap="round"
+              opacity={0.16 + face.cheekboneProminence * 0.2}
+            />
+            {/* Cheekbone & Forehead Overhead Light Highlights */}
+            <ellipse cx={cx - 6.8} cy={headY + 7} rx="2.6" ry="1.3" fill="#FFFFFF" opacity={0.08 + face.cheekboneProminence * 0.14} />
+            <ellipse cx={cx + 6.8} cy={headY + 7} rx="2.4" ry="1.2" fill="#FFFFFF" opacity={0.06 + face.cheekboneProminence * 0.12} />
+            <ellipse cx={cx} cy={headY - 8.5} rx="5.5" ry="2.2" fill="#FFFFFF" opacity="0.12" />
+
             {/* Right Jaw Rim Highlight */}
             <path
-              d={`M ${cx + m.headHalfW - 1} ${headY + 5} Q ${cx + m.headHalfW - 3} ${headY + 16} ${cx + 3} ${headY + 22.5}`}
+              d={`M ${cx + jawW - 0.8} ${headY + 5} Q ${cx + jawW - 2.6} ${headY + 16} ${cx + 3} ${headY + 22.8}`}
               fill="none"
               stroke={rimColor}
-              strokeWidth="0.9"
-              strokeOpacity="0.34"
+              strokeWidth="1.0"
+              strokeOpacity="0.42"
             />
 
-            {/* Subtle Contoured Athletic Beard / Stubble */}
-            {hasBeard && (
+            {/* 5 Distinct Athletic Beard Styles */}
+            {hasBeard && beardStyleId === 'goatee' && (
+              <ellipse cx={cx} cy={headY + 17.5} rx="4.8" ry="5.6" fill={hairColor} opacity="0.72" />
+            )}
+            {hasBeard && beardStyleId === 'imperial' && (
               <path
-                d={`M ${cx - m.headHalfW + 1.5} ${headY + 8}
-                    Q ${cx - 10} ${headY + 21.5} ${cx} ${headY + 23}
-                    Q ${cx + 10} ${headY + 21.5} ${cx + m.headHalfW - 1.5} ${headY + 8}
-                    L ${cx + m.headHalfW - 3.5} ${headY + 9}
-                    Q ${cx + 8} ${headY + 15.5} ${cx} ${headY + 16.5}
-                    Q ${cx - 8} ${headY + 15.5} ${cx - m.headHalfW + 3.5} ${headY + 9} Z`}
+                d={`M ${cx - jawW + 2} ${headY + 8}
+                    Q ${cx - 8.5} ${headY + 22.5} ${cx} ${headY + 25.2}
+                    Q ${cx + 8.5} ${headY + 22.5} ${cx + jawW - 2} ${headY + 8}
+                    L ${cx + jawW - 4.2} ${headY + 9.5}
+                    Q ${cx + 7.5} ${headY + 15.8} ${cx} ${headY + 16.8}
+                    Q ${cx - 7.5} ${headY + 15.8} ${cx - jawW + 4.2} ${headY + 9.5} Z`}
                 fill={hairColor}
-                opacity="0.46"
+                opacity="0.78"
+              />
+            )}
+            {hasBeard && (beardStyleId === 'stubble' || beardStyleId === 'full_beard') && (
+              <path
+                d={`M ${cx - jawW + 1.4} ${headY + 8}
+                    Q ${cx - 10} ${headY + (beardStyleId === 'full_beard' ? 24.5 : 21.5)} ${cx} ${headY + (beardStyleId === 'full_beard' ? 25.8 : 23.2)}
+                    Q ${cx + 10} ${headY + (beardStyleId === 'full_beard' ? 24.5 : 21.5)} ${cx + jawW - 1.4} ${headY + 8}
+                    L ${cx + jawW - 3.6} ${headY + 9}
+                    Q ${cx + 8} ${headY + 15.5} ${cx} ${headY + 16.5}
+                    Q ${cx - 8} ${headY + 15.5} ${cx - jawW + 3.6} ${headY + 9} Z`}
+                fill={hairColor}
+                opacity={beardStyleId === 'stubble' ? 0.32 : 0.72}
               />
             )}
 
-            {/* Varied Athletic Haircuts */}
-            {hairStyle === 0 && (
+            {/* 7 Distinct Athletic Hairstyles */}
+            {hairStyleId === 'short_crop' && (
               <path
                 d={`M ${cx - m.headHalfW - 0.8} ${headY - 1}
                     C ${cx - m.headHalfW - 2.5} ${headY - 17}, ${cx - 5} ${headY - 25}, ${cx + 4} ${headY - 24}
@@ -1241,78 +1480,129 @@ export const CricketAthleteRig: React.FC<CricketAthleteRigProps> = ({
                 fill={hairColor}
               />
             )}
-            {hairStyle === 1 && (
+            {hairStyleId === 'fade_pomp' && (
               <path
-                d={`M ${cx - m.headHalfW - 0.8} ${headY}
-                    C ${cx - m.headHalfW - 2} ${headY - 18}, ${cx - 6} ${headY - 26}, ${cx} ${headY - 26}
-                    C ${cx + 8} ${headY - 26}, ${cx + m.headHalfW + 2} ${headY - 17}, ${cx + m.headHalfW + 0.8} ${headY}
+                d={`M ${cx - m.headHalfW - 0.5} ${headY - 2}
+                    C ${cx - m.headHalfW - 2} ${headY - 20}, ${cx - 6} ${headY - 29}, ${cx + 2} ${headY - 28}
+                    C ${cx + 11} ${headY - 27}, ${cx + m.headHalfW + 3} ${headY - 18}, ${cx + m.headHalfW + 0.5} ${headY - 2}
                     L ${cx + m.headHalfW - 1.8} ${headY - 10}
                     Q ${cx} ${headY - 17} ${cx - m.headHalfW + 1.8} ${headY - 10} Z`}
                 fill={hairColor}
               />
             )}
-            {hairStyle === 2 && (
+            {hairStyleId === 'slick_back' && (
               <path
-                d={`M ${cx - m.headHalfW - 0.5} ${headY - 2}
-                    C ${cx - m.headHalfW - 1.5} ${headY - 16}, ${cx - 5} ${headY - 22}, ${cx} ${headY - 22}
-                    C ${cx + 5} ${headY - 22}, ${cx + m.headHalfW + 1.5} ${headY - 16}, ${cx + m.headHalfW + 0.5} ${headY - 2}
-                    L ${cx + m.headHalfW - 1.8} ${headY - 10}
-                    Q ${cx} ${headY - 13} ${cx - m.headHalfW + 1.8} ${headY - 10} Z`}
+                d={`M ${cx - m.headHalfW - 0.6} ${headY - 2}
+                    C ${cx - m.headHalfW - 1.5} ${headY - 19}, ${cx - 6} ${headY - 24}, ${cx} ${headY - 24}
+                    C ${cx + 6} ${headY - 24}, ${cx + m.headHalfW + 1.5} ${headY - 19}, ${cx + m.headHalfW + 0.6} ${headY - 2}
+                    L ${cx + m.headHalfW - 1.6} ${headY - 10.5}
+                    Q ${cx} ${headY - 15} ${cx - m.headHalfW + 1.6} ${headY - 10.5} Z`}
                 fill={hairColor}
               />
             )}
-
-            {/* Refined Portrait Features (proportioned to 7.5-head realism) */}
-            <path
-              d={`M ${cx - 8.6} ${headY - 1.6} Q ${cx - 5.2} ${headY - 3.3} ${cx - 2.1} ${headY - 1.6}`}
-              fill="none"
-              stroke={hairColor}
-              strokeWidth="1.55"
-              strokeLinecap="round"
-            />
-            <path
-              d={`M ${cx + 2.1} ${headY - 1.6} Q ${cx + 5.2} ${headY - 3.3} ${cx + 8.6} ${headY - 1.6}`}
-              fill="none"
-              stroke={hairColor}
-              strokeWidth="1.55"
-              strokeLinecap="round"
-            />
-            <ellipse cx={cx - 5.2} cy={headY + 2.2} rx="1.65" ry="1.25" fill="#171212" />
-            <ellipse cx={cx + 5.2} cy={headY + 2.2} rx="1.65" ry="1.25" fill="#171212" />
-            <circle cx={cx - 4.7} cy={headY + 1.8} r="0.48" fill="rgba(255,255,255,0.78)" />
-            <circle cx={cx + 5.7} cy={headY + 1.8} r="0.48" fill="rgba(255,255,255,0.78)" />
-            <path
-              d={`M ${cx} ${headY + 2.8} L ${cx - 0.8} ${headY + 8.8} Q ${cx + 0.5} ${headY + 9.8} ${cx + 1.9} ${headY + 8.8}`}
-              fill="none"
-              stroke={skin.line}
-              strokeWidth="1.05"
-              strokeLinecap="round"
-              opacity="0.58"
-            />
-            <path
-              d={`M ${cx - 4.1} ${headY + 13.8} Q ${cx + 0.3} ${headY + 15.8} ${cx + 4.3} ${headY + 13.4}`}
-              fill="none"
-              stroke={skin.line}
-              strokeWidth="1.25"
-              strokeLinecap="round"
-              opacity="0.72"
-            />
-            {/* Styling Salon Specs / Eyewear */}
-            {appearance?.specsStyle === 'aviator_shades' && (
-              <g fill="#0B0B0D" stroke="#F5B041" strokeWidth="0.8">
-                <ellipse cx={cx - 5.2} cy={headY + 2.2} rx="4.2" ry="2.8" />
-                <ellipse cx={cx + 5.2} cy={headY + 2.2} rx="4.2" ry="2.8" />
-                <line x1={cx - 1} y1={headY + 1.5} x2={cx + 1} y2={headY + 1.5} />
+            {hairStyleId === 'curly_volume' && (
+              <g fill={hairColor}>
+                {[-10, -5, 0, 5, 10].map((dx, idx) => (
+                  <circle key={`curl-${idx}`} cx={cx + dx} cy={headY - 16 - (2 - Math.abs(idx - 2)) * 2.5} r={idx === 2 ? 7.2 : 6.0} />
+                ))}
+                <ellipse cx={cx} cy={headY - 12} rx={m.headHalfW + 1.2} ry="8" />
               </g>
             )}
-            {appearance?.specsStyle === 'sport_visor' && (
-              <rect x={cx - 10} y={headY - 0.5} width="20" height="4.8" rx="2" fill="#38BDF8" fillOpacity="0.78" stroke="#0F172A" strokeWidth="0.8" />
+            {hairStyleId === 'buzz' && (
+              <path
+                d={`M ${cx - m.headHalfW - 0.5} ${headY - 2}
+                    C ${cx - m.headHalfW - 1.2} ${headY - 15}, ${cx - 5} ${headY - 21}, ${cx} ${headY - 21}
+                    C ${cx + 5} ${headY - 21}, ${cx + m.headHalfW + 1.2} ${headY - 15}, ${cx + m.headHalfW + 0.5} ${headY - 2}
+                    L ${cx + m.headHalfW - 1.8} ${headY - 10}
+                    Q ${cx} ${headY - 12.5} ${cx - m.headHalfW + 1.8} ${headY - 10} Z`}
+                fill={hairColor}
+                opacity="0.92"
+              />
             )}
-            {appearance?.specsStyle === 'classic_frames' && (
+            {hairStyleId === 'long_hair' && (
+              <path
+                d={`M ${cx - m.headHalfW - 2.2} ${headY + 6}
+                    C ${cx - m.headHalfW - 3.5} ${headY - 18}, ${cx - 6} ${headY - 25}, ${cx} ${headY - 25}
+                    C ${cx + 6} ${headY - 25}, ${cx + m.headHalfW + 3.5} ${headY - 18}, ${cx + m.headHalfW + 2.2} ${headY + 6}
+                    L ${cx + m.headHalfW - 1} ${headY - 9}
+                    Q ${cx} ${headY - 15} ${cx - m.headHalfW + 1} ${headY - 9} Z`}
+                fill={hairColor}
+              />
+            )}
+            {hairStyleId === 'man_bun' && (
+              <g fill={hairColor}>
+                <path
+                  d={`M ${cx - m.headHalfW - 0.4} ${headY - 2}
+                      C ${cx - m.headHalfW - 1.5} ${headY - 17}, ${cx - 5} ${headY - 22}, ${cx} ${headY - 22}
+                      C ${cx + 5} ${headY - 22}, ${cx + m.headHalfW + 1.5} ${headY - 17}, ${cx + m.headHalfW + 0.4} ${headY - 2}
+                      L ${cx + m.headHalfW - 1.6} ${headY - 10}
+                      Q ${cx} ${headY - 14} ${cx - m.headHalfW + 1.6} ${headY - 10} Z`}
+                />
+                <circle cx={cx} cy={headY - 23.5} r="6.2" />
+                <circle cx={cx} cy={headY - 23.5} r="6.2" fill="none" stroke="rgba(255,255,255,0.2)" strokeWidth="0.7" />
+              </g>
+            )}
+
+            {/* Sculpted Brow Ridge Shadow & Defined Brows */}
+            <path d={`M ${cx - face.eyeSpacing - 3.8} ${headY + 0.4} Q ${cx - face.eyeSpacing} ${headY - 1.6} ${cx - 1.6} ${headY + 0.2}`} fill="none" stroke={skin.shadow} strokeWidth={1.6 + face.browRidgeWeight * 1.1} opacity="0.36" />
+            <path d={`M ${cx + 1.6} ${headY + 0.2} Q ${cx + face.eyeSpacing} ${headY - 1.6} ${cx + face.eyeSpacing + 3.8} ${headY + 0.4}`} fill="none" stroke={skin.shadow} strokeWidth={1.6 + face.browRidgeWeight * 1.1} opacity="0.36" />
+            <path
+              d={`M ${cx - face.eyeSpacing - 3.4} ${headY - 1.6} Q ${cx - face.eyeSpacing} ${headY - 3.3} ${cx - 2.1} ${headY - 1.6}`}
+              fill="none"
+              stroke={hairColor}
+              strokeWidth={1.2 + face.browRidgeWeight * 0.85}
+              strokeLinecap="round"
+            />
+            <path
+              d={`M ${cx + 2.1} ${headY - 1.6} Q ${cx + face.eyeSpacing} ${headY - 3.3} ${cx + face.eyeSpacing + 3.4} ${headY - 1.6}`}
+              fill="none"
+              stroke={hairColor}
+              strokeWidth={1.2 + face.browRidgeWeight * 0.85}
+              strokeLinecap="round"
+            />
+            {/* Crisp Eyes with Specular Catchlight */}
+            <ellipse cx={cx - face.eyeSpacing} cy={headY + 2.2} rx={1.9 * face.eyeScale} ry={1.15 * face.eyeScale} fill="#F8F6F0" opacity="0.72" />
+            <ellipse cx={cx + face.eyeSpacing} cy={headY + 2.2} rx={1.9 * face.eyeScale} ry={1.15 * face.eyeScale} fill="#F8F6F0" opacity="0.72" />
+            <ellipse cx={cx - face.eyeSpacing} cy={headY + 2.2} rx={1.35 * face.eyeScale} ry={1.1 * face.eyeScale} fill="#171212" />
+            <ellipse cx={cx + face.eyeSpacing} cy={headY + 2.2} rx={1.35 * face.eyeScale} ry={1.1 * face.eyeScale} fill="#171212" />
+            <circle cx={cx - face.eyeSpacing + 0.5} cy={headY + 1.8} r="0.46" fill="rgba(255,255,255,0.88)" />
+            <circle cx={cx + face.eyeSpacing + 0.5} cy={headY + 1.8} r="0.46" fill="rgba(255,255,255,0.88)" />
+            {/* Sculpted Nose Bridge Highlight & Tip Contour */}
+            <line x1={cx + 0.4} y1={headY + 2.6} x2={cx + 0.1} y2={headY + 8.2} stroke="#FFFFFF" strokeWidth="0.9" strokeLinecap="round" opacity="0.28" />
+            <path
+              d={`M ${cx} ${headY + 2.8} L ${cx - 0.9 * face.noseWidth} ${headY + 8.8} Q ${cx + 0.5} ${headY + 10.1} ${cx + 2.0 * face.noseWidth} ${headY + 8.8}`}
+              fill="none"
+              stroke={skin.line}
+              strokeWidth="1.1"
+              strokeLinecap="round"
+              opacity="0.62"
+            />
+            {/* Natural Lip Volume & Chin Shadow */}
+            <path
+              d={`M ${cx - 4.2 * face.lipFullness} ${headY + 13.7} Q ${cx + 0.1} ${headY + 15.9} ${cx + 4.3 * face.lipFullness} ${headY + 13.4}`}
+              fill="none"
+              stroke={skin.line}
+              strokeWidth={1.15 * face.lipFullness}
+              strokeLinecap="round"
+              opacity="0.76"
+            />
+            <ellipse cx={cx + 0.1} cy={headY + 15.5} rx="2.6" ry="0.7" fill="#FFFFFF" opacity="0.16" />
+            {/* Signature / Styling Salon Eyewear */}
+            {specsStyleId === 'aviator_shades' && (
+              <g fill="#0B0B0D" stroke="#F5B041" strokeWidth="0.9">
+                <ellipse cx={cx - face.eyeSpacing} cy={headY + 2.2} rx="4.4" ry="2.9" />
+                <ellipse cx={cx + face.eyeSpacing} cy={headY + 2.2} rx="4.4" ry="2.9" />
+                <line x1={cx - face.eyeSpacing + 4.2} y1={headY + 1.5} x2={cx + face.eyeSpacing - 4.2} y2={headY + 1.5} />
+              </g>
+            )}
+            {specsStyleId === 'sport_visor' && (
+              <rect x={cx - 10.5} y={headY - 0.5} width="21" height="4.8" rx="2" fill="#38BDF8" fillOpacity="0.8" stroke="#0F172A" strokeWidth="0.8" />
+            )}
+            {specsStyleId === 'classic_frames' && (
               <g fill="none" stroke="#F8F6F0" strokeWidth="0.9">
-                <rect x={cx - 9} y={headY - 0.2} width="7.2" height="4.6" rx="1" />
-                <rect x={cx + 1.8} y={headY - 0.2} width="7.2" height="4.6" rx="1" />
-                <line x1={cx - 1.8} y1={headY + 1.8} x2={cx + 1.8} y2={headY + 1.8} />
+                <rect x={cx - face.eyeSpacing - 3.6} y={headY - 0.2} width="7.2" height="4.6" rx="1" />
+                <rect x={cx + face.eyeSpacing - 3.6} y={headY - 0.2} width="7.2" height="4.6" rx="1" />
+                <line x1={cx - face.eyeSpacing + 3.6} y1={headY + 1.8} x2={cx + face.eyeSpacing - 3.6} y2={headY + 1.8} />
               </g>
             )}
           </g>

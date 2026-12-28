@@ -82,6 +82,27 @@ export function generateLeagueSchedule(
   return fixtures;
 }
 
+/**
+ * Returns the ID of the strictly next playable fixture (the first incomplete fixture
+ * in schedule order). Returns null once all fixtures are complete.
+ */
+export function getNextActiveFixtureId(fixtures: MatchFixture[]): string | null {
+  const next = fixtures.find((f) => !f.completed);
+  return next ? next.id : null;
+}
+
+/**
+ * Strict sequential match lock check: only the single first incomplete fixture
+ * is unlocked for Live Play or single-match Instant Simulate.
+ */
+export function isFixtureUnlocked(
+  fixtures: MatchFixture[],
+  fixtureId: string,
+): boolean {
+  const nextId = getNextActiveFixtureId(fixtures);
+  return nextId !== null && nextId === fixtureId;
+}
+
 export function calculatePointsTable(
   franchises: Franchise[],
   fixtures: MatchFixture[],

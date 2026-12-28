@@ -57,19 +57,12 @@ import { ShuffleDeckRatioControl } from './ShuffleDeckRatioControl';
 interface HomeScreenProps {
   onStartOfflineAuction: (config: RoomConfig, deckMode: AuctionDeckMode) => void;
   onStartCareerDynasty?: () => void;
+  onStartQuickMode?: () => void;
   onResumeCareer?: (snapshot: CareerSnapshot) => void;
   onOpenLegacyVault?: () => void;
 }
 
 type HomeNavTab = 'HOME' | 'MODES' | 'TRADE_HUB' | 'SQUADS' | 'CUSTOMIZE';
-
-const HOME_TABS: Array<{ id: HomeNavTab; label: string }> = [
-  { id: 'HOME', label: 'HOME' },
-  { id: 'MODES', label: 'MODES' },
-  { id: 'TRADE_HUB', label: 'TRADE HUB' },
-  { id: 'SQUADS', label: 'SQUADS' },
-  { id: 'CUSTOMIZE', label: 'CUSTOMIZE' },
-];
 
 const ERA_CHIP_LABELS: Record<EraPool, string> = {
   '2008-2010': "'08–10",
@@ -88,6 +81,7 @@ const MODE_SHORT_LABELS: Record<GameModeId, string> = {
 export const HomeScreen: React.FC<HomeScreenProps> = ({
   onStartOfflineAuction,
   onStartCareerDynasty,
+  onStartQuickMode,
   onResumeCareer,
   onOpenLegacyVault,
 }) => {
@@ -313,20 +307,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     onStartOfflineAuction(cfg, dMode);
   };
 
-  const launchQuickMatch = () => {
-    const quickCfg: RoomConfig = {
-      ...builtConfig,
-      mode: 'BLITZ',
-      totalTeams: 4,
-      botAllowance: 3,
-      matchesPerTeam: 2,
-      leagueRounds: 1,
-      selectedEras: [...ALL_ERAS],
-      selectedYears: [...SELECTABLE_ERA_YEARS],
-    };
-    launchOfflineAuction(quickCfg, 'BALANCED_SHUFFLE');
-  };
-
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
       if (showFreestyleModal || showRatiosModal) return;
@@ -349,7 +329,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const latestSeason = historySeasons[0] ?? null;
 
   return (
-    <main className="relative h-[100dvh] w-full overflow-hidden stadium-canvas text-slate-100 flex flex-col justify-between">
+    <main className="relative min-h-[100dvh] h-[100dvh] w-full overflow-hidden stadium-canvas text-slate-100 flex flex-col justify-between safe-area-pt safe-area-pb safe-area-px">
       {/* Broadcast Stadium Backdrop */}
       <div className="pointer-events-none absolute inset-0 z-0">
         <img
@@ -366,70 +346,43 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         />
       </div>
 
-      {/* Top 44px Broadcast Resource Bar */}
-      <TopHudBar
-        roomBadge={`YR ${savedCareer?.career.currentYear ?? 1}/${savedCareer?.career.maxYears ?? 50} · ${MODE_SHORT_LABELS[mode].toUpperCase()} · ${autoSlot1 ? `SLOT 1 (${autoSlot1.franchiseShortCode})` : 'AUTO-SAVE READY'}`}
-        franchiseShortCode={selectedOfficial?.shortCode ?? 'PICK'}
-        franchiseAccentHex={selectedOfficial?.primaryHex ?? '#1D4ED8'}
-        purseRemainingCr={selectedSpec.startingPurseCr}
-      />
+      {/* Minimal Top Broadcast Bar (branding, active save/season badge, quick settings only) */}
+      <div className="shrink-0">
+        <TopHudBar
+          roomBadge={`YR ${savedCareer?.career.currentYear ?? 1}/${savedCareer?.career.maxYears ?? 50} · ${MODE_SHORT_LABELS[mode].toUpperCase()} · ${autoSlot1 ? `SLOT 1 (${autoSlot1.franchiseShortCode})` : 'AUTO-SAVE READY'}`}
+          franchiseShortCode={selectedOfficial?.shortCode ?? 'PICK'}
+          franchiseAccentHex={selectedOfficial?.primaryHex ?? '#0B0B0D'}
+          purseRemainingCr={selectedSpec.startingPurseCr}
+        />
+      </div>
 
-      {/* Compact 36px Navigation Pill Strip */}
-      <nav
-        aria-label="Main Broadcast Sections"
-        className="relative z-20 shrink-0 h-[36px] border-b border-[#2B2B33] bg-[#141418]/92 px-2.5 sm:px-5 flex items-center"
-      >
-        <div className="mx-auto flex w-full max-w-[1280px] items-center justify-between gap-2 min-w-0">
-          <div className="flex items-center gap-2 overflow-x-auto neu-scroll flex-nowrap py-0.5">
-            {HOME_TABS.map((t) => {
-              const active = activeTab === t.id;
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  aria-current={active ? 'page' : undefined}
-                  onClick={() => {
-                    soundEngine.playCardSlide();
-                    setActiveTab(t.id);
-                  }}
-                  className={`neu-press rounded-full px-3.5 py-1 text-[12px] font-extrabold tracking-[0.08em] uppercase whitespace-nowrap shrink-0 transition ${
-                    active
-                      ? 'gold-metallic-btn text-[#0B0B0D] shadow-[0_0_12px_rgba(245,176,65,0.3)]'
-                      : 'border border-[#2B2B33] bg-[#1E1E24] text-[#F8F6F0]/85 hover:border-[#F5B041]/50 hover:text-white'
-                  }`}
-                >
-                  {t.label}
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="hidden lg:flex items-center gap-2 font-mono-num text-[10px] shrink-0">
-            <span className="rounded-full border border-blue-400/25 bg-[#0A1430]/90 px-2.5 py-0.5 text-sky-300">
-              WK≥1 · OVS≤{selectedSpec.maxOverseasSquad}/{selectedSpec.maxOverseasPlaying}
-            </span>
-            <span className="rounded-full border border-[#F5B82E]/35 bg-[#1C160C]/85 px-2.5 py-0.5 text-[#FDE047]">
-              {deckMode === 'BALANCED_SHUFFLE'
-                ? `BALANCED (${balancedSpec.deckSize})`
-                : 'CLASSIC SETS'}
-            </span>
-          </div>
-        </div>
-      </nav>
-
-      {/* Main 16:9 Broadcast Viewport */}
+      {/* Main Single-Viewport Container (non-scrolling on HOME tab in portrait & landscape) */}
       <section
-        className={`relative z-10 flex-1 min-h-0 px-3 py-1.5 sm:px-4 sm:py-2 lg:px-6 lg:py-3 ${
+        className={`relative z-10 flex-1 min-h-0 px-2.5 py-2 sm:px-4 sm:py-3 lg:px-6 lg:py-4 landscape:py-1.5 ${
           activeTab === 'HOME'
-            ? 'overflow-hidden flex items-center justify-center'
-            : 'overflow-y-auto neu-scroll'
+            ? 'overflow-hidden flex flex-col justify-between'
+            : 'overflow-y-auto overscroll-contain neu-scroll'
         }`}
       >
         <div
-          className={`mx-auto w-full max-w-[1260px] flex flex-col ${
-            activeTab === 'HOME' ? 'h-full justify-center gap-2' : 'gap-2.5'
+          className={`mx-auto w-full max-w-5xl flex flex-col gap-2 sm:gap-3 landscape:gap-2 ${
+            activeTab === 'HOME' ? 'h-full min-h-0 justify-between' : 'justify-center min-h-full'
           }`}
         >
+          {activeTab !== 'HOME' && (
+            <div className="shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playCardSlide();
+                  setActiveTab('HOME');
+                }}
+                className="min-h-[44px] inline-flex items-center gap-1.5 text-xs font-bold text-[#F5B041] hover:text-[#F8F6F0] underline-offset-4 hover:underline"
+              >
+                ← Back to Home
+              </button>
+            </div>
+          )}
           {error && (
             <div
               role="alert"
@@ -440,355 +393,207 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             </div>
           )}
 
-          {/* TAB 1: OPTION 1B — 3D HORIZONTAL CAROUSEL CARDS */}
+          {/* TAB 1: SINGLE-VIEWPORT NON-SCROLLING HOME (Portrait & Landscape Mobile) */}
           {activeTab === 'HOME' && (
-            <div className="carousel-stage w-full flex-1 min-h-0 flex items-center justify-center">
-              <div className="w-full h-full max-h-[470px] grid grid-cols-1 gap-2.5 sm:grid-cols-[minmax(0,0.85fr)_minmax(0,1.95fr)_minmax(0,0.85fr)] sm:gap-2.5 lg:grid-cols-[minmax(0,0.92fr)_minmax(0,1.72fr)_minmax(0,0.92fr)] lg:gap-4 items-stretch">
-                {/* LEFT WING CARD: QUICK ERA CLASH (-4deg Perspective Tilt) */}
-                <article
-                  aria-label="Quick Era Clash Card"
-                  data-quick-era-clash="true"
-                  className="carousel-wing-left relative overflow-hidden rounded-2xl border border-sky-400/35 bg-gradient-to-br from-[#0F295C]/85 via-[#091229]/92 to-[#070812]/96 backdrop-blur-md p-2.5 sm:p-3 lg:p-5 flex flex-col justify-between shadow-[0_18px_40px_rgba(2,4,14,0.82),inset_0_1px_0_rgba(147,197,253,0.18)]"
-                >
-                  <div className="space-y-1 sm:space-y-1.5 min-w-0">
-                    <div className="inline-flex items-center gap-1 rounded-full border border-sky-400/35 bg-sky-500/15 px-2 py-0.5 text-[9.5px] sm:text-[10px] font-extrabold uppercase tracking-[0.12em] text-sky-300 whitespace-nowrap">
-                      <Zap className="h-3 w-3 text-[#F5B82E]" />
-                      <span>PEAK-ERA CLASH</span>
+            <div
+              data-home-single-viewport="true"
+              className="flex-1 min-h-0 w-full flex flex-col justify-between gap-2.5 sm:gap-3.5 landscape:gap-2 py-0.5 lg:justify-center"
+            >
+              {/* PRIMARY TOP HERO BLOCK: PREMIUM LEAGUE AUCTION */}
+              <article
+                aria-label="Premium League Auction Hero Card"
+                data-premium-auction-card="true"
+                className="relative flex-1 min-h-0 max-h-[56%] landscape:max-h-none overflow-hidden rounded-2xl border-2 border-[#F5B041]/75 bg-[#141418]/95 p-3.5 sm:p-5 lg:p-6 landscape:p-3 flex flex-col justify-between gap-2 sm:gap-3 landscape:gap-2 shadow-[0_20px_44px_rgba(0,0,0,0.85)]"
+              >
+                <img
+                  src={trophyCrestArt}
+                  alt=""
+                  aria-hidden="true"
+                  referrerPolicy="no-referrer"
+                  className="pointer-events-none absolute right-0 top-0 h-full w-1/2 object-cover opacity-20 mix-blend-screen"
+                />
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0"
+                  style={{
+                    background:
+                      'linear-gradient(115deg, rgba(11,11,13,0.96) 40%, rgba(20,20,24,0.8) 78%, rgba(217,130,43,0.14) 100%)',
+                  }}
+                />
+
+                <div className="relative z-10 flex items-start justify-between gap-2.5 min-w-0">
+                  <div className="min-w-0">
+                    <div className="text-[11px] landscape:text-[10px] font-semibold text-[#F5B041] truncate">
+                      Flagship Franchise Mode · Year {savedCareer?.career.currentYear ?? 1}/{savedCareer?.career.maxYears ?? 50}
                     </div>
-                    <h2 className="font-display text-xl sm:text-[clamp(1.15rem,2.0vw,1.8rem)] font-extrabold uppercase tracking-wide text-white leading-none">
-                      QUICK ERA CLASH
-                    </h2>
-                    <p className="text-[10px] lg:text-xs text-slate-300 leading-snug">
-                      Peak Legends vs Modern &bull; Adaptive AI
+                    <h1 className="mt-0.5 font-display text-[clamp(1.25rem,4.4vw,2.45rem)] landscape:text-[clamp(1.15rem,3vw,1.75rem)] font-extrabold uppercase tracking-wide text-[#F8F6F0] leading-tight text-balance">
+                      Premium League Auction
+                    </h1>
+                    <p className="mt-0.5 text-xs sm:text-sm landscape:text-[11px] text-[#A3A097] truncate">
+                      {selectedOfficial ? selectedOfficial.name : 'Choose your club, build your XI, chase the title'}
                     </p>
                   </div>
 
-                  <div className="space-y-1.5 sm:space-y-2 pt-1.5">
-                    <div className="neu-inset px-2 py-1 lg:px-2.5 lg:py-1.5 text-[9px] lg:text-[10px] font-mono-num tracking-tight text-sky-200 flex items-center justify-between gap-1">
-                      <span className="whitespace-nowrap">Peak OVR · 4 Teams</span>
-                      <span className="text-[#FDE047] font-bold shrink-0">{computeBalancedDeckSpec({ ...builtConfig, mode: 'BLITZ', totalTeams: 4 }).deckSize}-Star</span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={launchQuickMatch}
-                      className="rcpl-crimson-btn neu-press w-full min-h-[34px] sm:min-h-[38px] rounded-xl px-3 py-1.5 font-display text-sm sm:text-base font-extrabold uppercase tracking-wider flex items-center justify-center gap-1.5"
-                    >
-                      <Play className="h-3.5 w-3.5 fill-current" />
-                      <span>PLAY NOW</span>
-                    </button>
-                  </div>
-                </article>
-
-                {/* CENTER HERO CARD: PREMIER LEAGUE AUCTION (Elevated + Gold Border Glow) */}
-                <article
-                  aria-label="Premier League Auction Hero Card"
-                  className="carousel-hero-center relative overflow-hidden rounded-2xl border-2 border-[#F5B041]/75 bg-[#141418]/95 p-3 sm:p-3.5 lg:p-5 flex flex-col justify-between shadow-[0_22px_50px_rgba(0,0,0,0.88),0_0_24px_rgba(245,176,65,0.16),inset_0_1px_0_rgba(245,176,65,0.18)]"
-                >
-                  <img
-                    src={trophyCrestArt}
-                    alt=""
-                    aria-hidden="true"
-                    className="pointer-events-none absolute right-0 top-0 h-full w-3/5 object-cover opacity-20 mix-blend-screen"
-                  />
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-0"
-                    style={{
-                      background:
-                        'linear-gradient(115deg, rgba(11,11,13,0.96) 36%, rgba(20,20,24,0.78) 76%, rgba(217,130,43,0.16) 100%)',
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.playButtonTouch();
+                      setActiveTab('SQUADS');
                     }}
-                  />
+                    title="Pick Team"
+                    className="neu-press shrink-0 min-h-[48px] min-w-[48px] landscape:min-h-[44px] landscape:min-w-[44px] flex items-center justify-center rounded-xl border border-[#2B2B33] bg-[#0B0B0D]/85 px-2.5 text-xs font-display font-extrabold text-[#F8F6F0] hover:border-[#F5B041]/60"
+                  >
+                    {selectedOfficial?.shortCode ?? 'CLUB'}
+                  </button>
+                </div>
 
-                  {/* Top Row: Title + Franchise Shield */}
-                  <div className="relative z-10 flex items-start justify-between gap-2 min-w-0">
-                    <div className="min-w-0">
-                      <div className="inline-flex items-center gap-1 rounded bg-[#DC2626]/90 px-2 py-0.5 text-[9px] sm:text-[10px] font-extrabold uppercase tracking-[0.12em] text-white whitespace-nowrap">
-                        <Flame className="h-2.5 w-2.5 shrink-0" />
-                        <span>MAIN FRANCHISE CAREER</span>
-                      </div>
-                      <h1 className="mt-1 font-display text-[clamp(1.18rem,2.35vw,2.2rem)] font-extrabold uppercase tracking-wide text-white leading-none whitespace-nowrap">
-                        PREMIER LEAGUE AUCTION
-                      </h1>
-                      <p className="mt-0.5 text-[10.5px] sm:text-xs font-medium text-sky-200 whitespace-nowrap">
-                        {selectedOfficial
-                          ? selectedOfficial.name
-                          : 'Pick Franchise at Start'}{' '}
-                        &bull; Season Year {savedCareer?.career.currentYear ?? 1}/
-                        {savedCareer?.career.maxYears ?? 50}
-                      </p>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        soundEngine.playButtonTouch();
-                        setActiveTab('SQUADS');
-                      }}
-                      title="Pick Team"
-                      className="neu-press shrink-0 flex items-center gap-2 rounded-xl border border-white/15 bg-[#070B18]/85 px-2 py-1 sm:px-2.5 sm:py-1.5 text-left hover:border-[#F5B82E]/65"
-                    >
-                      <span
-                        className="flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center rounded-lg font-display text-[11px] font-extrabold text-white"
-                        style={{
-                          background: selectedOfficial
-                            ? `linear-gradient(145deg, ${selectedOfficial.primaryHex}, #070812 130%)`
-                            : 'linear-gradient(145deg, #1E3A8A, #070812 130%)',
-                          border: `1.5px solid ${selectedOfficial?.secondaryHex ?? '#F5B82E'}`,
-                        }}
-                      >
-                        {selectedOfficial?.shortCode ?? 'CLUB'}
-                      </span>
-                      <div className="hidden lg:block">
-                        <div className="text-[9px] font-bold uppercase tracking-wider text-slate-400">
-                          {selectedOfficial ? 'Selected' : 'Pick Team'}
-                        </div>
-                        <div className="font-display text-xs font-extrabold text-white leading-tight">
-                          {selectedOfficial?.shortCode ?? 'MANUAL'}
-                        </div>
-                      </div>
-                    </button>
-                  </div>
-
-                  {/* Middle Row: Compact Mode + Deck + Difficulty Strip */}
-                  <div className="relative z-10 flex flex-wrap items-center justify-between gap-1 my-0.5">
-                    <div className="neu-inset inline-flex items-center gap-0.5 p-0.5">
-                      {(Object.keys(GAME_MODES) as GameModeId[]).map((mId) => (
-                        <button
-                          key={mId}
-                          type="button"
-                          aria-pressed={mode === mId}
-                          onClick={() => {
-                            soundEngine.playButtonTouch();
-                            setError(null);
-                            setMode(mId);
-                            const locked = getPresetTeamCount(mId);
-                            if (locked !== null) setTotalTeams(locked);
-                            if (mId === 'FREESTYLE') setShowFreestyleModal(true);
-                          }}
-                          className={`neu-press rounded-md px-1.5 sm:px-2 py-0.5 sm:py-1 text-[9.5px] sm:text-[10px] font-extrabold whitespace-nowrap ${
-                            mode === mId
-                              ? 'gold-metallic-btn'
-                              : 'text-slate-300 hover:text-white'
-                          }`}
-                        >
-                          {MODE_SHORT_LABELS[mId]}
-                        </button>
-                      ))}
-                    </div>
-
-                    <div className="neu-inset inline-flex items-center gap-0.5 p-0.5">
+                {/* Compact Interactive Difficulty Selector */}
+                <div className="relative z-10 flex items-center gap-1.5" role="group" aria-label="Auction Difficulty">
+                  {(['CASUAL', 'PRO', 'HARD', 'HARDCORE'] as const).map((tier) => {
+                    const active = difficulty === tier;
+                    return (
                       <button
+                        key={tier}
                         type="button"
-                        aria-pressed={deckMode === 'BALANCED_SHUFFLE'}
+                        aria-pressed={active}
                         onClick={() => {
                           soundEngine.playButtonTouch();
-                          setDeckMode('BALANCED_SHUFFLE');
+                          setDifficulty(tier);
                         }}
-                        className={`neu-press inline-flex items-center gap-1 rounded-md px-1.5 sm:px-2 py-0.5 sm:py-1 text-[9.5px] sm:text-[10px] font-extrabold whitespace-nowrap ${
-                          deckMode === 'BALANCED_SHUFFLE'
-                            ? 'gold-metallic-btn'
-                            : 'text-slate-300 hover:text-white'
+                        className={`flex-1 min-h-[40px] sm:min-h-[44px] landscape:min-h-[34px] rounded-lg border px-1.5 text-[10.5px] sm:text-xs font-bold uppercase tracking-wide transition-colors whitespace-nowrap ${
+                          active
+                            ? tier === 'HARDCORE'
+                              ? 'border-[#E85D3F] bg-[#E85D3F]/20 text-[#FDBA74]'
+                              : tier === 'HARD'
+                                ? 'border-[#F5B041] bg-[#F5B041]/20 text-[#F5B041]'
+                                : tier === 'PRO'
+                                  ? 'border-[#38BDF8] bg-[#38BDF8]/20 text-[#BAE6FD]'
+                                  : 'border-[#22C55E] bg-[#22C55E]/20 text-[#BBF7D0]'
+                            : 'border-[#2B2B33] bg-[#0B0B0D]/75 text-[#A3A097] hover:text-[#F8F6F0]'
                         }`}
                       >
-                        <Shuffle className="h-2.5 w-2.5" />
-                        <span>Balanced ({balancedSpec.deckSize})</span>
+                        {tier === 'HARDCORE' ? 'Hardcore' : tier === 'HARD' ? 'Hard' : tier === 'PRO' ? 'Pro' : 'Casual'}
                       </button>
-                      <button
-                        type="button"
-                        aria-pressed={deckMode === 'SET_WISE'}
-                        onClick={() => {
-                          soundEngine.playButtonTouch();
-                          setDeckMode('SET_WISE');
-                        }}
-                        className={`neu-press inline-flex items-center gap-1 rounded-md px-1.5 sm:px-2 py-0.5 sm:py-1 text-[9.5px] sm:text-[10px] font-extrabold whitespace-nowrap ${
-                          deckMode === 'SET_WISE'
-                            ? 'bg-sky-400 text-[#070812]'
-                            : 'text-slate-300 hover:text-white'
-                        }`}
-                      >
-                        <Layers className="h-2.5 w-2.5" />
-                        <span>Classic</span>
-                      </button>
-                      {deckMode === 'BALANCED_SHUFFLE' && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            soundEngine.playButtonTouch();
-                            setShowRatiosModal(true);
-                          }}
-                          className="rounded-md border border-[#F5B82E]/50 bg-[#F5B82E]/15 px-1.5 py-0.5 sm:py-1 text-[9px] font-bold text-[#FDE047]"
-                        >
-                          Ratios
-                        </button>
-                      )}
-                    </div>
-                  </div>
+                    );
+                  })}
+                </div>
 
-                  {/* Bottom Row: Difficulty + Compact Single-Line CTAs */}
-                  <div className="relative z-10 flex flex-col gap-1.5 pt-0.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-1">
-                        {(['CASUAL', 'PRO', 'HARD', 'HARDCORE'] as const).map((tier) => (
-                          <button
-                            key={tier}
-                            type="button"
-                            aria-pressed={difficulty === tier}
-                            onClick={() => {
-                              soundEngine.playButtonTouch();
-                              setDifficulty(tier);
-                            }}
-                            className={`rounded px-1.5 py-0.5 font-mono-num text-[9px] font-extrabold uppercase ${
-                              difficulty === tier
-                                ? tier === 'HARDCORE'
-                                  ? 'bg-[#DC2626] text-white'
-                                  : tier === 'HARD'
-                                    ? 'bg-[#F5B82E] text-[#070812]'
-                                    : tier === 'PRO'
-                                      ? 'bg-sky-400 text-[#070812]'
-                                      : 'bg-emerald-400 text-[#070812]'
-                                : 'border border-white/10 bg-[#070B18]/75 text-slate-400 hover:text-white'
-                            }`}
-                          >
-                            {tier}
-                          </button>
-                        ))}
-                      </div>
-
-                      <span className="hidden sm:inline font-mono-num text-[9.5px] text-slate-400">
-                        WK≥1 · Max {selectedSpec.maxOverseasPlaying} OVS XI
-                      </span>
-                    </div>
-
-                    <div className="flex flex-wrap items-center justify-between gap-1.5 min-w-0">
+                {/* Primary >=48px Entry CTA */}
+                <div className="relative z-10 flex items-center gap-2">
+                  <button
+                    type="button"
+                    data-start="true"
+                    onClick={() => launchOfflineAuction()}
+                    className="gold-metallic-btn neu-press flex-1 min-h-[48px] sm:min-h-[54px] landscape:min-h-[48px] rounded-xl px-4 py-2 font-display text-sm sm:text-base font-extrabold uppercase tracking-wider text-[#0B0B0D] inline-flex items-center justify-center gap-2 whitespace-nowrap"
+                  >
+                    <Gavel className="h-4 w-4 shrink-0" />
+                    <span>
+                      {savedCareer && savedCareer.career.phase !== 'CAREER_COMPLETE'
+                        ? 'New Auction'
+                        : 'Enter Auction Room'}
+                    </span>
+                  </button>
+                  {savedCareer &&
+                    savedCareer.career.phase !== 'CAREER_COMPLETE' &&
+                    onResumeCareer && (
                       <button
                         type="button"
                         onClick={() => {
                           soundEngine.playButtonTouch();
-                          openSaveLoadModal('LOAD');
+                          onResumeCareer(savedCareer);
                         }}
-                        className="rcpl-sapphire-btn neu-press inline-flex min-h-[32px] lg:min-h-[38px] items-center justify-center gap-1 rounded-xl px-2 lg:px-3.5 py-1 text-[8.5px] sm:text-[9px] lg:text-[11px] font-extrabold uppercase tracking-wide whitespace-nowrap shrink-0"
+                        className="neu-press shrink-0 min-h-[48px] sm:min-h-[54px] landscape:min-h-[48px] rounded-xl border border-[#F5B041]/60 bg-[#1E1E24] px-3.5 font-display text-xs sm:text-sm font-extrabold uppercase tracking-wider text-[#F5B041] inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
                       >
-                        <Database className="h-3 w-3 lg:h-3.5 lg:w-3.5 shrink-0" />
-                        <span>SAVE &amp; LOAD ({savedSlotsCount}/6)</span>
+                        <Play className="h-3.5 w-3.5 fill-current shrink-0" />
+                        <span>Resume Yr {savedCareer.career.currentYear}</span>
                       </button>
+                    )}
+                </div>
+              </article>
 
-                      {onOpenLegacyVault && (
-                        <button
-                          type="button"
-                          data-open-legacy-vault="true"
-                          onClick={() => {
-                            soundEngine.playButtonTouch();
-                            onOpenLegacyVault();
-                          }}
-                          className="neu-press inline-flex min-h-[32px] lg:min-h-[38px] items-center justify-center gap-1 rounded-xl border border-[#F5B82E]/50 bg-[#F5B82E]/12 px-2 lg:px-2.5 py-1 text-[8.5px] sm:text-[9px] lg:text-[10.5px] font-extrabold uppercase tracking-wide text-[#FDE047] hover:bg-[#F5B82E]/20 whitespace-nowrap shrink-0"
-                        >
-                          <Trophy className="h-3 w-3 shrink-0" />
-                          <span>LEGACY &amp; RECORDS</span>
-                        </button>
-                      )}
-
-                      <div className="flex flex-wrap items-center gap-1.5 min-w-0 ml-auto">
-                        {savedCareer &&
-                          savedCareer.career.phase !== 'CAREER_COMPLETE' &&
-                          onResumeCareer && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                soundEngine.playButtonTouch();
-                                onResumeCareer(savedCareer);
-                              }}
-                              className="gold-metallic-btn neu-press inline-flex min-h-[32px] lg:min-h-[38px] items-center gap-1 rounded-xl px-2 lg:px-3.5 py-1 font-display text-[10.5px] sm:text-[11px] lg:text-sm font-extrabold uppercase tracking-wider whitespace-nowrap shadow-[0_0_20px_rgba(245,184,46,0.38)]"
-                            >
-                              <Play className="h-3 w-3 fill-current shrink-0" />
-                              <span>RESUME YR {savedCareer.career.currentYear}</span>
-                            </button>
-                          )}
-
-                        <button
-                          type="button"
-                          data-start="true"
-                          onClick={() => launchOfflineAuction()}
-                          className="gold-metallic-btn neu-press inline-flex min-h-[32px] lg:min-h-[38px] items-center justify-center gap-1 rounded-xl px-2.5 lg:px-4 py-1 font-display text-[10.5px] sm:text-[11.5px] lg:text-base font-extrabold uppercase tracking-wider whitespace-nowrap shadow-[0_0_24px_rgba(245,184,46,0.4)]"
-                        >
-                          <Gavel className="h-3 w-3 lg:h-4 lg:w-4 shrink-0" />
-                          <span>
-                            {savedCareer &&
-                            savedCareer.career.phase !== 'CAREER_COMPLETE'
-                              ? 'NEW AUCTION'
-                              : 'ENTER AUCTION ROOM'}
-                          </span>
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                </article>
-
-                {/* RIGHT WING CARD: CAREER MODE (DYNASTY) — SEPARATE FROM STANDARD IPL MODE */}
-                <article
-                  aria-label="Career Mode Dynasty Card"
-                  className="carousel-wing-right relative overflow-hidden rounded-2xl border border-[#F5B041]/55 bg-gradient-to-bl from-[#221A0E]/92 via-[#141418]/95 to-[#0B0B0D]/98 backdrop-blur-md p-2.5 sm:p-3 lg:p-5 flex flex-col justify-between shadow-[0_18px_40px_rgba(0,0,0,0.85),inset_0_1px_0_rgba(245,176,65,0.2)]"
+              {/* TWO-CARD MODE ROW (Career Dynasty Mode & Direct-Launch Quick Mode) */}
+              <div
+                aria-label="Primary Game Modes"
+                data-two-way-mode-stack="true"
+                className="shrink-0 grid grid-cols-1 sm:grid-cols-2 landscape:grid-cols-2 gap-2.5 sm:gap-3 landscape:gap-2"
+              >
+                {/* 1. Career Dynasty Mode */}
+                <button
+                  type="button"
+                  data-start-dynasty="true"
+                  onClick={() => {
+                    soundEngine.playScreenSlide();
+                    onStartCareerDynasty?.();
+                  }}
+                  className="neu-press min-h-[68px] sm:min-h-[96px] lg:min-h-[124px] landscape:min-h-[60px] w-full rounded-2xl border border-[#F5B041]/55 bg-[#141418]/95 px-4 py-3 landscape:py-2 text-left flex items-center sm:flex-col sm:items-start sm:justify-between landscape:flex-row landscape:items-center justify-between gap-2.5 hover:border-[#F5B041]"
                 >
-                  <div className="space-y-1 sm:space-y-1.5 min-w-0">
-                    <div className="inline-flex items-center gap-1 rounded-full border border-[#F5B041]/45 bg-[#F5B041]/15 px-2 py-0.5 text-[9.5px] sm:text-[10px] font-extrabold uppercase tracking-[0.12em] text-[#F5B041] whitespace-nowrap">
-                      <Crown className="h-3 w-3 text-[#F5B041]" />
-                      <span>NEW · v1.3.00</span>
+                  <div className="min-w-0">
+                    <div className="font-display text-base sm:text-lg landscape:text-sm font-extrabold uppercase tracking-wide text-[#F8F6F0] leading-tight truncate">
+                      Career Dynasty Mode
                     </div>
-                    <h2 className="font-display text-xl sm:text-[clamp(1.2rem,2.1vw,1.8rem)] font-extrabold uppercase tracking-wide text-[#F8F6F0] leading-none">
-                      CAREER MODE (DYNASTY)
-                    </h2>
-                    <p className="text-[10.5px] sm:text-xs text-[#A3A097] leading-snug">
-                      16-Season Chairperson · Treasury · Jersey Studio
-                    </p>
+                    <div className="mt-0.5 text-[11px] sm:text-xs landscape:text-[10.5px] text-[#A3A097] truncate sm:whitespace-normal sm:line-clamp-2 landscape:truncate">
+                      16-season procedural Chairman career · Zero real rosters
+                    </div>
                   </div>
+                  <Crown className="h-5 w-5 shrink-0 text-[#F5B041]" />
+                </button>
 
-                  <div className="space-y-1.5 sm:space-y-2 pt-1.5">
-                    <div className="neu-inset px-2 py-1 sm:px-2.5 sm:py-1.5 text-[9.5px] sm:text-[10px] text-[#A3A097] space-y-0.5">
-                      <div className="flex items-center justify-between gap-1.5 font-mono-num">
-                        <span className="inline-flex items-center gap-1 text-[#F5B041] font-bold">
-                          <Trophy className="h-3 w-3" />
-                          <span>{historySeasons.length} Titles</span>
-                        </span>
-                        <span className="text-[#22C55E] font-bold">
-                          15×25 Kits
-                        </span>
-                      </div>
-                      <div className="truncate text-[#A3A097] flex items-center gap-1">
-                        <Newspaper className="h-3 w-3 text-[#D9822B] shrink-0" />
-                        <span className="truncate">
-                          {latestSeason
-                            ? `Champ: ${latestSeason.champion.shortCode} · HoF Ready`
-                            : 'Separate Chairperson Mode'}
-                        </span>
-                      </div>
+                {/* 2. Quick Mode (Zero-Setup Instant Launch) */}
+                <button
+                  type="button"
+                  data-start-quick-mode="true"
+                  onClick={() => {
+                    soundEngine.playScreenSlide();
+                    onStartQuickMode?.();
+                  }}
+                  className="neu-press min-h-[68px] sm:min-h-[96px] lg:min-h-[124px] landscape:min-h-[60px] w-full rounded-2xl border border-[#10B981]/60 bg-[#141418]/95 px-4 py-3 landscape:py-2 text-left flex items-center sm:flex-col sm:items-start sm:justify-between landscape:flex-row landscape:items-center justify-between gap-2.5 hover:border-[#10B981]"
+                >
+                  <div className="min-w-0">
+                    <div className="font-display text-base sm:text-lg landscape:text-sm font-extrabold uppercase tracking-wide text-[#F8F6F0] leading-tight truncate">
+                      Quick Mode
                     </div>
-                    <div className="flex flex-col gap-1.5">
-                      {onStartCareerDynasty && (
-                        <button
-                          type="button"
-                          data-start-dynasty="true"
-                          onClick={() => {
-                            soundEngine.playScreenSlide();
-                            onStartCareerDynasty();
-                          }}
-                          className="gold-metallic-btn neu-press w-full min-h-[34px] sm:min-h-[38px] rounded-xl px-3 py-1.5 font-display text-sm sm:text-base font-extrabold uppercase tracking-wider flex items-center justify-center gap-1.5"
-                        >
-                          <Crown className="h-3.5 w-3.5 shrink-0" />
-                          <span>START DYNASTY</span>
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          soundEngine.playCardSlide();
-                          setActiveTab('TRADE_HUB');
-                        }}
-                        className="neu-press w-full rounded-lg border border-[#2B2B33] bg-[#1E1E24] px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-[#F8F6F0]/80 hover:border-[#F5B041]/50 hover:text-white"
-                      >
-                        Trade Hub &amp; Vault
-                      </button>
+                    <div className="mt-0.5 text-[11px] sm:text-xs landscape:text-[10.5px] text-[#A3A097] truncate sm:whitespace-normal sm:line-clamp-2 landscape:truncate">
+                      Instant random squad &amp; league · Straight to fixtures
                     </div>
                   </div>
-                </article>
+                  <Zap className="h-5 w-5 shrink-0 text-[#10B981]" />
+                </button>
+              </div>
+
+              {/* QUIET SINGLE-LINE UTILITY BAR (pinned below the 2 mode cards) */}
+              <div className="shrink-0 flex items-center justify-center gap-3 pt-0.5 border-t border-[#2B2B33]/70">
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playButtonTouch();
+                    openSaveLoadModal('LOAD');
+                  }}
+                  className="min-h-[48px] landscape:min-h-[40px] px-3 text-xs font-semibold text-[#A3A097] hover:text-[#F8F6F0] inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
+                >
+                  <Database className="h-3.5 w-3.5 shrink-0" />
+                  <span>Save &amp; Load ({savedSlotsCount}/6)</span>
+                </button>
+
+                <span aria-hidden="true" className="text-[#2B2B33] select-none">·</span>
+
+                {onOpenLegacyVault ? (
+                  <button
+                    type="button"
+                    data-open-legacy-vault="true"
+                    onClick={() => {
+                      soundEngine.playButtonTouch();
+                      onOpenLegacyVault();
+                    }}
+                    className="min-h-[48px] landscape:min-h-[40px] px-3 text-xs font-semibold text-[#F5B041]/90 hover:text-[#F5B041] inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
+                  >
+                    <Trophy className="h-3.5 w-3.5 shrink-0" />
+                    <span>Legacy &amp; Records</span>
+                  </button>
+                ) : (
+                  <div className="min-h-[48px] landscape:min-h-[40px] px-3 text-xs font-mono-num text-[#A3A097] flex items-center justify-center tabular-nums whitespace-nowrap">
+                    {historySeasons.length} Titles Won
+                  </div>
+                )}
               </div>
             </div>
           )}

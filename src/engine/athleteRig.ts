@@ -1,9 +1,16 @@
 import {
   CustomFranchiseConfig,
   INDIAN_ARMY_NAVY_TRIBUTE_BADGE,
+  JerseyKitConfig,
   OFFICIAL_IPL_FRANCHISES,
   Player,
 } from './types';
+import { JERSEY_FONTS } from './jerseyStudioEngine';
+import {
+  AthleteLodTier,
+  resolveAthleteLodTier,
+  resolveCharacterProfile,
+} from './characterProfileEngine';
 
 export type PlayerSkinTone = 'fair' | 'medium_tan' | 'deep_dark';
 export type PlayerBodyBuild = 'lean' | 'athletic' | 'muscular';
@@ -25,6 +32,11 @@ export type AthleteVisualInput = Pick<
 > & {
   currentTeamId?: string | null;
   jerseyNumber?: number;
+  jerseyNumberLabel?: string;
+  role?: Player['role'];
+  ovr?: number;
+  rank?: Player['rank'];
+  abilityTag?: string | null;
   appearance?: Player['appearance'];
 };
 
@@ -524,19 +536,326 @@ export function stableAthleteHash(input: string): number {
   return h;
 }
 
+/**
+ * Shared Jersey Studio kit override applied identically by BOTH SVG and Canvas rigs.
+ */
+export function applyJerseyKitConfigToResolvedKit(
+  baseKit: ResolvedAthleteKit,
+  customJerseyKit?: JerseyKitConfig | null,
+): ResolvedAthleteKit {
+  if (!customJerseyKit) return baseKit;
+  const isObsidianVenom = customJerseyKit.paletteId === 'obsidian_venom';
+  return {
+    ...baseKit,
+    isWhiteKit: false,
+    primary: customJerseyKit.primaryHex,
+    primaryLight: adjustHex(customJerseyKit.primaryHex, 36),
+    primaryMid: adjustHex(customJerseyKit.primaryHex, 6),
+    primaryDark: adjustHex(customJerseyKit.primaryHex, -46),
+    secondary: customJerseyKit.secondaryHex,
+    trim: customJerseyKit.accentHex,
+    collar: customJerseyKit.accentHex,
+    trouser: adjustHex(customJerseyKit.primaryHex, -30),
+    trouserLight: adjustHex(customJerseyKit.primaryHex, 14),
+    trouserDark: adjustHex(customJerseyKit.primaryHex, -54),
+    chestText: customJerseyKit.prestigeGoldFoil
+      ? '#F5B041'
+      : isObsidianVenom
+        ? '#FFFFFF'
+        : customJerseyKit.secondaryHex,
+    shoeAccent: isObsidianVenom ? '#10B981' : customJerseyKit.secondaryHex,
+    padColor: isLightColor(customJerseyKit.primaryHex)
+      ? '#F1F5F9'
+      : adjustHex(customJerseyKit.primaryHex, -12),
+    padTrim: isObsidianVenom ? '#10B981' : customJerseyKit.secondaryHex,
+    helmetShell: adjustHex(customJerseyKit.primaryHex, -26),
+    helmetLight: adjustHex(customJerseyKit.primaryHex, 34),
+    helmetVisor: adjustHex(customJerseyKit.primaryHex, -50),
+  };
+}
+
 export interface CanvasAthleteRenderOpts {
   player?: Partial<AthleteVisualInput> | null;
   teamCode?: string | null;
+  customJerseyKit?: JerseyKitConfig | null;
   fallbackColor?: string;
   pose: AthletePose;
   view?: 'FRONT' | 'BACK';
   batAngle?: number;
   armAngle?: number;
   stridePhase?: number;
+  idleBobPhase?: number;
+  shotType?: 'DEFENSIVE' | 'STROKE' | 'LOFT';
+  swingProgress?: number; // 0..1 from backlift -> impact -> follow-through
+  bowlingAction?: 'FAST' | 'SPIN';
+  throwing?: boolean;
+  diveSide?: -1 | 1;
   diving?: boolean;
   umpireSignal?: 'NONE' | 'OUT' | 'BOUNDARY';
   isUmpire?: boolean;
   wearsHelmet?: boolean;
+  forceHighLod?: boolean;
+}
+
+function drawCanvasJerseyPatternAndFinish(
+  ctx: CanvasRenderingContext2D,
+  kitCfg: JerseyKitConfig,
+  sL: number,
+  sR: number,
+  hL: number,
+  hR: number,
+  shoulderY: number,
+  pecY: number,
+  waistY: number,
+  hipY: number,
+  lod: AthleteLodTier,
+): void {
+  const w = sR - sL;
+  const h = hipY - shoulderY;
+  const style = kitCfg.styleId;
+
+  ctx.save();
+  // Clip cleanly inside torso silhouette
+  ctx.beginPath();
+  ctx.moveTo(sL, shoulderY + 6);
+  ctx.lineTo(sR, shoulderY + 6);
+  ctx.lineTo(hR, hipY + 4);
+  ctx.lineTo(hL, hipY + 4);
+  ctx.closePath();
+  ctx.clip();
+
+  if (style !== 'classic_collar') {
+    if (style === 'pinstripe') {
+      ctx.strokeStyle = kitCfg.secondaryHex;
+      ctx.globalAlpha = 0.56;
+      ctx.lineWidth = 1.4;
+      for (let dx = -24; dx <= 24; dx += 8) {
+        ctx.beginPath();
+        ctx.moveTo(dx, shoulderY + 2);
+        ctx.lineTo(dx, hipY);
+        ctx.stroke();
+      }
+    } else if (style === 'diagonal_sash') {
+      ctx.fillStyle = kitCfg.secondaryHex;
+      ctx.globalAlpha = 0.58;
+      ctx.beginPath();
+      ctx.moveTo(sL + 4, shoulderY + 8);
+      ctx.lineTo(sL + 22, shoulderY + 2);
+      ctx.lineTo(hR - 2, hipY - 4);
+      ctx.lineTo(hR - 20, hipY);
+      ctx.closePath();
+      ctx.fill();
+    } else if (style === 'color_block_split') {
+      ctx.fillStyle = kitCfg.secondaryHex;
+      ctx.globalAlpha = 0.42;
+      ctx.fillRect(0, shoulderY - 4, w * 0.6, h + 12);
+    } else if (style === 'solar_gradient') {
+      const sg = ctx.createLinearGradient(0, pecY, 0, hipY);
+      sg.addColorStop(0, 'rgba(255,255,255,0)');
+      sg.addColorStop(0.5, kitCfg.accentHex);
+      sg.addColorStop(1, kitCfg.secondaryHex);
+      ctx.fillStyle = sg;
+      ctx.globalAlpha = 0.34;
+      ctx.fillRect(sL, pecY, w, hipY - pecY + 8);
+    } else if (style === 'apex_chevron') {
+      ctx.strokeStyle = kitCfg.secondaryHex;
+      ctx.lineWidth = 3.2;
+      ctx.globalAlpha = 0.78;
+      for (let i = 0; i < 3; i++) {
+        const y0 = pecY + 4 + i * 16;
+        ctx.beginPath();
+        ctx.moveTo(sL + 6 + i * 2, y0);
+        ctx.lineTo(0, y0 + 16);
+        ctx.lineTo(sR - 6 - i * 2, y0);
+        ctx.stroke();
+      }
+    } else if (style === 'hex_mesh' && lod !== 'LOW') {
+      ctx.strokeStyle = kitCfg.accentHex;
+      ctx.lineWidth = 1.1;
+      ctx.globalAlpha = 0.52;
+      const drawHex = (hx: number, hy: number) => {
+        ctx.beginPath();
+        ctx.moveTo(hx, hy - 8);
+        ctx.lineTo(hx + 8, hy - 3);
+        ctx.lineTo(hx + 8, hy + 5);
+        ctx.lineTo(hx, hy + 10);
+        ctx.lineTo(hx - 8, hy + 5);
+        ctx.lineTo(hx - 8, hy - 3);
+        ctx.closePath();
+        ctx.stroke();
+      };
+      drawHex(-18, pecY + 14);
+      drawHex(0, pecY + 14);
+      drawHex(18, pecY + 14);
+      drawHex(-9, pecY + 30);
+      drawHex(9, pecY + 30);
+    } else if (style === 'asymmetric_blaze') {
+      ctx.fillStyle = kitCfg.secondaryHex;
+      ctx.globalAlpha = 0.6;
+      ctx.beginPath();
+      ctx.moveTo(sR - 18, shoulderY + 2);
+      ctx.lineTo(sR + 2, shoulderY + 12);
+      ctx.lineTo(hR - 2, hipY - 2);
+      ctx.lineTo(2, waistY + 12);
+      ctx.closePath();
+      ctx.fill();
+    } else if (style === 'tribal_armor') {
+      ctx.fillStyle = kitCfg.secondaryHex;
+      ctx.globalAlpha = 0.48;
+      ctx.beginPath();
+      ctx.moveTo(sL + 4, shoulderY + 12);
+      ctx.lineTo(0, pecY + 12);
+      ctx.lineTo(sR - 4, shoulderY + 12);
+      ctx.lineTo(0, pecY + 24);
+      ctx.closePath();
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(sL + 10, pecY + 18);
+      ctx.lineTo(0, waistY + 4);
+      ctx.lineTo(sR - 10, pecY + 18);
+      ctx.lineTo(0, waistY + 14);
+      ctx.closePath();
+      ctx.fill();
+    } else if (style === 'horizon_sunrise') {
+      ctx.globalAlpha = 0.92;
+      ctx.fillStyle = '#F5B041';
+      ctx.fillRect(sL + 2, waistY - 12, w - 4, 6);
+      ctx.fillStyle = '#D9822B';
+      ctx.fillRect(sL + 4, waistY - 4, w - 8, 4);
+      ctx.globalAlpha = 0.42;
+      ctx.beginPath();
+      ctx.arc(0, waistY - 12, 20, Math.PI, Math.PI * 2);
+      ctx.fill();
+    } else if (style === 'dragon') {
+      ctx.strokeStyle = '#E85D3F';
+      ctx.lineWidth = 5;
+      ctx.lineCap = 'round';
+      ctx.globalAlpha = 0.8;
+      ctx.beginPath();
+      ctx.moveTo(sL + 6, hipY - 6);
+      ctx.bezierCurveTo(sL + 20, waistY - 4, -18, pecY + 18, 10, pecY + 8);
+      ctx.bezierCurveTo(sR - 14, pecY - 2, sR - 8, shoulderY + 14, 2, shoulderY + 8);
+      ctx.stroke();
+      ctx.strokeStyle = '#F5B041';
+      ctx.lineWidth = 2;
+      ctx.globalAlpha = 0.92;
+      ctx.stroke();
+    } else if (style === 'elemental_ember') {
+      ctx.strokeStyle = '#E85D3F';
+      ctx.lineWidth = 2.8;
+      ctx.globalAlpha = 0.86;
+      ctx.beginPath();
+      ctx.moveTo(-24, hipY - 2);
+      ctx.quadraticCurveTo(-10, waistY - 16, -2, pecY + 18);
+      ctx.moveTo(24, hipY - 2);
+      ctx.quadraticCurveTo(10, waistY - 16, 2, pecY + 18);
+      ctx.stroke();
+    } else if (style === 'storm_vortex') {
+      ctx.strokeStyle = '#8B5CF6';
+      ctx.lineWidth = 3.4;
+      ctx.setLineDash([7, 4]);
+      ctx.globalAlpha = 0.86;
+      ctx.beginPath();
+      ctx.ellipse(0, pecY + 24, 22, 14, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    } else if (style === 'champion_gold_trim') {
+      ctx.strokeStyle = '#F5B041';
+      ctx.lineWidth = 2.8;
+      ctx.globalAlpha = 0.95;
+      ctx.beginPath();
+      ctx.moveTo(sL + 5, shoulderY + 6);
+      ctx.lineTo(hL + 4, hipY - 4);
+      ctx.moveTo(sR - 5, shoulderY + 6);
+      ctx.lineTo(hR - 4, hipY - 4);
+      ctx.stroke();
+    } else if (style === 'dynasty_legend') {
+      ctx.strokeStyle = '#F5B041';
+      ctx.lineWidth = 3.2;
+      ctx.globalAlpha = 0.94;
+      ctx.beginPath();
+      ctx.moveTo(sL + 4, shoulderY + 8);
+      ctx.lineTo(0, waistY + 12);
+      ctx.lineTo(sR - 4, shoulderY + 8);
+      ctx.stroke();
+      ctx.fillStyle = '#F5B041';
+      ctx.beginPath();
+      ctx.moveTo(-10, shoulderY + 18);
+      ctx.lineTo(0, shoulderY + 8);
+      ctx.lineTo(10, shoulderY + 18);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+
+  // 7 Fabric Material Finish Overlays
+  if (lod !== 'LOW') {
+    const mat = kitCfg.materialId;
+    ctx.globalAlpha = 1;
+    if (mat === 'micro_perforated') {
+      ctx.fillStyle = 'rgba(255,255,255,0.16)';
+      for (let dx = -18; dx <= 18; dx += 9) {
+        for (let dy = 0; dy <= 24; dy += 12) {
+          ctx.beginPath();
+          ctx.arc(dx, pecY + 10 + dy, 1.0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    } else if (mat === 'satin_sheen') {
+      ctx.fillStyle = 'rgba(255,255,255,0.18)';
+      ctx.beginPath();
+      ctx.moveTo(sL + 4, shoulderY + 6);
+      ctx.lineTo(-4, hipY - 6);
+      ctx.lineTo(10, hipY - 6);
+      ctx.lineTo(sL + 24, shoulderY + 2);
+      ctx.closePath();
+      ctx.fill();
+    } else if (mat === 'jacquard_weave') {
+      ctx.strokeStyle = 'rgba(255,255,255,0.16)';
+      ctx.lineWidth = 1.0;
+      ctx.beginPath();
+      ctx.moveTo(-22, pecY + 8);
+      ctx.lineTo(0, pecY + 26);
+      ctx.lineTo(22, pecY + 8);
+      ctx.moveTo(-22, pecY + 26);
+      ctx.lineTo(0, pecY + 44);
+      ctx.lineTo(22, pecY + 26);
+      ctx.stroke();
+    } else if (mat === 'ribbed') {
+      ctx.strokeStyle = 'rgba(255,255,255,0.14)';
+      ctx.lineWidth = 0.9;
+      for (let dx = -24; dx <= 24; dx += 6) {
+        ctx.beginPath();
+        ctx.moveTo(dx, shoulderY + 4);
+        ctx.lineTo(dx, hipY - 4);
+        ctx.stroke();
+      }
+    } else if (mat === 'carbon_weave') {
+      ctx.strokeStyle = 'rgba(248,246,240,0.13)';
+      ctx.lineWidth = 0.9;
+      for (let dx = -20; dx <= 16; dx += 12) {
+        ctx.beginPath();
+        ctx.moveTo(dx, shoulderY + 4);
+        ctx.lineTo(dx + 18, hipY - 4);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(dx + 12, shoulderY + 4);
+        ctx.lineTo(dx - 6, hipY - 4);
+        ctx.stroke();
+      }
+    } else if (mat === 'metallic_gold_foil') {
+      ctx.fillStyle = 'rgba(245,176,65,0.28)';
+      ctx.beginPath();
+      ctx.moveTo(sL + 4, shoulderY + 6);
+      ctx.lineTo(14, hipY - 6);
+      ctx.lineTo(28, hipY - 6);
+      ctx.lineTo(sL + 22, shoulderY + 2);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+
+  ctx.restore();
 }
 
 /**
@@ -553,13 +872,18 @@ export function drawCricketAthleteOnCanvas(
 ): void {
   const player = opts.player;
   const isMeme = Boolean(player?.isMemePlayer);
-  const skinKey: PlayerSkinTone = player?.skinTone ?? 'medium_tan';
-  const buildKey: PlayerBodyBuild = player?.bodyBuild ?? 'athletic';
+  const profile = resolveCharacterProfile(player);
+  const lod = resolveAthleteLodTier(scale, opts.forceHighLod);
+  const skinKey: PlayerSkinTone = profile.skinTone;
   const skin = SKIN_PALETTES[skinKey] ?? SKIN_PALETTES.medium_tan;
-  const build = BUILD_METRICS[buildKey] ?? BUILD_METRICS.athletic;
+  const build = profile.metrics;
+  const face = profile.face;
+  const activeKitCfg = opts.isUmpire ? null : opts.customJerseyKit ?? null;
 
   let kit = resolveAthleteKit(player, opts.teamCode);
-  if (!isMeme && !opts.teamCode && !player?.previousTeam && opts.fallbackColor) {
+  if (activeKitCfg) {
+    kit = applyJerseyKitConfigToResolvedKit(kit, activeKitCfg);
+  } else if (!isMeme && !opts.teamCode && !player?.previousTeam && opts.fallbackColor) {
     const fc = opts.fallbackColor;
     kit = {
       ...kit,
@@ -604,7 +928,8 @@ export function drawCricketAthleteOnCanvas(
       opts.pose === 'wk_crouch');
 
   // Scale factor mapping 220x340 athlete rig units into stadium canvas units (~34px tall at scale=1)
-  const s = scale * 0.118;
+  // multiplied by each player's unique parametric heightScale so stature differs realistically!
+  const s = scale * 0.118 * (opts.isUmpire ? 1 : build.heightScale);
   const shoulderW = build.shoulderHalf;
   const waistW = build.waistHalf;
   const hipW = build.hipHalf;
@@ -618,28 +943,82 @@ export function drawCricketAthleteOnCanvas(
     opts.pose === 'bat_loft';
 
   const strideSin = opts.stridePhase ? Math.sin(opts.stridePhase) : 0;
-  const strideAmt = isSprint ? strideSin * 28 : strideSin * 16;
-  const bodyDrop = isCrouch ? 46 : opts.pose === 'bat_drive' ? 14 : opts.pose === 'bat_loft' ? 8 : 0;
+  const strideCos = opts.stridePhase ? Math.cos(opts.stridePhase) : 0;
+  const bobSin = opts.idleBobPhase !== undefined ? Math.sin(opts.idleBobPhase) : 0;
+  const isSpinBowler = opts.bowlingAction === 'SPIN';
+  const swingP = opts.swingProgress ?? 0;
+
+  // Fluid knee pump & athletic weight shift
+  const strideAmt = isSprint
+    ? strideSin * (isSpinBowler ? 20 : 34)
+    : strideSin * 18;
+  const kneeLiftL = isSprint ? Math.max(0, strideCos) * 16 : 0;
+  const kneeLiftR = isSprint ? Math.max(0, -strideCos) * 16 : 0;
+
+  // Living breathing / ready-stance crouch bounce (no static statues!)
+  const readyBounce =
+    !isSprint && !opts.diving && opts.pose !== 'bat_drive' && opts.pose !== 'bat_loft'
+      ? Math.abs(bobSin) * (isCrouch ? 5.5 : 4.2)
+      : 0;
+
+  // Batting dynamic weight shift during backlift -> stride -> follow-through
+  const batWeightShiftX = isBatting
+    ? opts.pose === 'bat_stance'
+      ? bobSin * 3.5
+      : opts.shotType === 'LOFT'
+        ? (swingP - 0.35) * 14
+        : opts.shotType === 'DEFENSIVE'
+          ? swingP * 6
+          : swingP * 11
+    : 0;
+
+  const bodyDrop =
+    opts.diving
+      ? 92
+      : isCrouch
+        ? 48 + readyBounce
+        : opts.pose === 'bat_drive'
+          ? 16 + swingP * 6
+          : opts.pose === 'bat_loft'
+            ? 10 - Math.sin(swingP * Math.PI) * 8
+            : opts.pose === 'bowl_release'
+              ? (isSpinBowler ? 10 : 18)
+              : isSprint
+                ? Math.abs(strideSin) * 8
+                : readyBounce;
+
+  const diveDir = opts.diveSide ?? 1;
   const leanAngle =
     opts.diving
-      ? 0.68
-      : opts.pose === 'bat_drive'
-        ? 0.12
-        : opts.pose === 'bat_loft'
-          ? -0.09
-          : opts.pose === 'bowl_release'
-            ? 0.15
-            : isSprint
-              ? 0.08
-              : 0;
+      ? diveDir * 1.18
+      : opts.throwing
+        ? -0.22
+        : opts.pose === 'bat_drive'
+          ? 0.14 + swingP * 0.08
+          : opts.pose === 'bat_loft'
+            ? -0.10 - swingP * 0.10
+            : opts.pose === 'bowl_release'
+              ? (isSpinBowler ? 0.10 : 0.22)
+              : isSprint
+                ? (isSpinBowler ? 0.05 : 0.12)
+                : bobSin * 0.025;
 
   ctx.save();
-  ctx.translate(x, y);
+  ctx.translate(x + batWeightShiftX * s, y);
 
-  // Ground contact shadow (directional from top-left spotlight)
-  ctx.fillStyle = 'rgba(2, 6, 16, 0.48)';
+  // Dynamic ground contact shadow (stretches horizontally during dives, shifts with spotlight)
+  const shadowRx = opts.diving ? (hipW + 86) * s : (hipW + 32) * s;
+  const shadowRy = opts.diving ? 10 * s : 14 * s;
+  const shadowShiftX = opts.diving ? diveDir * 24 * s : 4 * s;
+  ctx.fillStyle = 'rgba(2, 6, 16, 0.46)';
   ctx.beginPath();
-  ctx.ellipse(3 * s, 3 * s, (hipW + 30) * s, 14 * s, 0, 0, Math.PI * 2);
+  ctx.ellipse(shadowShiftX, 3 * s, shadowRx, shadowRy, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Subtle rim shadow anchor right under cleats
+  ctx.fillStyle = 'rgba(2, 6, 16, 0.28)';
+  ctx.beginPath();
+  ctx.ellipse(0, 1.5 * s, (hipW + 18) * s, 6.5 * s, 0, 0, Math.PI * 2);
   ctx.fill();
 
   ctx.rotate(leanAngle);
@@ -652,26 +1031,86 @@ export function drawCricketAthleteOnCanvas(
   const kneeY = -64 + bodyDrop * 0.45;
   const soleY = 0;
 
+  // ==================== SIGNATURE MARQUEE CAPE (BEHIND TORSO & LEGS) ====================
+  if (!opts.isUmpire && profile.cape.style !== 'none') {
+    const capeLen = 158 * profile.cape.lengthRatio;
+    const capeSway = isSprint
+      ? -strideSin * 20 - 10
+      : opts.pose === 'bat_drive' || opts.pose === 'bat_loft'
+        ? -swingP * 26 - 6
+        : bobSin * 6;
+    const capeFlare = isSprint ? 24 : 14;
+    const capeGrad = ctx.createLinearGradient(-shoulderW, shoulderY, shoulderW, shoulderY + capeLen);
+    capeGrad.addColorStop(0, profile.cape.primaryHex);
+    capeGrad.addColorStop(0.7, adjustHex(profile.cape.primaryHex, -22));
+    capeGrad.addColorStop(1, adjustHex(profile.cape.primaryHex, -38));
+
+    ctx.save();
+    ctx.fillStyle = capeGrad;
+    ctx.strokeStyle = profile.cape.trimHex;
+    ctx.lineWidth = lod === 'LOW' ? 2.4 : 3.2;
+    ctx.beginPath();
+    ctx.moveTo(-shoulderW * 0.92, shoulderY + 4);
+    ctx.quadraticCurveTo(
+      -shoulderW - capeFlare * 0.6 + capeSway * 0.5,
+      shoulderY + capeLen * 0.55,
+      -shoulderW - capeFlare + capeSway,
+      shoulderY + capeLen,
+    );
+    ctx.quadraticCurveTo(
+      capeSway * 0.9,
+      shoulderY + capeLen + (isSprint ? 10 : 6),
+      shoulderW + capeFlare + capeSway,
+      shoulderY + capeLen - (isSprint ? 6 : 0),
+    );
+    ctx.quadraticCurveTo(
+      shoulderW + capeFlare * 0.6 + capeSway * 0.5,
+      shoulderY + capeLen * 0.55,
+      shoulderW * 0.92,
+      shoulderY + 4,
+    );
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Long hair silhouette behind shoulders (back layer for front view)
+  if (!opts.isUmpire && !wearsHelmet && profile.hairStyle === 'long_hair') {
+    ctx.fillStyle = profile.hairColor;
+    ctx.beginPath();
+    ctx.roundRect(-build.headHalfW - 4, headY - 8, (build.headHalfW + 4) * 2, 54, 10);
+    ctx.fill();
+  }
+
   // ==================== LEGS, TROUSERS & PADS ====================
-  const leftFootX = -hipW * 0.68 - strideAmt * 0.65;
-  const rightFootX = hipW * 0.68 + strideAmt * 0.65;
-  const leftKneeX = -hipW * 0.72 - (isCrouch ? 16 : strideAmt * 0.25);
-  const rightKneeX = hipW * 0.72 + (isCrouch ? 16 : strideAmt * 0.25);
+  const batStrideSpread =
+    opts.pose === 'bat_drive'
+      ? 14 + swingP * 18
+      : opts.pose === 'bat_loft'
+        ? 12 + swingP * 14
+        : 0;
+  const leftFootX = -hipW * 0.68 - strideAmt * 0.68 - batStrideSpread * 0.55;
+  const rightFootX = hipW * 0.68 + strideAmt * 0.68 + batStrideSpread * 0.45;
+  const leftKneeX = -hipW * 0.72 - (isCrouch ? 18 : strideAmt * 0.3 + batStrideSpread * 0.35);
+  const rightKneeX = hipW * 0.72 + (isCrouch ? 18 : strideAmt * 0.3 + batStrideSpread * 0.25);
 
   const trGrad = ctx.createLinearGradient(-hipW, hipY, hipW, soleY);
   trGrad.addColorStop(0, kit.trouserLight);
   trGrad.addColorStop(0.5, kit.trouser);
   trGrad.addColorStop(1, kit.trouserDark);
 
-  const drawLeg = (hipX: number, kX: number, fX: number) => {
+  const drawLeg = (hipX: number, kX: number, fX: number, liftY = 0) => {
+    const legKneeY = kneeY - liftY * 0.65;
+    const legFootY = soleY - 12 - liftY;
     ctx.strokeStyle = trGrad;
     ctx.lineWidth = legW * 2;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     ctx.beginPath();
     ctx.moveTo(hipX, hipY);
-    ctx.lineTo(kX, kneeY);
-    ctx.lineTo(fX, soleY - 12);
+    ctx.lineTo(kX, legKneeY);
+    ctx.lineTo(fX, legFootY);
     ctx.stroke();
 
     // Side team stripe
@@ -722,8 +1161,8 @@ export function drawCricketAthleteOnCanvas(
     ctx.fill();
   };
 
-  drawLeg(-hipW * 0.56, leftKneeX, leftFootX);
-  drawLeg(hipW * 0.56, rightKneeX, rightFootX);
+  drawLeg(-hipW * 0.56, leftKneeX, leftFootX, kneeLiftL);
+  drawLeg(hipW * 0.56, rightKneeX, rightFootX, kneeLiftR);
 
   // ==================== SCULPTED TORSO & JERSEY ====================
   const jerseyGrad = ctx.createLinearGradient(-shoulderW, shoulderY, shoulderW, hipY);
@@ -747,36 +1186,125 @@ export function drawCricketAthleteOnCanvas(
   ctx.fill();
   ctx.stroke();
 
-  // Subtle fabric chest chevron & side panel
-  ctx.fillStyle = kit.secondary;
-  ctx.globalAlpha = kit.isMemeKit ? 0.92 : 0.84;
-  ctx.beginPath();
-  ctx.moveTo(-shoulderW + 4, shoulderY + 14);
-  ctx.lineTo(-waistW + 7, waistY);
-  ctx.lineTo(-waistW + 1, waistY + 2);
-  ctx.lineTo(-shoulderW + 1, shoulderY + 11);
-  ctx.closePath();
-  ctx.fill();
-  ctx.beginPath();
-  ctx.moveTo(shoulderW - 4, shoulderY + 14);
-  ctx.lineTo(waistW - 7, waistY);
-  ctx.lineTo(waistW - 1, waistY + 2);
-  ctx.lineTo(shoulderW - 1, shoulderY + 11);
-  ctx.closePath();
-  ctx.fill();
-  ctx.globalAlpha = 1;
+  // Full 15-style Jersey Studio Pattern & 7 Material Finishes synchronized on Match Field
+  if (activeKitCfg) {
+    drawCanvasJerseyPatternAndFinish(
+      ctx,
+      activeKitCfg,
+      -shoulderW,
+      shoulderW,
+      -hipW,
+      hipW,
+      shoulderY,
+      shoulderY + 26,
+      waistY,
+      hipY,
+      lod,
+    );
+  } else {
+    // Subtle fabric chest chevron & side panel (standard franchised kits)
+    ctx.fillStyle = kit.secondary;
+    ctx.globalAlpha = kit.isMemeKit ? 0.92 : 0.84;
+    ctx.beginPath();
+    ctx.moveTo(-shoulderW + 4, shoulderY + 14);
+    ctx.lineTo(-waistW + 7, waistY);
+    ctx.lineTo(-waistW + 1, waistY + 2);
+    ctx.lineTo(-shoulderW + 1, shoulderY + 11);
+    ctx.closePath();
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(shoulderW - 4, shoulderY + 14);
+    ctx.lineTo(waistW - 7, waistY);
+    ctx.lineTo(waistW - 1, waistY + 2);
+    ctx.lineTo(shoulderW - 1, shoulderY + 11);
+    ctx.closePath();
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  }
 
-  // V-Neck collar
-  ctx.fillStyle = kit.collar;
+  // Muscular pectoral/deltoid contour shading driven by player's parametric muscleDefinition
+  if (lod !== 'LOW' && !opts.isUmpire && build.muscleDefinition > 0.5) {
+    const mAlpha = (build.muscleDefinition - 0.42) * 0.34;
+    ctx.strokeStyle = `rgba(0,0,0,${mAlpha.toFixed(3)})`;
+    ctx.lineWidth = 2.0;
+    ctx.beginPath();
+    ctx.moveTo(-shoulderW * 0.62, shoulderY + 28);
+    ctx.quadraticCurveTo(-shoulderW * 0.25, shoulderY + 40, -3, shoulderY + 34);
+    ctx.moveTo(shoulderW * 0.62, shoulderY + 28);
+    ctx.quadraticCurveTo(shoulderW * 0.25, shoulderY + 40, 3, shoulderY + 34);
+    ctx.stroke();
+  }
+
+  // Fabric seam highlight & natural top-left stadium rim lighting across jersey
+  const fabricSheen = ctx.createLinearGradient(-shoulderW, shoulderY, shoulderW, waistY);
+  fabricSheen.addColorStop(0, 'rgba(255, 255, 255, 0.22)');
+  fabricSheen.addColorStop(0.32, 'rgba(255, 255, 255, 0.03)');
+  fabricSheen.addColorStop(0.75, 'rgba(0, 0, 0, 0.06)');
+  fabricSheen.addColorStop(1, 'rgba(0, 0, 0, 0.22)');
+  ctx.fillStyle = fabricSheen;
   ctx.beginPath();
-  ctx.moveTo(-build.neckHalf - 5, shoulderY - 9);
-  ctx.lineTo(0, shoulderY + 16);
-  ctx.lineTo(build.neckHalf + 5, shoulderY - 9);
-  ctx.lineTo(0, shoulderY + 2);
+  ctx.moveTo(-shoulderW + 2, shoulderY + 10);
+  ctx.lineTo(shoulderW - 2, shoulderY + 10);
+  ctx.lineTo(waistW, waistY);
+  ctx.lineTo(-waistW, waistY);
   ctx.closePath();
   ctx.fill();
 
-  // Bold Chest Wordmark (Custom Tribute Team Name + INDIAN ARMY • NAVY badge, MEME LORDS, or Franchise Code)
+  // Subtle horizontal torso fold crease line for athletic cloth depth
+  ctx.strokeStyle = 'rgba(0, 0, 0, 0.14)';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(-waistW * 0.72, waistY - 12);
+  ctx.quadraticCurveTo(0, waistY - 5, waistW * 0.72, waistY - 12);
+  ctx.stroke();
+
+  // Collar (synced to JerseyKitConfig collarId when available)
+  ctx.fillStyle = activeKitCfg ? activeKitCfg.accentHex : kit.collar;
+  if (activeKitCfg && activeKitCfg.collarId === 'mandarin_band') {
+    ctx.beginPath();
+    ctx.roundRect(-build.neckHalf - 4, shoulderY - 10, (build.neckHalf + 4) * 2, 7, 3);
+    ctx.fill();
+  } else if (activeKitCfg && activeKitCfg.collarId === 'folded_polo') {
+    ctx.beginPath();
+    ctx.roundRect(-build.neckHalf - 5, shoulderY - 11, (build.neckHalf + 5) * 2, 11, 2);
+    ctx.fill();
+  } else {
+    ctx.beginPath();
+    ctx.moveTo(-build.neckHalf - 5, shoulderY - 9);
+    ctx.lineTo(0, shoulderY + 16);
+    ctx.lineTo(build.neckHalf + 5, shoulderY - 9);
+    ctx.lineTo(0, shoulderY + 2);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // Cape Shoulder Clasp & Signature Gold Chain (front view)
+  if (!isBackView && !opts.isUmpire) {
+    if (profile.cape.style !== 'none') {
+      ctx.fillStyle = profile.cape.claspHex;
+      ctx.beginPath();
+      ctx.arc(-shoulderW * 0.56, shoulderY + 6, 4.2, 0, Math.PI * 2);
+      ctx.arc(shoulderW * 0.56, shoulderY + 6, 4.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    if (profile.hasGoldChain && lod !== 'LOW') {
+      ctx.strokeStyle = '#F5B041';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(-build.neckHalf - 1, shoulderY - 4);
+      ctx.quadraticCurveTo(0, shoulderY + 24, build.neckHalf + 1, shoulderY - 4);
+      ctx.stroke();
+      ctx.fillStyle = '#FBE497';
+      ctx.beginPath();
+      ctx.arc(0, shoulderY + 14, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  const activeFont =
+    JERSEY_FONTS.find((f) => f.id === activeKitCfg?.fontId) ?? JERSEY_FONTS[0];
+
+  // Bold Chest Wordmark (FRONT) or Font-Synced Back Name & Jersey Number (BACK)
   if (!isBackView) {
     if (kit.isCustomTribute) {
       const displayName = (kit.customTeamName || kit.chestLabel || kit.code).toUpperCase();
@@ -786,34 +1314,37 @@ export function drawCricketAthleteOnCanvas(
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(displayName, 0, shoulderY + 34, build.chestHalf * 1.62);
-      // Small crisp tribute badge beneath custom team name
       const badgeText = kit.tributeBadge || INDIAN_ARMY_NAVY_TRIBUTE_BADGE;
       ctx.fillStyle = '#FBE497';
       ctx.font = '800 4.6px "JetBrains Mono", monospace';
       ctx.fillText(badgeText, 0, shoulderY + 45, build.chestHalf * 1.66);
-    } else {
+    } else if (lod !== 'LOW' || kit.isMemeKit) {
       ctx.fillStyle = kit.chestText;
       ctx.font = kit.isMemeKit
         ? '900 10.5px "Space Grotesk", sans-serif'
-        : '800 13px "Space Grotesk", sans-serif';
+        : `${activeFont.italic ? 'italic ' : ''}800 13px ${activeFont.cssFamily}`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(kit.chestLabel, 0, shoulderY + 38);
     }
   } else {
-    // Jersey back number glint for bowlers/back-view athletes
-    ctx.fillStyle = kit.isMemeKit || kit.isCustomTribute ? '#F5D26A' : 'rgba(255,255,255,0.85)';
-    ctx.font = '800 18px "JetBrains Mono", monospace';
+    // Synchronized back jersey number + name using player's exact jerseyNumberLabel & studio font
+    const useGold = Boolean(activeKitCfg?.prestigeGoldFoil) || kit.isMemeKit || kit.isCustomTribute;
+    ctx.fillStyle = useGold ? '#F5B041' : 'rgba(255,255,255,0.92)';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    const num = (stableAthleteHash(player?.id ?? player?.name ?? '7') % 99) + 1;
-    ctx.fillText(String(num), 0, shoulderY + 42);
+    if (lod === 'HIGH') {
+      ctx.font = `${activeFont.italic ? 'italic ' : ''}800 8.5px ${activeFont.cssFamily}`;
+      ctx.fillText(profile.displayBackName, 0, shoulderY + 23, build.chestHalf * 1.5);
+    }
+    ctx.font = `${activeFont.italic ? 'italic ' : ''}900 ${lod === 'LOW' ? 20 : 22}px ${activeFont.cssFamily}`;
+    ctx.fillText(profile.jerseyNumberLabel, 0, shoulderY + 44);
   }
 
   // Belt & Metallic Buckle
   ctx.fillStyle = kit.isMemeKit ? '#1E222A' : '#0F131C';
   ctx.fillRect(-hipW, hipY - 4, hipW * 2, 7);
-  ctx.fillStyle = kit.isMemeKit ? '#F5D26A' : '#D4AF37';
+  ctx.fillStyle = kit.isMemeKit || activeKitCfg?.prestigeGoldFoil ? '#F5D26A' : '#D4AF37';
   ctx.fillRect(-6, hipY - 5, 12, 9);
 
   // ==================== ARMS, GLOVES & PROPS ====================
@@ -920,13 +1451,27 @@ export function drawCricketAthleteOnCanvas(
     ctx.arc(shoulderW + 18, shoulderY + 54, 12.5, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
+  } else if (opts.throwing) {
+    // Realistic overarm fielder throwing follow-through
+    drawLimb(-shoulderW, shoulderY + 10, -shoulderW - 24, shoulderY + 34, build.bicepR * 0.84, true);
+    drawLimb(-shoulderW - 24, shoulderY + 34, -shoulderW - 36, shoulderY + 58, build.forearmR * 0.84, false);
+    drawLimb(shoulderW, shoulderY + 10, shoulderW + 22, shoulderY - 34, build.bicepR * 0.86, true);
+    drawLimb(shoulderW + 22, shoulderY - 34, shoulderW + 30, shoulderY - 76, build.forearmR * 0.84, false);
+  } else if (opts.diving) {
+    // Full-stretch diving boundary save arms
+    const reachDir = diveDir;
+    drawLimb(-shoulderW, shoulderY + 10, reachDir * (shoulderW + 26), shoulderY - 32, build.bicepR * 0.84, true);
+    drawLimb(reachDir * (shoulderW + 26), shoulderY - 32, reachDir * (shoulderW + 46), shoulderY - 62, build.forearmR * 0.82, false);
+    drawLimb(shoulderW, shoulderY + 10, reachDir * (shoulderW + 32), shoulderY - 22, build.bicepR * 0.84, true);
+    drawLimb(reachDir * (shoulderW + 32), shoulderY - 22, reachDir * (shoulderW + 52), shoulderY - 50, build.forearmR * 0.82, false);
   } else {
-    // Ready / sprinting fielders
-    const armSwing = isSprint ? strideSin * 24 : 0;
-    drawLimb(-shoulderW, shoulderY + 10, -shoulderW - 16, shoulderY + 48 - armSwing, build.bicepR * 0.82, true);
-    drawLimb(-shoulderW - 16, shoulderY + 48 - armSwing, -shoulderW - 14, shoulderY + 80 - armSwing, build.forearmR * 0.82, false);
-    drawLimb(shoulderW, shoulderY + 10, shoulderW + 16, shoulderY + 48 + armSwing, build.bicepR * 0.82, true);
-    drawLimb(shoulderW + 16, shoulderY + 48 + armSwing, shoulderW + 14, shoulderY + 80 + armSwing, build.forearmR * 0.82, false);
+    // Alert ready bounce or high-tempo sprinting fielders
+    const armSwing = isSprint ? strideSin * 28 : bobSin * 5;
+    const readySpread = isSprint ? 16 : 22;
+    drawLimb(-shoulderW, shoulderY + 10, -shoulderW - readySpread, shoulderY + 46 - armSwing, build.bicepR * 0.82, true);
+    drawLimb(-shoulderW - readySpread, shoulderY + 46 - armSwing, -shoulderW - readySpread + 2, shoulderY + 78 - armSwing, build.forearmR * 0.82, false);
+    drawLimb(shoulderW, shoulderY + 10, shoulderW + readySpread, shoulderY + 46 + armSwing, build.bicepR * 0.82, true);
+    drawLimb(shoulderW + readySpread, shoulderY + 46 + armSwing, shoulderW + readySpread - 2, shoulderY + 78 + armSwing, build.forearmR * 0.82, false);
   }
 
   // ==================== NECK, HEAD & HELMET ====================
@@ -975,7 +1520,9 @@ export function drawCricketAthleteOnCanvas(
       ctx.stroke();
     }
   } else {
-    // Realistic Athlete Head with Directional Shading
+    // Parametric Athlete Head with unique jawline, cheekbones, brow ridge, hair, beard & specs
+    const jawW = build.headHalfW * face.jawWidthRatio;
+    const jawSq = face.jawSquareness;
     const headGrad = ctx.createRadialGradient(-5, headY - 7, 2, 0, headY, build.headHalfH + 4);
     headGrad.addColorStop(0, skin.highlight);
     headGrad.addColorStop(0.45, skin.lit);
@@ -983,25 +1530,164 @@ export function drawCricketAthleteOnCanvas(
     headGrad.addColorStop(1, skin.shadow);
     ctx.fillStyle = headGrad;
     ctx.beginPath();
-    ctx.ellipse(0, headY, build.headHalfW, build.headHalfH, 0, 0, Math.PI * 2);
+    ctx.moveTo(-build.headHalfW, headY - 4);
+    ctx.bezierCurveTo(
+      -build.headHalfW,
+      headY - build.headHalfH - 2,
+      build.headHalfW,
+      headY - build.headHalfH - 2,
+      build.headHalfW,
+      headY - 4,
+    );
+    ctx.lineTo(jawW, headY + 8);
+    ctx.bezierCurveTo(
+      jawW,
+      headY + 14 + jawSq * 6,
+      jawW * (0.35 + jawSq * 0.35),
+      headY + build.headHalfH + 1,
+      0,
+      headY + build.headHalfH + 2,
+    );
+    ctx.bezierCurveTo(
+      -jawW * (0.35 + jawSq * 0.35),
+      headY + build.headHalfH + 1,
+      -jawW,
+      headY + 14 + jawSq * 6,
+      -jawW,
+      headY + 8,
+    );
+    ctx.closePath();
     ctx.fill();
 
-    // Athletic hair crown / back fade
-    ctx.fillStyle = '#181414';
-    ctx.beginPath();
-    ctx.ellipse(0, headY - (isBackView ? 4 : 9), build.headHalfW + 1, isBackView ? build.headHalfH - 1 : 12, 0, Math.PI, Math.PI * 2);
-    ctx.fill();
-
+    // Distinct hairstyles (7 styles: short_crop, fade_pomp, slick_back, curly_volume, buzz, long_hair, man_bun)
+    ctx.fillStyle = profile.hairColor;
     if (isBackView) {
       ctx.beginPath();
-      ctx.roundRect(-build.headHalfW, headY - 6, build.headHalfW * 2, 16, 4);
+      ctx.ellipse(0, headY - 4, build.headHalfW + 1, build.headHalfH - 1, 0, Math.PI, Math.PI * 2);
       ctx.fill();
-    } else if (opts.pose === 'field_ready' || opts.pose === 'field_sprint') {
-      // Subtle team cap visor for outfielders
-      ctx.fillStyle = kit.helmetShell;
       ctx.beginPath();
-      ctx.ellipse(0, headY - 11, build.headHalfW + 2, 7.5, 0, Math.PI, Math.PI * 2);
+      ctx.roundRect(-build.headHalfW, headY - 6, build.headHalfW * 2, profile.hairStyle === 'long_hair' ? 38 : 16, 4);
       ctx.fill();
+      if (profile.hairStyle === 'man_bun') {
+        ctx.beginPath();
+        ctx.arc(0, headY - 4, 7.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else {
+      const hs = profile.hairStyle;
+      if (hs === 'buzz') {
+        ctx.beginPath();
+        ctx.ellipse(0, headY - 10, build.headHalfW, 10, 0, Math.PI, Math.PI * 2);
+        ctx.fill();
+      } else if (hs === 'fade_pomp') {
+        ctx.beginPath();
+        ctx.moveTo(-build.headHalfW, headY - 6);
+        ctx.quadraticCurveTo(-build.headHalfW, headY - 26, 2, headY - 28);
+        ctx.quadraticCurveTo(build.headHalfW + 2, headY - 22, build.headHalfW, headY - 6);
+        ctx.closePath();
+        ctx.fill();
+      } else if (hs === 'curly_volume') {
+        for (let i = -3; i <= 3; i++) {
+          ctx.beginPath();
+          ctx.arc(i * (build.headHalfW * 0.28), headY - 15 - (3 - Math.abs(i)) * 2.2, 6.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else if (hs === 'man_bun') {
+        ctx.beginPath();
+        ctx.ellipse(0, headY - 11, build.headHalfW + 0.5, 11, 0, Math.PI, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(0, headY - 23, 6.8, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (hs === 'long_hair') {
+        ctx.beginPath();
+        ctx.ellipse(0, headY - 10, build.headHalfW + 2.5, 12.5, 0, Math.PI, Math.PI * 2);
+        ctx.fill();
+      } else if (hs === 'slick_back') {
+        ctx.beginPath();
+        ctx.ellipse(0, headY - 10, build.headHalfW + 1, 13, 0, Math.PI, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.beginPath();
+        ctx.ellipse(0, headY - 9, build.headHalfW + 1, 12, 0, Math.PI, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Close-up facial bone structure, eyes, beard & signature eyewear (HIGH LOD)
+      if (lod === 'HIGH' && !opts.isUmpire) {
+        // Cheekbone highlight + brow ridge shadow
+        ctx.fillStyle = `rgba(255,255,255,${(face.cheekboneProminence * 0.16).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.ellipse(-6.4, headY + 5.5, 3.0, 1.5, 0, 0, Math.PI * 2);
+        ctx.ellipse(6.4, headY + 5.5, 3.0, 1.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Brow ridge
+        ctx.strokeStyle = profile.hairColor;
+        ctx.lineWidth = 1.4 + face.browRidgeWeight * 1.2;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(-face.eyeSpacing - 3, headY - 1.8);
+        ctx.lineTo(-face.eyeSpacing + 2.6, headY - 1.2);
+        ctx.moveTo(face.eyeSpacing - 2.6, headY - 1.2);
+        ctx.lineTo(face.eyeSpacing + 3, headY - 1.8);
+        ctx.stroke();
+
+        // Eyes or Eyewear
+        if (profile.specsStyle === 'aviator_shades') {
+          ctx.fillStyle = '#0B0B0D';
+          ctx.strokeStyle = '#F5B041';
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.ellipse(-face.eyeSpacing, headY + 2.2, 4.6, 3.0, 0, 0, Math.PI * 2);
+          ctx.ellipse(face.eyeSpacing, headY + 2.2, 4.6, 3.0, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        } else if (profile.specsStyle === 'sport_visor') {
+          ctx.fillStyle = 'rgba(56,189,248,0.85)';
+          ctx.beginPath();
+          ctx.roundRect(-10.5, headY - 0.8, 21, 5.2, 2);
+          ctx.fill();
+        } else {
+          ctx.fillStyle = '#171212';
+          ctx.beginPath();
+          ctx.arc(-face.eyeSpacing, headY + 2.2, 1.5 * face.eyeScale, 0, Math.PI * 2);
+          ctx.arc(face.eyeSpacing, headY + 2.2, 1.5 * face.eyeScale, 0, Math.PI * 2);
+          ctx.fill();
+          if (profile.specsStyle === 'classic_frames') {
+            ctx.strokeStyle = '#F8F6F0';
+            ctx.lineWidth = 1.1;
+            ctx.strokeRect(-face.eyeSpacing - 3.6, headY - 0.4, 7.2, 4.8);
+            ctx.strokeRect(face.eyeSpacing - 3.6, headY - 0.4, 7.2, 4.8);
+          }
+        }
+      }
+
+      // Beard styles (rendered at HIGH and MEDIUM LOD so identity carries across pitch)
+      if (lod !== 'LOW' && !opts.isUmpire && profile.beardStyle !== 'clean') {
+        ctx.fillStyle = profile.hairColor;
+        ctx.globalAlpha = profile.beardStyle === 'stubble' ? 0.34 : 0.72;
+        ctx.beginPath();
+        if (profile.beardStyle === 'goatee') {
+          ctx.ellipse(0, headY + 16, 5.2, 5.8, 0, 0, Math.PI * 2);
+        } else {
+          ctx.moveTo(-jawW + 1, headY + 8);
+          ctx.quadraticCurveTo(0, headY + build.headHalfH + 6, jawW - 1, headY + 8);
+          ctx.lineTo(jawW - 3.5, headY + 10);
+          ctx.quadraticCurveTo(0, headY + 16, -jawW + 3.5, headY + 10);
+          ctx.closePath();
+        }
+        ctx.fill();
+        ctx.globalAlpha = 1;
+      }
+
+      // Subtle team cap visor for outfielders
+      if (opts.pose === 'field_ready' || opts.pose === 'field_sprint') {
+        ctx.fillStyle = kit.helmetShell;
+        ctx.beginPath();
+        ctx.ellipse(0, headY - 12, build.headHalfW + 2.2, 6.8, 0, Math.PI, Math.PI * 2);
+        ctx.fill();
+      }
     }
   }
 

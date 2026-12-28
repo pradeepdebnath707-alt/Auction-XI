@@ -44,12 +44,13 @@ interface JerseyStudioModalProps {
   franchise: Franchise;
   dynasty: CareerDynastyState;
   devMode: boolean;
+  retiredNumbers?: string[];
   onUpdateKit: (
     nextKit: JerseyKitConfig,
     nextTreasuryCr: number,
     chargedCr: number,
     logLabel: string,
-    updatedPlayerNumber?: { playerId: string; jerseyNumber: number },
+    updatedPlayerNumber?: { playerId: string; jerseyNumber: number; jerseyNumberLabel?: string },
   ) => void;
 }
 
@@ -69,6 +70,7 @@ export const JerseyStudioModal: React.FC<JerseyStudioModalProps> = ({
   franchise,
   dynasty,
   devMode,
+  retiredNumbers = [],
   onUpdateKit,
 }) => {
   const [tab, setTab] = useState<StudioTab>('STYLES');
@@ -124,32 +126,32 @@ export const JerseyStudioModal: React.FC<JerseyStudioModalProps> = ({
       aria-modal="true"
       aria-label="Jersey Customization Studio"
       data-jersey-studio-modal="true"
-      className="fixed inset-0 z-[80] flex items-center justify-center bg-black/82 backdrop-blur-md p-2.5 sm:p-4"
+      className="fixed inset-0 z-[80] flex items-center justify-center bg-black/88 backdrop-blur-md p-0 lg:p-4"
     >
-      <div className="neu-card-gold flex h-[92dvh] w-full max-w-5xl flex-col overflow-hidden bg-[#141418]">
+      <div className="neu-card-gold flex min-h-[100dvh] h-[100dvh] lg:min-h-0 lg:h-[92dvh] w-full max-w-6xl flex-col overflow-hidden rounded-none lg:rounded-2xl bg-[#141418]">
         {/* Header */}
-        <header className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-[#2B2B33] bg-[#0B0B0D]/90 px-4 py-3">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#F5B041]/55 bg-[#F5B041]/15 text-[#F5B041]">
+        <header className="shrink-0 flex items-center justify-between gap-2 border-b border-[#2B2B33] bg-[#0B0B0D]/95 px-3 sm:px-4 py-2 landscape:py-1.5 safe-area-pt safe-area-px">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="flex h-8 w-8 sm:h-9 sm:w-9 shrink-0 items-center justify-center rounded-xl border border-[#10B981]/55 bg-[#047857]/20 text-[#10B981]">
               <Shirt className="h-4 w-4" />
             </div>
             <div className="min-w-0">
-              <h2 className="font-display text-lg sm:text-xl font-extrabold text-[#F8F6F0] truncate">
-                Jersey Customization Studio
+              <h2 className="font-display text-base sm:text-xl font-extrabold text-[#F8F6F0] truncate leading-tight">
+                Jersey Studio
               </h2>
-              <p className="text-[11px] text-[#A3A097] truncate">
-                Career Dynasty Only · Funded via Club Treasury (INR ₹) · 15 Styles × 25 Palettes
+              <p className="text-[10.5px] sm:text-[11px] text-[#A3A097] truncate">
+                15 Styles · 25 Palettes · Finishes · Fonts · Numbers
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0">
-            <div className="rounded-lg border border-[#22C55E]/40 bg-[#22C55E]/10 px-2.5 py-1 text-right">
-              <div className="text-[9px] font-bold uppercase tracking-wider text-[#22C55E]">
-                Club Treasury
+          <div className="flex items-center gap-2 shrink-0">
+            <div className="rounded-lg border border-[#10B981]/40 bg-[#047857]/15 px-2 py-1 text-right">
+              <div className="text-[9px] font-bold uppercase tracking-wider text-[#10B981] leading-none">
+                Treasury
               </div>
-              <div className="font-mono-num text-xs font-extrabold text-[#F8F6F0] tabular-nums">
-                {devMode ? '₹∞ UNLIMITED' : formatCr(dynasty.clubTreasuryCr)}
+              <div className="font-mono-num text-[11px] sm:text-xs font-extrabold text-[#F8F6F0] tabular-nums leading-tight">
+                {devMode ? '₹∞' : formatCr(dynasty.clubTreasuryCr)}
               </div>
             </div>
             <button
@@ -159,18 +161,21 @@ export const JerseyStudioModal: React.FC<JerseyStudioModalProps> = ({
                 soundEngine.playButtonTouch();
                 onClose();
               }}
-              className="neu-inset neu-press inline-flex h-9 w-9 items-center justify-center text-[#A3A097] hover:text-[#F8F6F0]"
+              className="neu-inset neu-press inline-flex h-10 w-10 items-center justify-center text-[#A3A097] hover:text-[#F8F6F0]"
             >
               <X className="h-4 w-4" />
             </button>
           </div>
         </header>
 
-        {/* Body Split */}
-        <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[290px_minmax(0,1fr)] overflow-hidden">
-          {/* Left: Live Athlete Preview */}
-          <aside className="shrink-0 flex flex-row lg:flex-col items-center justify-between gap-3 border-b lg:border-b-0 lg:border-r border-[#2B2B33] bg-[#0B0B0D]/70 p-3 lg:p-4">
-            <div className="relative flex h-[155px] sm:h-[180px] lg:h-[290px] w-[140px] lg:w-full items-end justify-center rounded-xl border border-[#2B2B33] bg-gradient-to-b from-[#1E1E24] via-[#141418] to-[#0B0B0D] p-2 overflow-hidden">
+        {/* Body Split — Portrait: Top 40% fixed / Bottom 60% scroll; Landscape: Left 45% / Right 55% */}
+        <div className="flex-1 min-h-0 flex flex-col landscape:flex-row lg:flex-row overflow-hidden">
+          {/* Live Athlete Preview Pane */}
+          <aside
+            data-jersey-preview-pane="true"
+            className="shrink-0 h-[40dvh] landscape:h-full landscape:w-[45%] lg:h-full lg:w-[36%] overflow-hidden flex flex-row landscape:flex-col lg:flex-col items-center justify-between gap-2.5 sm:gap-3 border-b landscape:border-b-0 landscape:border-r lg:border-b-0 lg:border-r border-[#2B2B33] bg-gradient-to-b from-[#0E1311] via-[#0B0B0D] to-[#0B0B0D] p-2.5 sm:p-3 lg:p-4 safe-area-px"
+          >
+            <div className="relative flex h-full landscape:h-[62%] lg:h-[64%] w-[46%] landscape:w-full lg:w-full items-end justify-center rounded-xl border border-[#2B2B33] bg-gradient-to-b from-[#1E1E24] via-[#141418] to-[#0B0B0D] p-2 overflow-hidden shrink-0">
               <CricketAthleteRig
                 player={previewPlayer}
                 teamCode={franchise.shortCode}
@@ -185,7 +190,7 @@ export const JerseyStudioModal: React.FC<JerseyStudioModalProps> = ({
               )}
             </div>
 
-            <div className="flex-1 lg:flex-none lg:w-full space-y-2 min-w-0">
+            <div className="flex-1 landscape:flex-none lg:flex-none landscape:w-full lg:w-full space-y-2 min-w-0 max-h-full overflow-y-auto overscroll-contain neu-scroll">
               <div className="flex items-center justify-between gap-1.5">
                 <button
                   type="button"
@@ -193,9 +198,9 @@ export const JerseyStudioModal: React.FC<JerseyStudioModalProps> = ({
                     soundEngine.playButtonTouch();
                     setView((v) => (v === 'FRONT' ? 'BACK' : 'FRONT'));
                   }}
-                  className="flex-1 neu-press inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#F5B041]/45 bg-[#1E1E24] px-2.5 py-1.5 text-[11px] font-bold text-[#F5B041]"
+                  className="flex-1 min-h-[44px] neu-press inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#F5B041]/45 bg-[#1E1E24] px-2.5 py-1.5 text-[11px] font-bold text-[#F5B041]"
                 >
-                  <RotateCw className="h-3.5 w-3.5" />
+                  <RotateCw className="h-3.5 w-3.5 shrink-0" />
                   <span>{view === 'FRONT' ? 'View Back' : 'View Front'}</span>
                 </button>
               </div>
@@ -204,20 +209,20 @@ export const JerseyStudioModal: React.FC<JerseyStudioModalProps> = ({
                 <div className="font-bold text-[#F8F6F0] truncate">
                   {JERSEY_STYLES.find((s) => s.id === kit.styleId)?.name}
                 </div>
-                <div className="text-[#A3A097] truncate">
-                  {kit.materialId.toUpperCase()} · {kit.collarId.replace(/_/g, ' ')}
+                <div className="text-[#A3A097] truncate text-[10px]">
+                  {kit.materialId.replace(/_/g, ' ').toUpperCase()} · {kit.collarId.replace(/_/g, ' ')}
                 </div>
                 <div className="flex items-center gap-1.5 pt-1">
                   {[kit.primaryHex, kit.secondaryHex, kit.accentHex].map((hex, i) => (
                     <span
                       key={i}
-                      className="h-3.5 w-6 rounded border border-white/20"
+                      className="h-3.5 w-5 rounded border border-white/20"
                       style={{ backgroundColor: hex }}
                       title={hex}
                     />
                   ))}
                   <span className="ml-auto font-mono-num text-[10px] text-[#F5B041]">
-                    #{previewPlayer.jerseyNumber ?? 7}
+                    #{previewPlayer.jerseyNumberLabel ?? previewPlayer.jerseyNumber ?? 7}
                   </span>
                 </div>
               </div>
@@ -229,13 +234,13 @@ export const JerseyStudioModal: React.FC<JerseyStudioModalProps> = ({
                   onChange={(e) => {
                     setSelectedPlayerId(e.target.value);
                     const p = franchise.squad.find((s) => s.player.id === e.target.value)?.player;
-                    if (p?.jerseyNumber !== undefined) setDesiredNumber(String(p.jerseyNumber));
+                    if (p) setDesiredNumber(p.jerseyNumberLabel ?? String(p.jerseyNumber ?? 7));
                   }}
-                  className="w-full rounded-lg border border-[#2B2B33] bg-[#141418] px-2.5 py-1.5 text-[11px] text-[#F8F6F0]"
+                  className="w-full min-h-[44px] rounded-lg border border-[#2B2B33] bg-[#141418] px-2.5 py-1.5 text-[11px] text-[#F8F6F0]"
                 >
                   {franchise.squad.map((s) => (
                     <option key={s.player.id} value={s.player.id}>
-                      #{s.player.jerseyNumber ?? '?'} {s.player.name} ({s.player.role})
+                      #{s.player.jerseyNumberLabel ?? s.player.jerseyNumber ?? '?'} {s.player.name} ({s.player.role})
                     </option>
                   ))}
                 </select>
@@ -243,15 +248,18 @@ export const JerseyStudioModal: React.FC<JerseyStudioModalProps> = ({
             </div>
           </aside>
 
-          {/* Right: Controls */}
-          <section className="flex-1 min-h-0 flex flex-col overflow-hidden">
-            {/* Tabs */}
-            <div className="shrink-0 flex items-center gap-1.5 border-b border-[#2B2B33] bg-[#141418] px-3 py-2 overflow-x-auto neu-scroll">
+          {/* Right / Bottom Pane: Independently Scrollable Customization Panel (60% portrait / 55% landscape) */}
+          <section
+            data-jersey-controls-pane="true"
+            className="flex-1 landscape:w-[55%] lg:w-[64%] min-h-0 flex flex-col overflow-hidden bg-[#141418]"
+          >
+            {/* Always-Visible Category Tabs (Portrait, Landscape & Desktop) */}
+            <div className="flex shrink-0 items-center gap-1.5 border-b border-[#2B2B33] bg-[#0B0B0D]/60 px-2.5 sm:px-3 py-1.5 overflow-x-auto neu-scroll">
               {([
-                { id: 'STYLES', label: '15 Styles', Icon: Shirt },
-                { id: 'COLORS', label: '25 Palettes', Icon: Palette },
-                { id: 'UPGRADES', label: 'Finishes & Trims', Icon: Sparkles },
-                { id: 'NUMBERS', label: 'Player Numbers', Icon: Type },
+                { id: 'STYLES', label: 'Styles', Icon: Shirt },
+                { id: 'COLORS', label: 'Colors', Icon: Palette },
+                { id: 'UPGRADES', label: 'Finishes & Fonts', Icon: Sparkles },
+                { id: 'NUMBERS', label: 'Numbers', Icon: Type },
               ] as const).map(({ id, label, Icon }) => (
                 <button
                   key={id}
@@ -261,13 +269,13 @@ export const JerseyStudioModal: React.FC<JerseyStudioModalProps> = ({
                     setTab(id);
                     setFeedback(null);
                   }}
-                  className={`neu-press inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold whitespace-nowrap shrink-0 ${
+                  className={`neu-press inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold whitespace-nowrap shrink-0 ${
                     tab === id
                       ? 'gold-metallic-btn text-[#0B0B0D]'
                       : 'border border-[#2B2B33] bg-[#1E1E24] text-[#A3A097] hover:text-[#F8F6F0]'
                   }`}
                 >
-                  <Icon className="h-3.5 w-3.5" />
+                  <Icon className="h-3.5 w-3.5 shrink-0" />
                   <span>{label}</span>
                 </button>
               ))}
@@ -277,7 +285,7 @@ export const JerseyStudioModal: React.FC<JerseyStudioModalProps> = ({
               <div
                 className={`shrink-0 mx-3 mt-2 rounded-lg border px-3 py-1.5 text-xs font-semibold ${
                   feedback.kind === 'ok'
-                    ? 'border-[#22C55E]/40 bg-[#22C55E]/10 text-[#22C55E]'
+                    ? 'border-[#10B981]/45 bg-[#047857]/15 text-[#10B981]'
                     : 'border-[#E85D3F]/45 bg-[#E85D3F]/10 text-[#E85D3F]'
                 }`}
               >
@@ -285,7 +293,7 @@ export const JerseyStudioModal: React.FC<JerseyStudioModalProps> = ({
               </div>
             )}
 
-            <div className="flex-1 min-h-0 overflow-y-auto neu-scroll p-3 space-y-3">
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain neu-scroll p-3 pb-6 space-y-3 safe-area-px">
               {/* TAB: 15 STYLES */}
               {tab === 'STYLES' && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
@@ -382,9 +390,14 @@ export const JerseyStudioModal: React.FC<JerseyStudioModalProps> = ({
                                   : 'border-[#2B2B33] bg-[#0B0B0D]/70 hover:border-[#F5B041]/45'
                               }`}
                             >
-                              <span className="text-[11px] font-bold text-[#F8F6F0] truncate">
-                                {pal.name}
-                              </span>
+                              <div className="min-w-0">
+                                <div className="text-[11px] font-bold text-[#F8F6F0] truncate">
+                                  {pal.name}
+                                </div>
+                                <div className="font-mono-num text-[9px] text-[#22C55E] tabular-nums">
+                                  AA {pal.contrastRatio.toFixed(1)}:1
+                                </div>
+                              </div>
                               <span className="flex items-center gap-0.5 shrink-0">
                                 {[pal.primary, pal.secondary, pal.accent].map((hex, i) => (
                                   <span
@@ -557,7 +570,13 @@ export const JerseyStudioModal: React.FC<JerseyStudioModalProps> = ({
                               active ? 'border-[#F5B041] bg-[#1E1E24]' : 'border-[#2B2B33] bg-[#0B0B0D]/70'
                             }`}
                           >
-                            <div className="font-bold text-[#F8F6F0] truncate" style={{ fontFamily: f.cssFamily }}>
+                            <div
+                              className="font-bold text-[#F8F6F0] truncate"
+                              style={{
+                                fontFamily: f.cssFamily,
+                                fontStyle: f.italic ? 'italic' : 'normal',
+                              }}
+                            >
                               {f.name}
                             </div>
                             <div className="font-mono-num text-[10px] text-[#F5B041]">
@@ -638,12 +657,17 @@ export const JerseyStudioModal: React.FC<JerseyStudioModalProps> = ({
               {tab === 'NUMBERS' && (
                 <div className="space-y-3">
                   <div className="rounded-xl border border-[#2B2B33] bg-[#1E1E24]/70 p-3 space-y-2">
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-xs font-extrabold text-[#F8F6F0]">
-                        Assign Specific Jersey Number (₹{CUSTOM_JERSEY_NUMBER_COST_CR.toFixed(2)} Cr)
+                        Assign Jersey Number 0–99 or 00 (₹{CUSTOM_JERSEY_NUMBER_COST_CR.toFixed(2)} Cr)
                       </span>
-                      <span className="text-[10px] text-[#A3A097]">Default on join is random</span>
+                      <span className="text-[10px] text-[#A3A097]">Default is random · HoF numbers locked</span>
                     </div>
+                    {retiredNumbers.length > 0 && (
+                      <div className="text-[10px] font-mono-num text-[#F5B041]">
+                        Retired HoF Numbers: {retiredNumbers.map((n) => `#${n}`).join(', ')}
+                      </div>
+                    )}
                     {franchise.squad.length === 0 ? (
                       <p className="text-xs text-[#A3A097]">
                         Complete your Pre-Season Auction or add a Rookie School player to assign custom numbers.
@@ -654,32 +678,44 @@ export const JerseyStudioModal: React.FC<JerseyStudioModalProps> = ({
                           aria-label="Select Player for Number"
                           value={selectedPlayerId}
                           onChange={(e) => setSelectedPlayerId(e.target.value)}
-                          className="flex-1 min-w-[160px] rounded-lg border border-[#2B2B33] bg-[#0B0B0D] px-2.5 py-1.5 text-xs text-[#F8F6F0]"
+                          className="flex-1 min-w-[140px] min-h-[44px] rounded-lg border border-[#2B2B33] bg-[#0B0B0D] px-2.5 py-1.5 text-xs text-[#F8F6F0]"
                         >
                           {franchise.squad.map((s) => (
                             <option key={s.player.id} value={s.player.id}>
-                              #{s.player.jerseyNumber ?? '?'} {s.player.name}
+                              #{s.player.jerseyNumberLabel ?? s.player.jerseyNumber ?? '?'} {s.player.name}
                             </option>
                           ))}
                         </select>
                         <input
-                          type="number"
-                          min={0}
-                          max={99}
+                          type="text"
+                          inputMode="numeric"
+                          maxLength={2}
                           value={desiredNumber}
-                          onChange={(e) => setDesiredNumber(e.target.value)}
+                          placeholder="00"
+                          onChange={(e) => setDesiredNumber(e.target.value.replace(/[^\d]/g, '').slice(0, 2))}
                           aria-label="Desired Jersey Number"
-                          className="w-20 rounded-lg border border-[#2B2B33] bg-[#0B0B0D] px-2.5 py-1.5 font-mono-num text-xs text-[#F5B041] tabular-nums"
+                          data-jersey-number-input="true"
+                          className="w-20 min-h-[44px] rounded-lg border border-[#2B2B33] bg-[#0B0B0D] px-2.5 py-1.5 text-center font-mono-num text-sm font-bold text-[#F5B041] tabular-nums"
                         />
                         <button
                           type="button"
+                          data-assign-jersey-number="true"
                           onClick={() => {
                             const res = assignCustomJerseyNumber(
                               kit,
                               selectedPlayerId,
-                              Number(desiredNumber),
+                              desiredNumber,
                               dynasty.clubTreasuryCr,
                               devMode,
+                              {
+                                squadPlayers: franchise.squad.map((s) => ({
+                                  id: s.player.id,
+                                  name: s.player.name,
+                                  jerseyNumber: s.player.jerseyNumber,
+                                  jerseyNumberLabel: s.player.jerseyNumberLabel,
+                                })),
+                                retiredNumbers,
+                              },
                             );
                             if (!res.ok) return showToast('err', res.error ?? 'Failed');
                             soundEngine.playSoldHammer();
@@ -688,12 +724,16 @@ export const JerseyStudioModal: React.FC<JerseyStudioModalProps> = ({
                               res.kit,
                               res.treasuryCr,
                               res.chargedCr,
-                              `Assigned #${res.jerseyNumber} to ${previewPlayer.name}`,
-                              { playerId: selectedPlayerId, jerseyNumber: res.jerseyNumber },
+                              `Assigned #${res.jerseyNumberLabel} to ${previewPlayer.name}`,
+                              {
+                                playerId: selectedPlayerId,
+                                jerseyNumber: res.jerseyNumber,
+                                jerseyNumberLabel: res.jerseyNumberLabel,
+                              },
                             );
-                            showToast('ok', `Assigned #${res.jerseyNumber} to ${previewPlayer.name}`);
+                            showToast('ok', `Assigned #${res.jerseyNumberLabel} to ${previewPlayer.name}`);
                           }}
-                          className="gold-metallic-btn neu-press rounded-lg px-3 py-1.5 text-xs font-extrabold text-[#0B0B0D]"
+                          className="min-h-[44px] gold-metallic-btn neu-press rounded-lg px-3.5 py-1.5 text-xs font-extrabold text-[#0B0B0D]"
                         >
                           Assign #{desiredNumber || '?'}
                         </button>
@@ -708,10 +748,10 @@ export const JerseyStudioModal: React.FC<JerseyStudioModalProps> = ({
                         type="button"
                         onClick={() => {
                           setSelectedPlayerId(s.player.id);
-                          setDesiredNumber(String(s.player.jerseyNumber ?? 7));
+                          setDesiredNumber(s.player.jerseyNumberLabel ?? String(s.player.jerseyNumber ?? 7));
                           setView('BACK');
                         }}
-                        className={`flex items-center justify-between rounded-lg border px-2.5 py-2 text-left text-xs ${
+                        className={`min-h-[44px] flex items-center justify-between rounded-lg border px-2.5 py-2 text-left text-xs ${
                           selectedPlayerId === s.player.id
                             ? 'border-[#F5B041] bg-[#1E1E24]'
                             : 'border-[#2B2B33] bg-[#0B0B0D]/70'
@@ -719,7 +759,7 @@ export const JerseyStudioModal: React.FC<JerseyStudioModalProps> = ({
                       >
                         <span className="truncate font-semibold text-[#F8F6F0]">{s.player.name}</span>
                         <span className="font-mono-num font-extrabold text-[#F5B041] tabular-nums ml-2">
-                          #{s.player.jerseyNumber ?? '?'}
+                          #{s.player.jerseyNumberLabel ?? s.player.jerseyNumber ?? '?'}
                         </span>
                       </button>
                     ))}
@@ -729,6 +769,39 @@ export const JerseyStudioModal: React.FC<JerseyStudioModalProps> = ({
             </div>
           </section>
         </div>
+
+        {/* Sticky Footer Action Toolbar (pinned above safe area with Back & Save / Apply Kit) */}
+        <footer
+          aria-label="Jersey Studio Actions"
+          data-jersey-mobile-footer="true"
+          className="shrink-0 grid grid-cols-2 sm:flex sm:items-center sm:justify-between gap-2 border-t border-[#2B2B33] bg-[#0B0B0D]/96 px-3 py-2 safe-area-pb safe-area-px"
+        >
+          <button
+            type="button"
+            data-jersey-back="true"
+            onClick={() => {
+              soundEngine.playButtonTouch();
+              onClose();
+            }}
+            className="min-h-[44px] sm:min-w-[120px] rounded-xl border border-[#2B2B33] bg-[#1E1E24] px-4 py-2 text-xs sm:text-sm font-bold text-[#F8F6F0] hover:border-[#F5B041]/45 transition-colors"
+          >
+            Back
+          </button>
+
+          <button
+            type="button"
+            data-jersey-apply="true"
+            onClick={() => {
+              soundEngine.playSoldHammer();
+              onUpdateKit(kit, dynasty.clubTreasuryCr, 0, 'Saved & Applied Match Kit');
+              onClose();
+            }}
+            className="gold-metallic-btn neu-press min-h-[44px] sm:min-w-[180px] inline-flex items-center justify-center gap-1.5 rounded-xl px-4 py-2 font-display text-xs sm:text-sm font-extrabold uppercase tracking-wider text-[#0B0B0D]"
+          >
+            <Check className="h-4 w-4 shrink-0" />
+            <span>Save / Apply Kit</span>
+          </button>
+        </footer>
       </div>
     </div>
   );

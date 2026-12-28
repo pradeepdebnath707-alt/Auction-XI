@@ -13,6 +13,13 @@ import {
   Wallet,
 } from 'lucide-react';
 import stadiumTitleBg from '../assets/images/stadium_title_bg_1796498721671.jpg';
+import {
+  FICTIONAL_COLORS,
+  FICTIONAL_STATE_CITIES,
+  FICTIONAL_TEAM_SUFFIXES,
+  generateRandomFictionalFranchise,
+  makeFictionalShortCode,
+} from '../engine/fictionalCareerGenerator';
 import { getMemePlayers } from '../engine/memePlayers';
 import {
   filterPlayersBySelectedYears,
@@ -85,6 +92,7 @@ const DISPLAY_BADGE_CODE: Record<string, string> = {
 
 export interface FranchiseSelectScreenProps {
   pendingConfig: RoomConfig;
+  isCareerDynasty?: boolean;
   initialSelectedFranchiseId?: string | null;
   onBack: () => void;
   onConfirmAndEnterAuction: (
@@ -99,10 +107,15 @@ export interface FranchiseSelectScreenProps {
 
 export const FranchiseSelectScreen: React.FC<FranchiseSelectScreenProps> = ({
   pendingConfig,
+  isCareerDynasty = false,
   initialSelectedFranchiseId = null,
   onBack,
   onConfirmAndEnterAuction,
 }) => {
+  const [fictionalCity, setFictionalCity] = useState<string>(FICTIONAL_STATE_CITIES[0]);
+  const [fictionalSuffix, setFictionalSuffix] = useState<string>(FICTIONAL_TEAM_SUFFIXES[0]);
+  const [fictionalColorIdx, setFictionalColorIdx] = useState<number>(0);
+
   const [customFranchise, setCustomFranchise] = useState<CustomFranchiseConfig | null>(
     pendingConfig.customFranchise ?? null,
   );
@@ -316,6 +329,183 @@ export const FranchiseSelectScreen: React.FC<FranchiseSelectScreenProps> = ({
     if (tone === 'ROSE') return 'border-rose-400/50 bg-rose-500/15 text-rose-200';
     return 'border-sky-400/50 bg-sky-500/15 text-sky-200';
   };
+
+  if (isCareerDynasty) {
+    const cleanCity = fictionalCity.trim() || FICTIONAL_STATE_CITIES[0];
+    const cleanSuffix = fictionalSuffix.trim() || FICTIONAL_TEAM_SUFFIXES[0];
+    const palette = FICTIONAL_COLORS[fictionalColorIdx % FICTIONAL_COLORS.length];
+    const previewClub: OfficialFranchise = {
+      id: `fic_${cleanCity.toLowerCase().replace(/[^a-z0-9]/g, '_')}_${cleanSuffix.toLowerCase().replace(/[^a-z0-9]/g, '_')}`,
+      name: `${cleanCity} ${cleanSuffix}`,
+      shortCode: makeFictionalShortCode(cleanCity, cleanSuffix),
+      homeFortress: `${cleanCity} Grand Arena`,
+      primaryHex: palette.primary,
+      secondaryHex: palette.secondary,
+      status: 'ACTIVE',
+    };
+    const filteredCities = FICTIONAL_STATE_CITIES.filter((c) =>
+      c.toLowerCase().includes(fictionalCity.trim().toLowerCase()),
+    );
+
+    return (
+      <main
+        aria-label="Career Dynasty Fictional Franchise Builder"
+        data-career-franchise-picker="true"
+        className="relative flex min-h-[100dvh] w-full flex-col overflow-y-auto bg-[#0B0B0D] text-[#F8F6F0]"
+      >
+        <TopHudBar
+          roomBadge="CAREER DYNASTY · FICTIONAL FRANCHISE"
+          franchiseShortCode={previewClub.shortCode}
+          franchiseAccentHex={previewClub.primaryHex}
+          purseRemainingCr={modeSpec.startingPurseCr}
+        />
+
+        <div className="mx-auto flex w-full max-w-lg flex-1 flex-col justify-center gap-4 px-4 py-5">
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playButtonTouch();
+                onBack();
+              }}
+              aria-label="Back to Home"
+              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[#2B2B33] bg-[#141418] text-[#F8F6F0]"
+            >
+              <ArrowLeft className="h-4 w-4" />
+            </button>
+            <div className="min-w-0">
+              <h1 className="font-display text-xl sm:text-2xl font-extrabold text-[#F8F6F0]">
+                Build Your Fictional Club
+              </h1>
+              <p className="text-xs text-[#A3A097]">
+                12 Indian cities + procedural players · No real IPL rosters in Career Mode
+              </p>
+            </div>
+          </div>
+
+          <section className="rounded-2xl border border-[#F5B041]/45 bg-[#141418] p-4 space-y-4">
+            {/* Live Crest Preview */}
+            <div
+              className="flex items-center gap-3.5 rounded-xl border border-white/10 p-3.5"
+              style={{
+                background: `linear-gradient(145deg, ${previewClub.primaryHex} 0%, #0B0B0D 95%)`,
+              }}
+            >
+              <div
+                className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl font-display text-xl font-extrabold text-white"
+                style={{
+                  border: `2px solid ${previewClub.secondaryHex}`,
+                  backgroundColor: previewClub.primaryHex,
+                }}
+              >
+                {previewClub.shortCode}
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="font-display text-lg font-extrabold text-white truncate">
+                  {previewClub.name}
+                </div>
+                <div className="text-xs text-[#F8F6F0]/75 truncate">
+                  {previewClub.homeFortress}
+                </div>
+              </div>
+            </div>
+
+            {/* 12 State / City Autocomplete Input */}
+            <div className="space-y-1.5">
+              <label className="text-[11px] font-bold uppercase tracking-wider text-[#F5B041]">
+                State / City (12 Options)
+              </label>
+              <input
+                type="text"
+                list="career-fictional-cities"
+                aria-label="Choose Fictional City"
+                data-fictional-city-input="true"
+                value={fictionalCity}
+                onChange={(e) => setFictionalCity(e.target.value)}
+                placeholder="Search 12 cities..."
+                className="w-full min-h-[48px] rounded-xl border border-[#2B2B33] bg-[#0B0B0D] px-3.5 text-sm font-semibold text-[#F8F6F0]"
+              />
+              <datalist id="career-fictional-cities">
+                {FICTIONAL_STATE_CITIES.map((city) => (
+                  <option key={city} value={city} />
+                ))}
+              </datalist>
+              <div className="flex flex-wrap gap-1.5 pt-0.5">
+                {(filteredCities.length > 0 ? filteredCities : FICTIONAL_STATE_CITIES).slice(0, 6).map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => setFictionalCity(c)}
+                    className={`min-h-[32px] rounded-lg px-2.5 text-[11px] font-bold transition ${
+                      fictionalCity === c
+                        ? 'bg-[#F5B041] text-[#0B0B0D]'
+                        : 'border border-[#2B2B33] bg-[#0B0B0D] text-[#A3A097]'
+                    }`}
+                  >
+                    {c}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Suffix Picker */}
+            <div className="space-y-1.5">
+              <label className="text-[11px] font-bold uppercase tracking-wider text-[#F5B041]">
+                Team Suffix
+              </label>
+              <select
+                aria-label="Choose Team Suffix"
+                value={fictionalSuffix}
+                onChange={(e) => setFictionalSuffix(e.target.value)}
+                className="w-full min-h-[48px] rounded-xl border border-[#2B2B33] bg-[#0B0B0D] px-3.5 text-sm font-semibold text-[#F8F6F0]"
+              >
+                {FICTIONAL_TEAM_SUFFIXES.map((s) => (
+                  <option key={s} value={s}>{s}</option>
+                ))}
+              </select>
+            </div>
+
+            {/* Action Buttons */}
+            <div className="grid grid-cols-2 gap-2.5 pt-1">
+              <button
+                type="button"
+                data-randomize-fictional-club="true"
+                onClick={() => {
+                  soundEngine.playCardSlide();
+                  const rnd = generateRandomFictionalFranchise();
+                  const [city, ...rest] = rnd.name.split(' ');
+                  setFictionalCity(city);
+                  setFictionalSuffix(rest.join(' ') || FICTIONAL_TEAM_SUFFIXES[0]);
+                  setFictionalColorIdx(Math.floor(Math.random() * FICTIONAL_COLORS.length));
+                }}
+                className="min-h-[48px] rounded-xl border border-[#2B2B33] bg-[#1E1E24] px-3 text-xs font-extrabold text-[#F8F6F0] hover:border-[#F5B041]/60"
+              >
+                Randomize Club
+              </button>
+              <button
+                type="button"
+                data-launch-career-dynasty="true"
+                onClick={() => {
+                  soundEngine.playScreenSlide();
+                  onConfirmAndEnterAuction(
+                    previewClub,
+                    activeEras,
+                    selectedEraPresetId,
+                    selectedYears,
+                    normalizeActiveRules(activeRules, pendingConfig.mode),
+                    null,
+                  );
+                }}
+                className="min-h-[48px] gold-metallic-btn neu-press rounded-xl px-4 text-xs sm:text-sm font-extrabold text-[#0B0B0D]"
+              >
+                Launch Dynasty
+              </button>
+            </div>
+          </section>
+        </div>
+      </main>
+    );
+  }
 
   return (
     <main

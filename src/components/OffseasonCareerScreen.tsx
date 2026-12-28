@@ -28,6 +28,12 @@ import {
   subCr,
 } from '../engine/auctionEngine';
 import {
+  DYNASTY_MAX_RETENTIONS,
+  DYNASTY_MEGA_PURSE_CAP_CR,
+  calculateDynastyRetentionSlabCr,
+  validateDynastyMegaRetentions,
+} from '../engine/careerDynastyEngine';
+import {
   calculateRetentionCostCr,
   evaluateUserSellProposal,
   evaluateUserTradeProposal,
@@ -92,6 +98,7 @@ interface OffseasonCareerScreenProps {
   onSkipToNextSeason: () => void;
   onConfirmMegaRetentions: (retainedPlayerIds: string[]) => { error: string | null };
   onReturnToSetup: () => void;
+  isCareerDynasty?: boolean;
 }
 
 type OffseasonTab = 'RELEASES' | 'TRADES';
@@ -113,6 +120,7 @@ export const OffseasonCareerScreen: React.FC<OffseasonCareerScreenProps> = ({
   onSkipToNextSeason,
   onConfirmMegaRetentions,
   onReturnToSetup,
+  isCareerDynasty = false,
 }) => {
   const mode = resolveModeSpec(config);
   const userFranchise =
@@ -455,6 +463,17 @@ export const OffseasonCareerScreen: React.FC<OffseasonCareerScreenProps> = ({
 
   /* 2. 3-YEAR MEGA AUCTION RETENTION PORTAL (AFTER YEARS 3, 6, 9, 12, 15) */
   if (career.phase === 'MEGA_RETENTION') {
+    const effectiveMaxRetentions = isCareerDynasty ? DYNASTY_MAX_RETENTIONS : maxRetentions;
+    const effectivePurseCapCr = isCareerDynasty ? DYNASTY_MEGA_PURSE_CAP_CR : mode.startingPurseCr;
+    const dynastyValidation = isCareerDynasty
+      ? validateDynastyMegaRetentions(retainedIds, userFranchise?.squad ?? [])
+      : null;
+    const effectiveRetainedCostCr = dynastyValidation ? dynastyValidation.totalCostCr : retainedCostCr;
+    const effectiveProjectedPurseCr = dynastyValidation
+      ? dynastyValidation.remainingPurseCr
+      : projectedMegaPurseCr;
+    const effectiveRetentionValid = dynastyValidation ? dynastyValidation.valid : retentionValid;
+
     const toggleRetain = (pid: string) => {
       soundEngine.playButtonTouch();
       setFeedback(null);
@@ -462,12 +481,21 @@ export const OffseasonCareerScreen: React.FC<OffseasonCareerScreenProps> = ({
         if (prev.includes(pid)) {
           return prev.filter((id) => id !== pid);
         }
-        if (prev.length >= maxRetentions) {
+        if (prev.length >= effectiveMaxRetentions) {
           setFeedback({
             tone: 'ERROR',
-            text: `Maximum ${maxRetentions} retentions allowed before Mega Auction.`,
+            text: `Maximum ${effectiveMaxRetentions} retentions allowed before Mega Auction.`,
           });
           return prev;
+        }
+        if (isCareerDynasty) {
+          const previewNext = validateDynastyMegaRetentions(
+            [...prev, pid],
+            userFranchise?.squad ?? [],
+          );
+          if (!previewNext.valid && previewNext.error) {
+            setFeedback({ tone: 'ERROR', text: previewNext.error });
+          }
         }
         return [...prev, pid];
       });
@@ -475,6 +503,10 @@ export const OffseasonCareerScreen: React.FC<OffseasonCareerScreenProps> = ({
 
     const handleLaunchMega = () => {
       soundEngine.playButtonTouch();
+      if (isCareerDynasty && dynastyValidation && !dynastyValidation.valid) {
+        setFeedback({ tone: 'ERROR', text: dynastyValidation.error ?? 'Over ₹100 Cr cap.' });
+        return;
+      }
       const res = onConfirmMegaRetentions(retainedIds);
       if (res.error) {
         setFeedback({ tone: 'ERROR', text: res.error });
@@ -485,26 +517,40 @@ export const OffseasonCareerScreen: React.FC<OffseasonCareerScreenProps> = ({
       <main className="h-[100dvh] overflow-hidden flex flex-col justify-between stadium-canvas text-slate-100">
         <TopHudBar
           roomBadge={`Year ${career.currentYear} Complete · Mega Retention`}
-          purseRemainingCr={projectedMegaPurseCr}
+          purseRemainingCr={effectiveProjectedPurseCr}
           squadCount={retainedIds.length}
           maxSquadSize={mode.maxSquadSize}
           franchiseShortCode={userFranchise?.shortCode}
           franchiseAccentHex={userFranchise?.accentHex}
         />
 
-        <div className="flex-1 min-h-0 overflow-y-auto neu-scroll px-4 py-5 sm:px-8">
+        <div className="flex-1 min-h-0 overflow-y-auto neu-scroll px-4 py-5 sm:px-8 safe-area-pb">
           <div className="mx-auto max-w-[1180px] space-y-5">
             <section className="neu-card-gold p-5 sm:p-6 flex flex-wrap items-center justify-between gap-4">
               <div className="space-y-1.5">
                 <div className="inline-flex items-center gap-2 text-xs font-extrabold uppercase tracking-widest text-[#F5B82E]">
                   <Gavel className="h-4 w-4" />
-                  <span>3-Year Cycle Reset · Year {nextYear} Mega Auction</span>
+                  <span>
+                    {isCareerDynasty
+                      ? `Dynasty Mega Reset · Year ${nextYear} Expansion Auction`
+                      : `3-Year Cycle Reset · Year ${nextYear} Mega Auction`}
+                  </span>
                 </div>
                 <h1 className="font-display text-3xl sm:text-4xl font-extrabold gold-metallic-text">
-                  Select Core Retentions (+20% Salary)
+                  {isCareerDynasty
+                    ? 'Select Core Retentions (₹21 Cr / ₹18 Cr Slabs)'
+                    : 'Select Core Retentions (+20% Salary)'}
                 </h1>
                 <p className="text-xs sm:text-sm text-slate-300">
-                  Retain up to <strong className="text-white">{maxRetentions}</strong> players from your Year {career.currentYear} roster. Unretained stars return to the fresh Mega Auction pool and franchise purses reset to {formatCr(mode.startingPurseCr)}.
+                  {isCareerDynasty ? (
+                    <>
+                      Strict <strong className="text-white">₹{DYNASTY_MEGA_PURSE_CAP_CR} Cr</strong> Mega Auction cap: <strong className="text-[#F5B82E]">Tier 1 = ₹21 Cr</strong>, every additional slot = <strong className="text-[#F5B82E]">₹18 Cr</strong>. Target 16–17 players total.
+                    </>
+                  ) : (
+                    <>
+                      Retain up to <strong className="text-white">{maxRetentions}</strong> players from your Year {career.currentYear} roster. Unretained stars return to the fresh Mega Auction pool and franchise purses reset to {formatCr(mode.startingPurseCr)}.
+                    </>
+                  )}
                 </p>
               </div>
 
@@ -512,26 +558,26 @@ export const OffseasonCareerScreen: React.FC<OffseasonCareerScreenProps> = ({
                 <div className="neu-inset px-4 py-2.5">
                   <div className="text-slate-400">Retained Slots</div>
                   <div className="font-mono-num text-lg font-extrabold text-[#00E5FF]">
-                    {retainedIds.length}/{maxRetentions}
+                    {retainedIds.length}/{effectiveMaxRetentions}
                   </div>
                 </div>
                 <div className="rounded-xl border border-white/10 bg-black/40 px-3.5 py-2.5">
                   <div className="text-[11px] text-slate-400">Retention Fees (INR)</div>
                   <div className="font-mono-num text-base sm:text-lg font-extrabold text-[#F5B82E] tabular-nums">
-                    {formatCr(retainedCostCr)}
+                    {formatCr(effectiveRetainedCostCr)}
                   </div>
                 </div>
                 <div className="rounded-xl border border-white/10 bg-black/40 px-3.5 py-2.5">
                   <div className="text-[11px] text-slate-400">Official Purse Left</div>
                   <div
                     className={`font-mono-num text-base sm:text-lg font-extrabold tabular-nums ${
-                      retentionValid ? 'text-emerald-400' : 'text-rose-400'
+                      effectiveRetentionValid ? 'text-emerald-400' : 'text-rose-400'
                     }`}
                   >
-                    {formatCr(projectedMegaPurseCr)}
+                    {formatCr(effectiveProjectedPurseCr)}
                   </div>
                   <div className="font-mono-num text-[10px] text-slate-400 tabular-nums">
-                    Club Treasury Cap: {formatCr(mode.startingPurseCr)}
+                    Mega Cap: {formatCr(effectivePurseCapCr)}
                   </div>
                 </div>
               </div>
@@ -600,8 +646,11 @@ export const OffseasonCareerScreen: React.FC<OffseasonCareerScreenProps> = ({
 
             <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {userFranchise?.squad.map((slot) => {
-                const isSelected = retainedIds.includes(slot.player.id);
-                const retentionCost = calculateRetentionCostCr(slot.boughtPriceCr);
+                const slotIdx = retainedIds.indexOf(slot.player.id);
+                const isSelected = slotIdx >= 0;
+                const retentionCost = isCareerDynasty
+                  ? calculateDynastyRetentionSlabCr(isSelected ? slotIdx : retainedIds.length)
+                  : calculateRetentionCostCr(slot.boughtPriceCr);
                 const roleTag = getDisplayRoleTag(
                   slot.player.role,
                   slot.player.bowlingStyle,
@@ -662,7 +711,11 @@ export const OffseasonCareerScreen: React.FC<OffseasonCareerScreenProps> = ({
 
                     <div className="flex items-center justify-between text-xs font-mono-num">
                       <span className="text-slate-400">
-                        Paid: {formatCr(slot.boughtPriceCr)}
+                        {isCareerDynasty
+                          ? isSelected
+                            ? `Slab: ${slotIdx === 0 ? 'Tier 1' : 'Tier 2'}`
+                            : 'Click to Retain'
+                          : `Paid: ${formatCr(slot.boughtPriceCr)}`}
                       </span>
                       <span className="font-extrabold text-[#F5B82E]">
                         Retain: {formatCr(retentionCost)}
@@ -675,15 +728,17 @@ export const OffseasonCareerScreen: React.FC<OffseasonCareerScreenProps> = ({
           </div>
         </div>
 
-        <footer className="shrink-0 border-t border-white/[0.08] bg-[#0B1020]/95 backdrop-blur-md px-4 py-3 sm:px-8">
+        <footer className="shrink-0 border-t border-white/[0.08] bg-[#0B1020]/95 backdrop-blur-md px-4 py-3 sm:px-8 safe-area-pb">
           <div className="mx-auto max-w-[1180px] flex flex-wrap items-center justify-between gap-3">
             <span className="text-xs text-slate-400 font-mono-num">
-              Min Reserve Required for {minSlotsAfterRetention} slots: {formatCr(minReserveNeededCr)}
+              {isCareerDynasty
+                ? `Mega Cap: ₹${DYNASTY_MEGA_PURSE_CAP_CR} Cr · Fees: ${formatCr(effectiveRetainedCostCr)}`
+                : `Min Reserve Required for ${minSlotsAfterRetention} slots: ${formatCr(minReserveNeededCr)}`}
             </span>
             <button
               type="button"
               data-start="true"
-              disabled={!retentionValid}
+              disabled={!effectiveRetentionValid}
               onClick={handleLaunchMega}
               className="gold-metallic-btn neu-press inline-flex min-h-[48px] items-center gap-2 rounded-xl px-7 py-2.5 text-sm font-extrabold disabled:opacity-40"
             >

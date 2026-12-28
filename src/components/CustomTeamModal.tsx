@@ -1,12 +1,14 @@
 import React, { useMemo, useState } from 'react';
-import { Award, CheckCircle2, Palette, Shield, X } from 'lucide-react';
+import { Award, CheckCircle2, Shield, Sparkles, X } from 'lucide-react';
 import { deriveShortCodeFromTeamName } from '../engine/customPlayerFactory';
+import { createDefaultJerseyKit } from '../engine/jerseyStudioEngine';
 import {
   CustomFranchiseConfig,
   DEFAULT_TRIBUTE_PRIMARY_HEX,
   DEFAULT_TRIBUTE_SECONDARY_HEX,
-  INDIAN_ARMY_NAVY_TRIBUTE_BADGE,
-  INDIAN_ARMY_NAVY_TRIBUTE_MESSAGE,
+  DEFAULT_VENOM_GOLD_TRIM_HEX,
+  DEFAULT_VENOM_JADE_HEX,
+  STANDARD_LOCKED_SPONSOR_NAME,
 } from '../engine/types';
 import { soundEngine } from '../utils/soundEngine';
 import { CricketAthleteRig } from './CricketAthleteRig';
@@ -19,7 +21,7 @@ export interface CustomTeamModalProps {
 }
 
 const PREVIEW_ATHLETE = {
-  id: 'preview_tribute_athlete',
+  id: 'preview_standard_locked_athlete',
   name: 'Team Captain',
   previousTeam: null,
   skinTone: 'medium_tan' as const,
@@ -36,31 +38,39 @@ export const CustomTeamModal: React.FC<CustomTeamModalProps> = ({
   const [name, setName] = useState<string>(initialFranchise?.name ?? '');
   const [shortCode, setShortCode] = useState<string>(initialFranchise?.shortCode ?? '');
   const [codeEdited, setCodeEdited] = useState<boolean>(Boolean(initialFranchise?.shortCode));
-  const [primaryHex, setPrimaryHex] = useState<string>(
-    initialFranchise?.primaryHex ?? DEFAULT_TRIBUTE_PRIMARY_HEX,
-  );
-  const [secondaryHex, setSecondaryHex] = useState<string>(
-    initialFranchise?.secondaryHex ?? DEFAULT_TRIBUTE_SECONDARY_HEX,
-  );
   const [error, setError] = useState<string | null>(null);
 
+  // Flagship unlocked default kit: Obsidian Venom (Black & Emerald Green with Jade chevron & Matte Gold trim)
+  const primaryHex = DEFAULT_TRIBUTE_PRIMARY_HEX; // #0B0B0D
+  const secondaryHex = DEFAULT_TRIBUTE_SECONDARY_HEX; // #047857
+  const defaultVenomKit = useMemo(
+    () =>
+      createDefaultJerseyKit(
+        DEFAULT_TRIBUTE_PRIMARY_HEX,
+        DEFAULT_TRIBUTE_SECONDARY_HEX,
+        DEFAULT_VENOM_GOLD_TRIM_HEX,
+      ),
+    [],
+  );
+
   const effectiveName = name.trim() || 'Royal Tigers';
-  const effectiveCode = (
-    shortCode.trim() || deriveShortCodeFromTeamName(effectiveName)
-  )
-    .toUpperCase()
-    .replace(/[^A-Z0-9]/g, '')
-    .slice(0, 4) || 'RTG';
+  const effectiveCode =
+    (shortCode.trim() || deriveShortCodeFromTeamName(effectiveName))
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, '')
+      .slice(0, 4) || 'RTG';
 
   const previewConfig: CustomFranchiseConfig = useMemo(
     () => ({
-      id: initialFranchise?.id ?? 'custom_tribute_club',
+      id: initialFranchise?.id ?? 'custom_obsidian_venom_club',
       name: effectiveName,
       shortCode: effectiveCode,
       primaryHex,
       secondaryHex,
       isCustomTribute: true,
-      tributeBadge: INDIAN_ARMY_NAVY_TRIBUTE_BADGE,
+      tributeBadge: STANDARD_LOCKED_SPONSOR_NAME,
+      sponsorName: STANDARD_LOCKED_SPONSOR_NAME,
+      colorsLocked: false,
     }),
     [initialFranchise?.id, effectiveName, effectiveCode, primaryHex, secondaryHex],
   );
@@ -75,28 +85,26 @@ export const CustomTeamModal: React.FC<CustomTeamModalProps> = ({
     if (error) setError(null);
   };
 
-  const handleResetDefaults = () => {
-    soundEngine.playButtonTouch();
-    setPrimaryHex(DEFAULT_TRIBUTE_PRIMARY_HEX);
-    setSecondaryHex(DEFAULT_TRIBUTE_SECONDARY_HEX);
-  };
-
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = name.trim();
     if (!trimmed) {
-      setError('Enter your custom team name (e.g., Royal Tigers, Pune Falcons).');
+      setError('Enter your team name to continue (e.g., Royal Tigers, Pune Falcons).');
       return;
     }
     soundEngine.playButtonTouch();
     const finalConfig: CustomFranchiseConfig = {
-      id: initialFranchise?.id ?? `custom_${trimmed.toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 16) || 'team'}`,
+      id:
+        initialFranchise?.id ??
+        `custom_${trimmed.toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 16) || 'team'}`,
       name: trimmed.slice(0, 24),
       shortCode: effectiveCode,
       primaryHex,
       secondaryHex,
       isCustomTribute: true,
-      tributeBadge: INDIAN_ARMY_NAVY_TRIBUTE_BADGE,
+      tributeBadge: STANDARD_LOCKED_SPONSOR_NAME,
+      sponsorName: STANDARD_LOCKED_SPONSOR_NAME,
+      colorsLocked: false,
     };
     onConfirmTeam(finalConfig);
   };
@@ -105,24 +113,24 @@ export const CustomTeamModal: React.FC<CustomTeamModalProps> = ({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Create Your Custom Tribute Franchise"
+      aria-label="Create Your Team"
       data-custom-team-modal="true"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/82 p-3 sm:p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/82 p-3 backdrop-blur-sm"
     >
       <form
         onSubmit={handleSubmit}
-        className="w-full max-w-2xl max-h-[90dvh] flex flex-col rounded-2xl border border-[#D4AF37]/65 bg-gradient-to-br from-[#0B1F3A]/98 via-[#0A1320]/98 to-[#122618]/98 overflow-hidden shadow-[0_24px_64px_rgba(0,0,0,0.92)]"
+        className="w-full max-w-xl max-h-[92dvh] flex flex-col rounded-2xl border border-[#F5B041]/55 bg-[#141418] overflow-hidden shadow-[0_24px_64px_rgba(0,0,0,0.92)]"
       >
-        <header className="shrink-0 flex items-center justify-between gap-3 border-b border-[#D4AF37]/30 px-4 py-3">
+        <header className="shrink-0 flex items-center justify-between gap-3 border-b border-[#2B2B33] bg-[#0B0B0D]/90 px-4 py-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#D4AF37]/70 bg-[#2F5D3A]/45 text-[#FBE497]">
-              <Shield className="h-4.5 w-4.5" />
+            <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#D4AF37]/70 bg-gradient-to-br from-[#0B0B0D] via-[#047857] to-[#10B981] text-[#D4AF37]">
+              <Shield className="h-5 w-5" />
             </span>
             <div className="min-w-0">
-              <p className="font-mono-num text-[10px] font-extrabold uppercase tracking-widest text-[#F5D26A]">
-                {INDIAN_ARMY_NAVY_TRIBUTE_BADGE}
+              <p className="font-mono-num text-[10px] font-bold text-[#10B981] truncate">
+                Obsidian Venom Kit · Unlocked Default
               </p>
-              <h2 className="font-display text-lg sm:text-xl font-extrabold uppercase tracking-wide text-white truncate">
+              <h2 className="font-display text-lg font-extrabold text-[#F8F6F0] truncate">
                 Create Your Team
               </h2>
             </div>
@@ -135,21 +143,20 @@ export const CustomTeamModal: React.FC<CustomTeamModalProps> = ({
               soundEngine.playButtonTouch();
               onClose();
             }}
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/20 bg-white/[0.06] text-slate-200 hover:bg-rose-500/25 hover:text-white transition"
+            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[#2B2B33] bg-[#1E1E24] text-[#A3A097] hover:text-[#F8F6F0] transition"
           >
             <X className="h-4 w-4" />
           </button>
         </header>
 
-        <div className="flex-1 min-h-0 overflow-y-auto neu-scroll p-4 grid grid-cols-1 sm:grid-cols-[1.15fr_0.85fr] gap-4 items-center">
-          {/* Form Controls */}
+        <div className="flex-1 min-h-0 overflow-y-auto neu-scroll p-4 grid grid-cols-1 sm:grid-cols-[1.1fr_0.9fr] gap-4 items-center">
           <div className="space-y-3.5">
-            <div className="space-y-1">
+            <div className="space-y-1.5">
               <label
                 htmlFor="custom-team-name"
-                className="block text-[10.5px] font-extrabold uppercase tracking-wider text-[#FBE497]"
+                className="block text-xs font-bold text-[#F5B041]"
               >
-                Custom Team Name
+                Team Name
               </label>
               <input
                 id="custom-team-name"
@@ -159,16 +166,16 @@ export const CustomTeamModal: React.FC<CustomTeamModalProps> = ({
                 value={name}
                 onChange={(e) => handleNameChange(e.target.value)}
                 placeholder="e.g., Royal Tigers, Pune Falcons"
-                className="block w-full rounded-xl border border-[#D4AF37]/45 bg-black/55 px-3 py-2 text-sm font-semibold text-white placeholder:text-slate-500 focus:border-[#F5D26A] focus:outline-none"
+                className="block min-h-[48px] w-full rounded-xl border border-[#2B2B33] bg-[#0B0B0D] px-3.5 py-2.5 text-sm font-semibold text-[#F8F6F0] placeholder:text-[#A3A097]/60 focus:border-[#F5B041] focus:outline-none"
               />
             </div>
 
-            <div className="space-y-1">
+            <div className="space-y-1.5">
               <label
                 htmlFor="custom-team-code"
-                className="block text-[10.5px] font-extrabold uppercase tracking-wider text-slate-300"
+                className="block text-xs font-bold text-[#A3A097]"
               >
-                Short Badge Code (2–4 Letters)
+                Badge Code (2–4 letters)
               </label>
               <input
                 id="custom-team-code"
@@ -181,122 +188,102 @@ export const CustomTeamModal: React.FC<CustomTeamModalProps> = ({
                   setShortCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4));
                 }}
                 placeholder="RTG"
-                className="block w-28 rounded-xl border border-white/20 bg-black/55 px-3 py-2 font-mono-num text-sm font-extrabold uppercase tracking-wider text-[#FBE497] focus:border-[#F5D26A] focus:outline-none"
+                className="block min-h-[48px] w-32 rounded-xl border border-[#2B2B33] bg-[#0B0B0D] px-3.5 py-2.5 font-mono-num text-sm font-extrabold uppercase tracking-wider text-[#F5B041] focus:border-[#F5B041] focus:outline-none"
               />
             </div>
 
-            {/* Editable Tribute Colors */}
-            <div className="rounded-xl border border-[#D4AF37]/30 bg-black/35 p-3 space-y-2.5">
-              <div className="flex items-center justify-between">
-                <span className="inline-flex items-center gap-1.5 text-[10.5px] font-extrabold uppercase tracking-wider text-[#FBE497]">
-                  <Palette className="h-3.5 w-3.5" />
-                  <span>Jersey Colors (Editable)</span>
+            {/* Unlocked Flagship Default Kit Summary */}
+            <div
+              data-obsidian-venom-kit="true"
+              className="rounded-xl border border-[#10B981]/45 bg-[#0B0B0D] p-3 space-y-2"
+            >
+              <div className="flex items-center gap-2 text-xs font-bold text-[#F8F6F0]">
+                <Sparkles className="h-3.5 w-3.5 text-[#10B981] shrink-0" />
+                <span>Obsidian Venom · Ready to Play</span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2.5 text-[11px] font-mono-num tabular-nums text-[#A3A097]">
+                <span className="inline-flex items-center gap-1.5">
+                  <span
+                    className="h-3.5 w-3.5 rounded border border-white/25"
+                    style={{ backgroundColor: DEFAULT_TRIBUTE_PRIMARY_HEX }}
+                  />
+                  #0B0B0D
                 </span>
-                <button
-                  type="button"
-                  onClick={handleResetDefaults}
-                  className="text-[10px] font-bold text-emerald-300 hover:underline"
-                >
-                  Reset Navy &amp; Green
-                </button>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <label className="flex items-center gap-2 rounded-lg border border-white/15 bg-black/45 px-2.5 py-2 cursor-pointer">
-                  <input
-                    type="color"
-                    data-custom-primary-color="true"
-                    value={primaryHex}
-                    onChange={(e) => setPrimaryHex(e.target.value)}
-                    className="h-7 w-7 cursor-pointer rounded border-0 bg-transparent p-0"
+                <span className="inline-flex items-center gap-1.5">
+                  <span
+                    className="h-3.5 w-3.5 rounded border border-white/20"
+                    style={{
+                      background: `linear-gradient(135deg, ${DEFAULT_TRIBUTE_SECONDARY_HEX}, ${DEFAULT_VENOM_JADE_HEX})`,
+                    }}
                   />
-                  <div className="min-w-0">
-                    <div className="text-[9.5px] font-bold uppercase text-slate-300">
-                      Primary
-                    </div>
-                    <div className="font-mono-num text-[10px] font-extrabold text-white">
-                      {primaryHex.toUpperCase()}
-                    </div>
-                  </div>
-                </label>
-
-                <label className="flex items-center gap-2 rounded-lg border border-white/15 bg-black/45 px-2.5 py-2 cursor-pointer">
-                  <input
-                    type="color"
-                    data-custom-secondary-color="true"
-                    value={secondaryHex}
-                    onChange={(e) => setSecondaryHex(e.target.value)}
-                    className="h-7 w-7 cursor-pointer rounded border-0 bg-transparent p-0"
+                  Emerald/Jade
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span
+                    className="h-3.5 w-3.5 rounded border border-white/20"
+                    style={{ backgroundColor: DEFAULT_VENOM_GOLD_TRIM_HEX }}
                   />
-                  <div className="min-w-0">
-                    <div className="text-[9.5px] font-bold uppercase text-slate-300">
-                      Secondary
-                    </div>
-                    <div className="font-mono-num text-[10px] font-extrabold text-white">
-                      {secondaryHex.toUpperCase()}
-                    </div>
-                  </div>
-                </label>
+                  Gold Trim
+                </span>
               </div>
+              <p className="text-[11px] text-[#A3A097] leading-snug">
+                Athletic micro-mesh finish, Emerald-to-Jade chevrons, Matte Gold collar piping, and crisp white numbers. Customize further anytime in the Jersey Studio.
+              </p>
             </div>
 
             {error && (
-              <p role="alert" className="text-xs font-semibold text-rose-300">
+              <p role="alert" className="text-xs font-semibold text-[#E85D3F]">
                 {error}
               </p>
             )}
           </div>
 
-          {/* Live Kit Preview with Chest Branding Hierarchy */}
-          <div className="flex flex-col items-center justify-center rounded-xl border border-[#D4AF37]/35 bg-gradient-to-b from-[#081526]/80 via-[#09121C]/90 to-[#06080D]/95 p-3">
-            <div className="text-[9.5px] font-mono-num font-extrabold uppercase tracking-widest text-[#F5D26A] mb-1">
-              Live Tribute Kit Preview
+          {/* Live Flagship Obsidian Venom Kit Preview */}
+          <div className="flex flex-col items-center justify-center rounded-xl border border-[#10B981]/35 bg-gradient-to-b from-[#111816] via-[#141418] to-[#0B0B0D] p-3">
+            <div className="text-[11px] font-semibold text-[#10B981] mb-1">
+              Obsidian Venom Match Kit
             </div>
-            <div className="h-[198px] sm:h-[228px] w-full flex items-end justify-center">
+            <div className="h-[205px] sm:h-[225px] w-full flex items-end justify-center">
               <CricketAthleteRig
                 player={PREVIEW_ATHLETE}
                 pose="auction_idle"
                 teamCode={previewConfig.shortCode}
                 customFranchise={previewConfig}
+                customJerseyKit={defaultVenomKit}
                 isRankS
                 className="h-full w-auto max-w-full"
               />
             </div>
-            <div className="mt-1 text-center">
-              <div className="font-display text-xs font-extrabold uppercase tracking-wider text-white">
+            <div className="mt-1.5 text-center">
+              <div className="font-display text-sm font-extrabold text-[#F8F6F0]">
                 {effectiveName}
               </div>
-              <div className="font-mono-num text-[9px] font-bold text-[#FBE497]">
-                {INDIAN_ARMY_NAVY_TRIBUTE_BADGE}
+              <div className="text-[11px] font-semibold text-[#D4AF37]">
+                Black · Emerald · Matte Gold
               </div>
             </div>
           </div>
         </div>
 
-        <footer className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-t border-[#D4AF37]/25 bg-black/45 px-4 py-2.5">
-          <span className="text-[10.5px] text-slate-300">
-            Default tribute palette: Navy Blue (#0B1F3A) &amp; Army Green (#2F5D3A)
-          </span>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                soundEngine.playButtonTouch();
-                onClose();
-              }}
-              className="rounded-xl border border-white/20 bg-white/[0.06] px-4 py-2 text-xs font-bold text-slate-200 hover:text-white transition"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              data-confirm-custom-team="true"
-              className="gold-metallic-btn neu-press inline-flex items-center gap-1.5 rounded-xl px-5 py-2 font-display text-xs sm:text-sm font-extrabold uppercase tracking-wider"
-            >
-              <CheckCircle2 className="h-4 w-4" />
-              <span>Confirm Team</span>
-            </button>
-          </div>
+        <footer className="shrink-0 grid grid-cols-2 sm:flex sm:items-center sm:justify-end gap-2.5 border-t border-[#2B2B33] bg-[#0B0B0D]/90 px-4 py-3">
+          <button
+            type="button"
+            onClick={() => {
+              soundEngine.playButtonTouch();
+              onClose();
+            }}
+            className="min-h-[48px] rounded-xl border border-[#2B2B33] bg-[#1E1E24] px-4 py-2 text-xs font-bold text-[#F8F6F0]"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            data-confirm-custom-team="true"
+            className="gold-metallic-btn neu-press min-h-[48px] inline-flex items-center justify-center gap-1.5 rounded-xl px-5 py-2 font-display text-sm font-extrabold text-[#0B0B0D]"
+          >
+            <CheckCircle2 className="h-4 w-4 shrink-0" />
+            <span>Start Team</span>
+          </button>
         </footer>
       </form>
     </div>
@@ -326,36 +313,35 @@ export const TributeNotificationModal: React.FC<TributeNotificationModalProps> =
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Indian Army & Navy Tribute"
+      aria-label="Team Kit Confirmed"
       data-tribute-popup="true"
       className="fixed inset-0 z-[60] flex items-center justify-center bg-black/84 p-4 backdrop-blur-sm"
     >
-      <div className="w-full max-w-md rounded-2xl border border-[#D4AF37]/80 bg-gradient-to-br from-[#0B1F3A] via-[#0B1726] to-[#1D3B26] p-6 text-center shadow-[0_24px_70px_rgba(0,0,0,0.92)] space-y-4">
+      <div className="w-full max-w-md rounded-2xl border border-[#F5B041]/60 bg-[#141418] p-6 text-center shadow-[0_24px_70px_rgba(0,0,0,0.92)] space-y-4">
         <div
-          className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border-2 text-[#FBE497] shadow-lg"
+          className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border-2 text-[#F5B041] shadow-lg"
           style={{
             background: `linear-gradient(145deg, ${primaryHex}, ${secondaryHex})`,
-            borderColor: '#D4AF37',
+            borderColor: '#F5B041',
           }}
         >
           <Award className="h-7 w-7" />
         </div>
 
         <div className="space-y-1">
-          <div className="font-mono-num text-[10px] font-extrabold uppercase tracking-[0.2em] text-[#F5D26A]">
-            {INDIAN_ARMY_NAVY_TRIBUTE_BADGE}
+          <div className="font-mono-num text-[11px] font-bold text-[#F5B041]">
+            {STANDARD_LOCKED_SPONSOR_NAME}
           </div>
-          <h3 className="font-display text-2xl font-extrabold uppercase tracking-wide text-white">
-            {franchiseName}{' '}
-            <span className="text-[#FBE497]">({shortCode})</span>
+          <h3 className="font-display text-2xl font-extrabold text-[#F8F6F0]">
+            {franchiseName} <span className="text-[#F5B041]">({shortCode})</span>
           </h3>
         </div>
 
         <p
           data-tribute-message="true"
-          className="rounded-xl border border-[#D4AF37]/35 bg-black/35 px-4 py-3 text-sm font-medium leading-relaxed text-slate-100"
+          className="rounded-xl border border-[#10B981]/35 bg-[#0B0B0D] px-4 py-3 text-sm leading-relaxed text-[#A3A097]"
         >
-          {INDIAN_ARMY_NAVY_TRIBUTE_MESSAGE}
+          Your unlocked <strong className="text-[#F8F6F0]">Obsidian Venom</strong> Black &amp; Emerald Green match kit with Matte Gold trim and crisp white numbers is ready for the auction stage.
         </p>
 
         <button
@@ -365,9 +351,9 @@ export const TributeNotificationModal: React.FC<TributeNotificationModalProps> =
             soundEngine.playButtonTouch();
             onAcknowledge();
           }}
-          className="gold-metallic-btn neu-press w-full rounded-xl py-2.5 font-display text-sm font-extrabold uppercase tracking-wider"
+          className="gold-metallic-btn neu-press min-h-[48px] w-full rounded-xl py-2.5 font-display text-sm font-extrabold text-[#0B0B0D]"
         >
-          Jai Hind · Continue
+          Continue
         </button>
       </div>
     </div>

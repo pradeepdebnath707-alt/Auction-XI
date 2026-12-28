@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  ArrowLeftRight,
   Award,
   BarChart3,
   Database,
@@ -32,7 +33,7 @@ import { AudioSettings, SimSpeedPref, soundEngine } from '../utils/soundEngine';
 import { BrandLogo } from './BrandLogo';
 import { HistoryDrawer } from './HistoryDrawer';
 
-export type DockTabId = 'AUCTION' | 'SQUAD' | 'MATCHES' | 'STANDINGS' | 'AWARDS';
+export type DockTabId = 'AUCTION' | 'SQUAD' | 'MATCHES' | 'STANDINGS' | 'AWARDS' | 'TRADES';
 
 interface TopHudBarProps {
   roomBadge: string;
@@ -138,9 +139,9 @@ export const TopHudBar: React.FC<TopHudBarProps> = ({
           }`}
         >
           {/* Left: Crest + Brand + Active Save / Career Pill */}
-          <div className="flex flex-nowrap items-center gap-1.5 sm:gap-2 min-w-0">
+          <div className="flex flex-nowrap items-center gap-1.5 sm:gap-2 min-w-0 overflow-hidden">
             <div
-              className={`${isVintage ? 'vintage-bronze-pill' : 'neu-pill'} inline-flex items-center gap-1.5 sm:gap-2 text-xs min-w-0 ${
+              className={`${isVintage ? 'vintage-bronze-pill' : 'neu-pill'} inline-flex items-center gap-1.5 sm:gap-2 text-xs min-w-0 max-w-full overflow-hidden ${
                 compact ? 'h-[28px] px-2' : 'h-[30px] px-2 sm:px-3'
               }`}
             >
@@ -161,20 +162,27 @@ export const TopHudBar: React.FC<TopHudBarProps> = ({
                 </span>
               )}
               <span
-                className={`font-display font-extrabold tracking-wide whitespace-nowrap shrink-0 ${
+                className={`font-display font-extrabold tracking-wide whitespace-nowrap shrink-0 hidden sm:inline ${
                   isVintage ? 'vintage-gold-text' : 'gold-metallic-text'
                 } ${
-                  compact ? 'text-[11px] sm:text-xs' : 'text-[11px] sm:text-sm'
+                  compact ? 'text-xs' : 'text-sm'
                 }`}
               >
                 MY AUCTION SQUAD
               </span>
+              <span
+                className={`font-display text-[11px] font-extrabold tracking-wide whitespace-nowrap shrink-0 sm:hidden ${
+                  isVintage ? 'vintage-gold-text' : 'gold-metallic-text'
+                }`}
+              >
+                MAS
+              </span>
               {!compact && (
                 <>
-                  <span className="text-slate-600 shrink-0" aria-hidden="true">
+                  <span className="text-slate-600 shrink-0 hidden md:inline" aria-hidden="true">
                     ·
                   </span>
-                  <span className="truncate max-w-[125px] sm:max-w-[260px] md:max-w-xs font-mono-num text-[10px] sm:text-[11px] font-semibold text-sky-200">
+                  <span className="truncate hidden md:inline md:max-w-xs font-mono-num text-[11px] font-semibold text-sky-200">
                     {roomBadge}
                   </span>
                 </>
@@ -232,7 +240,11 @@ export const TopHudBar: React.FC<TopHudBarProps> = ({
               </div>
             )}
 
-            {rightActions}
+            {rightActions && (
+              <div className="hidden sm:flex items-center gap-1.5 shrink-0">
+                {rightActions}
+              </div>
+            )}
 
             <button
               type="button"
@@ -674,12 +686,12 @@ export const ArcadeSettingsModal: React.FC<ArcadeSettingsModalProps> = ({
               </div>
 
               {/* Developer Mode / Debug Code */}
-              <div className="neu-inset border-[#F5B041]/25 p-3.5 space-y-2">
+              <div className="neu-inset border-[#F5B041]/25 p-3.5 space-y-2.5">
                 <div className="flex items-center justify-between gap-2 min-w-0">
                   <div className="flex items-center gap-2 min-w-0">
                     <KeyRound className="h-4 w-4 text-[#F5B041] shrink-0" />
                     <span className="text-xs font-bold text-[#F8F6F0] truncate">
-                      Developer Mode / Debug Code
+                      Developer Tools (Code: 0000)
                     </span>
                   </div>
                   {devModeUnlocked && (
@@ -690,7 +702,7 @@ export const ArcadeSettingsModal: React.FC<ArcadeSettingsModalProps> = ({
                         soundEngine.playButtonTouch();
                         toggleDevMode?.();
                       }}
-                      className={`neu-press rounded-full px-2.5 py-0.5 font-mono-num text-[10px] font-extrabold whitespace-nowrap shrink-0 border ${
+                      className={`neu-press min-h-[40px] rounded-full px-3 py-1 font-mono-num text-[10.5px] font-extrabold whitespace-nowrap shrink-0 border ${
                         devModeEnabled
                           ? 'border-[#F5B041]/70 bg-[#F5B041]/20 text-[#F5B041]'
                           : 'border-white/15 bg-[#141418] text-[#A3A097]'
@@ -719,7 +731,7 @@ export const ArcadeSettingsModal: React.FC<ArcadeSettingsModalProps> = ({
                             soundEngine.playSoldHammer();
                             setDevCodeMsg({
                               ok: true,
-                              text: 'Unlocked — unlimited ₹ Treasury & Purse active (slot flagged).',
+                              text: 'DEV MODE ON — toggle OFF anytime to restore exact original Purse & Treasury.',
                             });
                             setDevCodeInput('');
                           } else {
@@ -730,8 +742,8 @@ export const ArcadeSettingsModal: React.FC<ArcadeSettingsModalProps> = ({
                       }}
                       aria-label="Developer Mode debug passcode"
                       data-dev-code-input="true"
-                      placeholder="Enter code..."
-                      className="flex-1 min-w-0 rounded-lg border border-[#2B2B33] bg-[#0B0B0D] px-2.5 py-1.5 font-mono-num text-xs text-[#F8F6F0] placeholder:text-[#A3A097]/60 focus:border-[#F5B041] focus:outline-none"
+                      placeholder="Enter 4-digit code..."
+                      className="flex-1 min-w-0 min-h-[44px] rounded-lg border border-[#2B2B33] bg-[#0B0B0D] px-3 py-2 font-mono-num text-xs text-[#F8F6F0] placeholder:text-[#A3A097]/60 focus:border-[#F5B041] focus:outline-none"
                     />
                     <button
                       type="button"
@@ -742,7 +754,7 @@ export const ArcadeSettingsModal: React.FC<ArcadeSettingsModalProps> = ({
                           soundEngine.playSoldHammer();
                           setDevCodeMsg({
                             ok: true,
-                            text: 'Unlocked — unlimited ₹ Treasury & Purse active (slot flagged).',
+                            text: 'DEV MODE ON — toggle OFF anytime to restore exact original Purse & Treasury.',
                           });
                           setDevCodeInput('');
                         } else {
@@ -750,20 +762,22 @@ export const ArcadeSettingsModal: React.FC<ArcadeSettingsModalProps> = ({
                           setDevCodeMsg({ ok: false, text: 'Invalid code.' });
                         }
                       }}
-                      className="neu-press rounded-lg border border-[#F5B041]/55 bg-[#F5B041]/15 px-3 py-1.5 text-[11px] font-extrabold text-[#F5B041] hover:bg-[#F5B041] hover:text-[#0B0B0D] whitespace-nowrap shrink-0"
+                      className="neu-press min-h-[44px] rounded-lg border border-[#F5B041]/55 bg-[#F5B041]/15 px-3.5 py-2 text-xs font-extrabold text-[#F5B041] hover:bg-[#F5B041] hover:text-[#0B0B0D] whitespace-nowrap shrink-0"
                     >
                       Unlock
                     </button>
                   </div>
                 ) : (
-                  <p className="text-[10.5px] text-[#A3A097]">
-                    Grants unlimited INR ₹ Club Treasury &amp; Auction Purse for testing. Saves using debug currency are flagged in Legacy Vault.
+                  <p className="text-[11px] leading-relaxed text-[#A3A097]">
+                    {devModeEnabled
+                      ? 'Active: unlimited INR ₹ test funds & jersey previews enabled. Toggle OFF to restore your exact original Auction Purse and Club Treasury.'
+                      : 'Paused: exact original Auction Purse and Club Treasury balances have been restored.'}
                   </p>
                 )}
 
                 {devCodeMsg && (
                   <p
-                    className={`text-[10.5px] font-semibold ${
+                    className={`text-[11px] font-semibold ${
                       devCodeMsg.ok ? 'text-[#22C55E]' : 'text-[#E85D3F]'
                     }`}
                   >
@@ -804,6 +818,7 @@ interface BottomNavDockProps {
   disabledTabs?: DockTabId[];
   compact?: boolean;
   theme?: 'default' | 'vintage';
+  showTradesTab?: boolean;
 }
 
 const DOCK_ITEMS: Array<{
@@ -818,14 +833,22 @@ const DOCK_ITEMS: Array<{
   { id: 'AWARDS', label: 'AWARDS', Icon: Award },
 ];
 
+const TRADES_DOCK_ITEM: {
+  id: DockTabId;
+  label: string;
+  Icon: React.FC<{ className?: string }>;
+} = { id: 'TRADES', label: 'TRADES', Icon: ArrowLeftRight };
+
 export const BottomNavDock: React.FC<BottomNavDockProps> = ({
   activeTab,
   onSelectTab,
   disabledTabs = [],
   compact = false,
   theme = 'default',
+  showTradesTab = false,
 }) => {
   const isVintage = theme === 'vintage';
+  const visibleItems = showTradesTab ? [...DOCK_ITEMS, TRADES_DOCK_ITEM] : DOCK_ITEMS;
   return (
     <nav
       aria-label="Primary Game Navigation Dock"
@@ -838,7 +861,7 @@ export const BottomNavDock: React.FC<BottomNavDockProps> = ({
           ? isVintage
             ? 'h-[38px] px-3 py-0.5 border-t border-[#9C7A3C]/40'
             : 'h-[38px] px-3 py-0.5 border-t border-blue-400/10'
-          : 'px-3 pb-2.5 pt-1.5'
+          : 'px-2 pb-2 pt-1.5 safe-area-pb'
       }`}
     >
       <div
@@ -846,13 +869,13 @@ export const BottomNavDock: React.FC<BottomNavDockProps> = ({
           isVintage
             ? 'vintage-bronze-pill bg-[#0E1014]/94'
             : 'neu-pill bg-[#120D24]/95'
-        } flex items-center backdrop-blur-md ${
+        } flex items-center max-w-full overflow-x-auto neu-scroll backdrop-blur-md ${
           compact
             ? 'h-[30px] w-full max-w-[780px] justify-center gap-1 px-1.5 py-0.5'
-            : 'gap-1 sm:gap-2 px-2 py-1.5'
+            : 'gap-0.5 sm:gap-2 px-1.5 py-1'
         }`}
       >
-        {DOCK_ITEMS.map(({ id, label, Icon }) => {
+        {visibleItems.map(({ id, label, Icon }) => {
           const isActive = activeTab === id;
           const isDisabled = disabledTabs.includes(id);
           return (

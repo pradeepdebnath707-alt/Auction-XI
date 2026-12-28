@@ -1,6 +1,7 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
+  ArrowLeftRight,
   Award,
   Building2,
   Crown,
@@ -24,24 +25,31 @@ import { formatCr } from '../engine/auctionEngine';
 import {
   COACHING_TIER_COST_CR,
   computeCoachingBoosts,
+  computeOffBooksSwapPreview,
   computePitchTacticalPreview,
   computeValuationMilestoneCr,
   createMentorshipPairing,
   createRookieSchoolPlayer,
   DYNASTY_MAX_SEASONS,
+  evaluateCycleRetentionStatus,
   executeOffBooksSwap,
   getRetirementForecasts,
   MEDICAL_TIERS,
   MODULAR_PITCH_SPECS,
+  ROOKIE_ACADEMY_LEVELS,
   SCOUTING_TIERS,
   setScoutingFocus,
   STADIUM_TIERS,
   STYLING_SALON_COST_CR,
+  TRAINING_FACILITY_TIERS,
   unlockOrInstallModularPitch,
   upgradeCoachSlot,
   upgradeMedicalFacility,
+  upgradeRookieAcademy,
   upgradeScoutingNetwork,
   upgradeStadiumTier,
+  upgradeTrainingFacility,
+  validateRookieSchoolEntry,
   applyStylingSalonCustomization,
 } from '../engine/careerDynastyEngine';
 import {
@@ -59,8 +67,19 @@ import {
 } from '../engine/types';
 import { soundEngine } from '../utils/soundEngine';
 import { CricketAthleteRig } from './CricketAthleteRig';
+import { DynastyTradeWindowPanel } from './DynastyTradeWindowPanel';
 import { TopHudBar } from './GameHudChrome';
 import { JerseyStudioModal } from './JerseyStudioModal';
+import { PaymentConfirmModal } from './PaymentConfirmModal';
+
+export type DynastyTab =
+  | 'OVERVIEW'
+  | 'TRADES'
+  | 'TREASURY'
+  | 'FACILITIES'
+  | 'ROOKIE_SALON'
+  | 'LIFECYCLE'
+  | 'STADIUM';
 
 interface CareerDynastyHubScreenProps {
   dynasty: CareerDynastyState;
@@ -68,6 +87,7 @@ interface CareerDynastyHubScreenProps {
   userFranchiseId: string;
   fixtures: MatchFixture[];
   devMode: boolean;
+  initialTab?: DynastyTab;
   onUpdateDynasty: (nextDynasty: CareerDynastyState, nextFranchises?: Franchise[]) => void;
   onAddRookieToAuctionPool: (player: Player) => void;
   onProceedToPreSeasonAuction: () => void;
@@ -77,13 +97,13 @@ interface CareerDynastyHubScreenProps {
   onOpenLegacyVault: () => void;
 }
 
-type DynastyTab =
-  | 'OVERVIEW'
-  | 'TREASURY'
-  | 'FACILITIES'
-  | 'ROOKIE_SALON'
-  | 'LIFECYCLE'
-  | 'STADIUM';
+interface PendingPaymentRequest {
+  title: string;
+  subtitle: string;
+  costCr: number;
+  confirmLabel?: string;
+  onConfirm: () => void;
+}
 
 export const CareerDynastyHubScreen: React.FC<CareerDynastyHubScreenProps> = ({
   dynasty,
@@ -91,6 +111,7 @@ export const CareerDynastyHubScreen: React.FC<CareerDynastyHubScreenProps> = ({
   userFranchiseId,
   fixtures,
   devMode,
+  initialTab = 'OVERVIEW',
   onUpdateDynasty,
   onAddRookieToAuctionPool,
   onProceedToPreSeasonAuction,
@@ -99,16 +120,31 @@ export const CareerDynastyHubScreen: React.FC<CareerDynastyHubScreenProps> = ({
   onAdvanceNextSeason,
   onOpenLegacyVault,
 }) => {
-  const [tab, setTab] = useState<DynastyTab>('OVERVIEW');
+  const [tab, setTab] = useState<DynastyTab>(initialTab);
   const [jerseyModalOpen, setJerseyModalOpen] = useState(false);
   const [toast, setToast] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const [pendingPayment, setPendingPayment] = useState<PendingPaymentRequest | null>(null);
 
-  // Rookie School state
+  useEffect(() => {
+    setTab(initialTab);
+  }, [initialTab]);
+
+  // Rookie School state (level-gated potential curve: 50, 52, 54, 56, 58)
+  const academyLevel = (dynasty.academyLevel ?? 1) as 1 | 2 | 3 | 4 | 5;
+  const academySpec = ROOKIE_ACADEMY_LEVELS[academyLevel] ?? ROOKIE_ACADEMY_LEVELS[1];
+  const rookiesUsed = dynasty.rookiesCreatedCount ?? 0;
   const [rookieName, setRookieName] = useState('');
   const [rookieRole, setRookieRole] = useState<PlayerRole>('BAT');
-  const [rookieBat, setRookieBat] = useState(74);
-  const [rookieBowl, setRookieBowl] = useState(52);
-  const [rookiePot, setRookiePot] = useState(86);
+  const [rookieBat, setRookieBat] = useState(Math.min(44, academySpec.maxPotential));
+  const [rookieBowl, setRookieBowl] = useState(Math.min(38, academySpec.maxPotential));
+  const [rookiePot, setRookiePot] = useState(academySpec.maxPotential);
+  const [rookieError, setRookieError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setRookiePot((prev) => Math.min(prev, academySpec.maxPotential));
+    setRookieBat((prev) => Math.min(prev, academySpec.maxPotential));
+    setRookieBowl((prev) => Math.min(prev, academySpec.maxPotential));
+  }, [academySpec.maxPotential]);
 
   // Styling Salon state
   const userFranchise =
@@ -119,6 +155,8 @@ export const CareerDynastyHubScreen: React.FC<CareerDynastyHubScreenProps> = ({
   const [salonBeard, setSalonBeard] = useState<BeardStyleId>('stubble');
   const [salonHair, setSalonHair] = useState<HairStyleId>('fade_pomp');
   const [salonSpecs, setSalonSpecs] = useState<SpecsStyleId>('none');
+  const [salonCape, setSalonCape] = useState<NonNullable<Player['appearance']>['capeStyle']>('none');
+  const [salonGoldChain, setSalonGoldChain] = useState(false);
   const [salonNick, setSalonNick] = useState('');
 
   // Off-the-books swap state
@@ -126,6 +164,7 @@ export const CareerDynastyHubScreen: React.FC<CareerDynastyHubScreenProps> = ({
   const [swapTeamId, setSwapTeamId] = useState(rivalFranchises[0]?.id ?? '');
   const selectedSwapTeam = rivalFranchises.find((f) => f.id === swapTeamId) ?? rivalFranchises[0];
   const [swapPlayerId, setSwapPlayerId] = useState(selectedSwapTeam?.squad[0]?.player.id ?? '');
+  const [swapOutgoingPlayerId, setSwapOutgoingPlayerId] = useState('');
   const [swapCashCr, setSwapCashCr] = useState(4.5);
 
   // Mentorship state
@@ -139,6 +178,34 @@ export const CareerDynastyHubScreen: React.FC<CareerDynastyHubScreenProps> = ({
   const retirementForecasts = useMemo(
     () => getRetirementForecasts(squadPlayers),
     [squadPlayers],
+  );
+  const cycleRetention = useMemo(
+    () => evaluateCycleRetentionStatus(dynasty.seasonNumber, userFranchise?.squad ?? []),
+    [dynasty.seasonNumber, userFranchise],
+  );
+  const swapPreview = useMemo(
+    () =>
+      computeOffBooksSwapPreview({
+        state: dynasty,
+        franchises,
+        userFranchiseId,
+        targetFranchiseId: selectedSwapTeam?.id ?? swapTeamId,
+        targetPlayerId: swapPlayerId,
+        outgoingPlayerId: swapOutgoingPlayerId || undefined,
+        treasuryCashPaidCr: Math.max(0, Number(swapCashCr) || 0),
+        devMode,
+      }),
+    [
+      dynasty,
+      franchises,
+      userFranchiseId,
+      selectedSwapTeam?.id,
+      swapTeamId,
+      swapPlayerId,
+      swapOutgoingPlayerId,
+      swapCashCr,
+      devMode,
+    ],
   );
   const pitchPreview = useMemo(
     () => computePitchTacticalPreview(squadPlayers, dynasty.stadium.activePitch),
@@ -160,7 +227,7 @@ export const CareerDynastyHubScreen: React.FC<CareerDynastyHubScreenProps> = ({
     nextTreasuryCr: number,
     chargedCr: number,
     logLabel: string,
-    updatedPlayerNumber?: { playerId: string; jerseyNumber: number },
+    updatedPlayerNumber?: { playerId: string; jerseyNumber: number; jerseyNumberLabel?: string },
   ) => {
     const nextDynasty: CareerDynastyState = {
       ...dynasty,
@@ -189,7 +256,16 @@ export const CareerDynastyHubScreen: React.FC<CareerDynastyHubScreenProps> = ({
         squad: updatedPlayerNumber
           ? f.squad.map((s) =>
               s.player.id === updatedPlayerNumber.playerId
-                ? { ...s, player: { ...s.player, jerseyNumber: updatedPlayerNumber.jerseyNumber } }
+                ? {
+                    ...s,
+                    player: {
+                      ...s.player,
+                      jerseyNumber: updatedPlayerNumber.jerseyNumber,
+                      jerseyNumberLabel:
+                        updatedPlayerNumber.jerseyNumberLabel ??
+                        String(updatedPlayerNumber.jerseyNumber),
+                    },
+                  }
                 : s,
             )
           : f.squad,
@@ -206,7 +282,7 @@ export const CareerDynastyHubScreen: React.FC<CareerDynastyHubScreenProps> = ({
   return (
     <main
       data-career-dynasty-hub="true"
-      className="relative flex h-[100dvh] w-full flex-col overflow-hidden bg-[#0B0B0D] text-[#F8F6F0]"
+      className="relative flex h-[100dvh] w-full flex-col overflow-hidden bg-[#0B0B0D] text-[#F8F6F0] safe-area-pt"
     >
       <TopHudBar
         roomBadge={`CAREER DYNASTY · S${dynasty.seasonNumber}/${DYNASTY_MAX_SEASONS} · CHAIRPERSON`}
@@ -304,8 +380,9 @@ export const CareerDynastyHubScreen: React.FC<CareerDynastyHubScreenProps> = ({
       <nav className="shrink-0 flex items-center gap-1.5 border-b border-[#2B2B33] bg-[#0B0B0D] px-3 py-1.5 overflow-x-auto neu-scroll">
         {([
           { id: 'OVERVIEW', label: 'Chairperson Hub', Icon: Crown, color: 'text-[#F5B041]' },
-          { id: 'TREASURY', label: 'Treasury & Swaps', Icon: Landmark, color: 'text-[#22C55E]' },
-          { id: 'FACILITIES', label: 'Medical & Staff', Icon: Activity, color: 'text-[#38BDF8]' },
+          { id: 'TRADES', label: 'Trades', Icon: ArrowLeftRight, color: 'text-[#F5B041]' },
+          { id: 'FACILITIES', label: '4-Path Upgrades', Icon: Activity, color: 'text-[#38BDF8]' },
+          { id: 'TREASURY', label: 'Treasury & Ledger', Icon: Landmark, color: 'text-[#22C55E]' },
           { id: 'ROOKIE_SALON', label: 'Rookie & Salon', Icon: GraduationCap, color: 'text-[#22C55E]' },
           { id: 'LIFECYCLE', label: 'Mentors & HoF', Icon: Wind, color: 'text-[#8B5CF6]' },
           { id: 'STADIUM', label: 'Stadium & Pitch', Icon: Building2, color: 'text-[#E85D3F]' },
@@ -313,12 +390,13 @@ export const CareerDynastyHubScreen: React.FC<CareerDynastyHubScreenProps> = ({
           <button
             key={id}
             type="button"
+            data-dynasty-tab={id}
             onClick={() => {
               soundEngine.playButtonTouch();
               setTab(id);
               setToast(null);
             }}
-            className={`neu-press inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold whitespace-nowrap shrink-0 ${
+            className={`neu-press inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold whitespace-nowrap shrink-0 ${
               tab === id
                 ? 'gold-metallic-btn text-[#0B0B0D]'
                 : 'border border-[#2B2B33] bg-[#141418] text-[#A3A097] hover:text-[#F8F6F0]'
@@ -343,7 +421,7 @@ export const CareerDynastyHubScreen: React.FC<CareerDynastyHubScreenProps> = ({
       )}
 
       {/* Main Scrollable Content */}
-      <div className="flex-1 min-h-0 overflow-y-auto neu-scroll p-3 sm:p-4">
+      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain neu-scroll p-3 sm:p-4 safe-area-pb">
         <div className="mx-auto max-w-[1280px] space-y-3">
           {/* OVERVIEW */}
           {tab === 'OVERVIEW' && (
@@ -402,7 +480,7 @@ export const CareerDynastyHubScreen: React.FC<CareerDynastyHubScreenProps> = ({
                         className="gold-metallic-btn neu-press rounded-xl px-4 py-2 text-xs font-extrabold text-[#0B0B0D]"
                       >
                         {dynasty.seasonNumber >= DYNASTY_MAX_SEASONS
-                          ? 'Dynasty Complete'
+                          ? 'View Closing Ceremony'
                           : `Launch Season ${dynasty.seasonNumber + 1}`}
                       </button>
                     )}
@@ -430,6 +508,44 @@ export const CareerDynastyHubScreen: React.FC<CareerDynastyHubScreenProps> = ({
                     </div>
                   </div>
                 </div>
+
+                {/* Anchor Star Core & Loyalty Snapshot */}
+                {userFranchise && userFranchise.squad.some((s) => s.player.isAnchorStar) && (
+                  <div className="rounded-xl border border-[#F5B041]/35 bg-[#0B0B0D] p-3 space-y-2">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="font-extrabold text-[#F5B041]">Anchor Star Core (Procedural)</span>
+                      <span className="text-[11px] text-slate-400">
+                        {franchises.length} League Franchises · {userFranchise.squad.length} Players
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      {userFranchise.squad
+                        .filter((s) => s.player.isAnchorStar)
+                        .map((s) => (
+                          <div
+                            key={s.player.id}
+                            className="flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-[#141418] px-3 py-2 text-xs"
+                          >
+                            <div className="min-w-0">
+                              <div className="truncate font-bold text-white">{s.player.name}</div>
+                              <div className="truncate text-[10.5px] text-[#F5B041]">
+                                {(s.player.anchorTraits ?? ['Captain Material']).join(' · ')}
+                              </div>
+                            </div>
+                            <span className="shrink-0 font-mono-num text-xs font-extrabold tabular-nums text-white">
+                              OVR {s.player.currentFranchiseOVR ?? s.player.ovr ?? 86}
+                            </span>
+                          </div>
+                        ))}
+                    </div>
+                  </div>
+                )}
+
+                {dynasty.pendingExpansionAnnouncement && dynasty.pendingExpansionAnnouncement.length > 0 && (
+                  <div className="rounded-xl border border-[#38BDF8]/50 bg-[#38BDF8]/12 px-3 py-2 text-xs text-[#BAE6FD]">
+                    <strong>League Expansion:</strong> {dynasty.pendingExpansionAnnouncement.join(' ')}
+                  </div>
+                )}
 
                 {lastReport && (
                   <div className="rounded-xl border border-[#F5B041]/40 bg-[#1E1E24] p-3 text-xs space-y-1">
@@ -514,76 +630,167 @@ export const CareerDynastyHubScreen: React.FC<CareerDynastyHubScreenProps> = ({
                   ))}
                 </div>
 
-                {/* Off-the-Books Cash Swap */}
-                <div className="rounded-xl border border-[#F5B041]/40 bg-[#1E1E24] p-3 space-y-2">
-                  <div className="text-xs font-extrabold text-[#F5B041]">
-                    Off-the-Books Cash Trade (Uses Club Treasury Only)
+                {/* Combined Player-for-Player + INR Cash Trade */}
+                <div className="rounded-xl border border-[#F5B041]/40 bg-[#1E1E24] p-3 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-1">
+                    <div className="text-xs font-extrabold text-[#F5B041]">
+                      Post-Season Trade: Player Swap + INR Cash
+                    </div>
+                    <span className="rounded border border-[#22C55E]/40 bg-[#22C55E]/10 px-1.5 py-0.5 text-[10px] font-bold text-[#22C55E]">
+                      {swapPreview.isCombinedSwap ? 'SWAP + CASH' : 'CASH TRANSFER'}
+                    </span>
                   </div>
                   <p className="text-[10.5px] text-[#A3A097]">
-                    Official Auction Purse stays untouched ({formatCr(userFranchise?.purseRemainingCr ?? 0)}). Cash deducts from Club Treasury.
+                    Combine an outgoing player with direct Club Treasury INR cash (or set cash to ₹0 for a pure swap). Auction Purse stays untouched ({formatCr(userFranchise?.purseRemainingCr ?? 0)}).
                   </p>
                   {rivalFranchises.length === 0 ? (
                     <p className="text-xs text-[#A3A097]">Finish your first auction to unlock rival cash swaps.</p>
                   ) : (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      <select
-                        value={swapTeamId}
-                        onChange={(e) => {
-                          setSwapTeamId(e.target.value);
-                          const team = rivalFranchises.find((f) => f.id === e.target.value);
-                          setSwapPlayerId(team?.squad[0]?.player.id ?? '');
-                        }}
-                        className="rounded-lg border border-[#2B2B33] bg-[#0B0B0D] px-2 py-1.5 text-xs text-[#F8F6F0]"
-                      >
-                        {rivalFranchises.map((f) => (
-                          <option key={f.id} value={f.id}>{f.name}</option>
-                        ))}
-                      </select>
-                      <select
-                        value={swapPlayerId}
-                        onChange={(e) => setSwapPlayerId(e.target.value)}
-                        className="rounded-lg border border-[#2B2B33] bg-[#0B0B0D] px-2 py-1.5 text-xs text-[#F8F6F0]"
-                      >
-                        {(selectedSwapTeam?.squad ?? []).map((s) => (
-                          <option key={s.player.id} value={s.player.id}>
-                            {s.player.name} ({s.player.role})
-                          </option>
-                        ))}
-                      </select>
-                      <div className="flex items-center gap-2 text-xs">
-                        <span className="text-[#A3A097]">Cash (₹ Cr):</span>
+                      <label className="space-y-1 text-[10px] font-bold uppercase text-[#A3A097]">
+                        <span>Rival Club</span>
+                        <select
+                          value={swapTeamId}
+                          onChange={(e) => {
+                            setSwapTeamId(e.target.value);
+                            const team = rivalFranchises.find((f) => f.id === e.target.value);
+                            setSwapPlayerId(team?.squad[0]?.player.id ?? '');
+                          }}
+                          className="w-full min-h-[40px] rounded-lg border border-[#2B2B33] bg-[#0B0B0D] px-2 py-1.5 text-xs normal-case text-[#F8F6F0]"
+                        >
+                          {rivalFranchises.map((f) => (
+                            <option key={f.id} value={f.id}>{f.name}</option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="space-y-1 text-[10px] font-bold uppercase text-[#A3A097]">
+                        <span>Incoming Player</span>
+                        <select
+                          value={swapPlayerId}
+                          onChange={(e) => setSwapPlayerId(e.target.value)}
+                          className="w-full min-h-[40px] rounded-lg border border-[#2B2B33] bg-[#0B0B0D] px-2 py-1.5 text-xs normal-case text-[#F8F6F0]"
+                        >
+                          {(selectedSwapTeam?.squad ?? []).map((s) => (
+                            <option key={s.player.id} value={s.player.id}>
+                              {s.player.name} ({s.player.role} · ₹{s.boughtPriceCr.toFixed(1)}Cr)
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="space-y-1 text-[10px] font-bold uppercase text-[#A3A097]">
+                        <span>Outgoing Player (Optional)</span>
+                        <select
+                          value={swapOutgoingPlayerId}
+                          onChange={(e) => setSwapOutgoingPlayerId(e.target.value)}
+                          className="w-full min-h-[40px] rounded-lg border border-[#2B2B33] bg-[#0B0B0D] px-2 py-1.5 text-xs normal-case text-[#F8F6F0]"
+                        >
+                          <option value="">None (Cash Only Transfer)</option>
+                          {(userFranchise?.squad ?? []).map((s) => (
+                            <option key={s.player.id} value={s.player.id}>
+                              {s.player.name} ({s.player.role} · ₹{s.boughtPriceCr.toFixed(1)}Cr)
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="space-y-1 text-[10px] font-bold uppercase text-[#A3A097]">
+                        <span>Treasury Cash Added (₹ Cr)</span>
                         <input
                           type="number"
-                          min={0.5}
+                          min={0}
                           step={0.5}
                           value={swapCashCr}
-                          onChange={(e) => setSwapCashCr(Number(e.target.value))}
-                          className="w-20 rounded-lg border border-[#2B2B33] bg-[#0B0B0D] px-2 py-1 font-mono-num text-[#F5B041]"
+                          onChange={(e) => setSwapCashCr(Math.max(0, Number(e.target.value)))}
+                          className="w-full min-h-[40px] rounded-lg border border-[#2B2B33] bg-[#0B0B0D] px-2 py-1.5 text-xs font-mono-num text-[#F5B041]"
                         />
-                      </div>
+                      </label>
                       <button
                         type="button"
+                        disabled={!swapPreview.valid}
                         onClick={() => {
-                          const res = executeOffBooksSwap({
-                            state: dynasty,
-                            franchises,
-                            userFranchiseId,
-                            targetFranchiseId: selectedSwapTeam?.id ?? swapTeamId,
-                            targetPlayerId: swapPlayerId,
-                            treasuryCashPaidCr: swapCashCr,
-                            devMode,
+                          const cost = Math.max(0, Number(swapCashCr) || 0);
+                          setPendingPayment({
+                            title: swapPreview.isCombinedSwap
+                              ? 'Confirm Combined Swap + Cash Deal'
+                              : 'Confirm Off-the-Books Cash Transfer',
+                            subtitle: `Cash deducts strictly from Club Treasury (non-negative balance enforced). Official Auction Purse remains unchanged.`,
+                            costCr: cost,
+                            confirmLabel: 'Approve Trade',
+                            onConfirm: () => {
+                              const res = executeOffBooksSwap({
+                                state: dynasty,
+                                franchises,
+                                userFranchiseId,
+                                targetFranchiseId: selectedSwapTeam?.id ?? swapTeamId,
+                                targetPlayerId: swapPlayerId,
+                                outgoingPlayerId: swapOutgoingPlayerId || undefined,
+                                treasuryCashPaidCr: cost,
+                                devMode,
+                              });
+                              if (!res.ok) return showMsg('err', res.error ?? 'Trade failed');
+                              soundEngine.playSoldHammer();
+                              onUpdateDynasty(res.state, res.franchises);
+                              setSwapOutgoingPlayerId('');
+                              showMsg('ok', swapPreview.isCombinedSwap ? 'Combined Swap + Cash Deal completed!' : 'Cash Transfer completed!');
+                            },
                           });
-                          if (!res.ok) return showMsg('err', res.error ?? 'Trade failed');
-                          soundEngine.playSoldHammer();
-                          onUpdateDynasty(res.state, res.franchises);
-                          showMsg('ok', 'Off-the-Books Cash Swap completed!');
                         }}
-                        className="gold-metallic-btn neu-press rounded-lg px-3 py-1.5 text-xs font-extrabold text-[#0B0B0D]"
+                        className={`sm:col-span-2 min-h-[44px] rounded-lg px-3 py-1.5 text-xs font-extrabold transition-all ${
+                          swapPreview.valid
+                            ? 'gold-metallic-btn neu-press text-[#0B0B0D]'
+                            : 'border border-[#E85D3F]/50 bg-[#E85D3F]/10 text-[#E85D3F] cursor-not-allowed'
+                        }`}
                       >
-                        Execute Swap
+                        {swapPreview.valid
+                          ? swapPreview.isCombinedSwap
+                            ? `Execute Swap${swapPreview.cashPaidCr > 0 ? ` + ₹${swapPreview.cashPaidCr.toFixed(1)} Cr` : ' (Player-for-Player)'}`
+                            : `Execute Cash Transfer (₹${swapPreview.cashPaidCr.toFixed(1)} Cr)`
+                          : swapPreview.error ?? 'Invalid Trade'}
                       </button>
                     </div>
                   )}
+
+                  {/* Explicit Cap-Impact & Solvency Preview */}
+                  <div
+                    data-cap-impact-preview="true"
+                    className="grid grid-cols-2 sm:grid-cols-3 gap-2 rounded-lg border border-[#2B2B33] bg-[#0B0B0D] p-2.5 text-[11px] tabular-nums"
+                  >
+                    <div>
+                      <div className="text-[9.5px] font-bold uppercase text-[#A3A097]">Auction Purse</div>
+                      <div className="font-mono-num font-bold text-[#22C55E]">
+                        UNCHANGED ({devMode ? '₹∞' : formatCr(userFranchise?.purseRemainingCr ?? 0)})
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[9.5px] font-bold uppercase text-[#A3A097]">Cap Valuation Δ</div>
+                      <div className={`font-mono-num font-bold ${swapPreview.auctionCapDeltaCr > 0 ? 'text-[#F5B041]' : 'text-[#38BDF8]'}`}>
+                        {swapPreview.auctionCapDeltaCr >= 0 ? '+' : ''}₹{swapPreview.auctionCapDeltaCr.toFixed(1)} Cr
+                      </div>
+                    </div>
+                    <div className="col-span-2 sm:col-span-1 sm:text-right">
+                      <div className="text-[9.5px] font-bold uppercase text-[#A3A097]">Treasury After</div>
+                      <div className={`font-mono-num font-bold ${!swapPreview.treasurySolvent ? 'text-[#E85D3F]' : 'text-[#F5B041]'}`}>
+                        {devMode ? '₹∞' : formatCr(swapPreview.netTreasuryAfterCr)}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Prominent Start Auction CTA after swaps */}
+                  <button
+                    type="button"
+                    data-start-auction-from-treasury="true"
+                    onClick={() => {
+                      soundEngine.playScreenSlide();
+                      onProceedToPreSeasonAuction();
+                    }}
+                    className="w-full min-h-[48px] gold-metallic-btn neu-press inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs sm:text-sm font-extrabold uppercase tracking-wide text-[#0B0B0D]"
+                  >
+                    <Gavel className="h-4 w-4" />
+                    <span>
+                      {(userFranchise?.squad.length ?? 0) > 0
+                        ? 'Start Mini Auction'
+                        : 'Start Mega Auction'}
+                    </span>
+                  </button>
                 </div>
               </div>
 
@@ -614,10 +821,113 @@ export const CareerDynastyHubScreen: React.FC<CareerDynastyHubScreenProps> = ({
             </div>
           )}
 
-          {/* FACILITIES & STAFF */}
+          {/* 24/7 OPEN TRADE WINDOW */}
+          {tab === 'TRADES' && (
+            <DynastyTradeWindowPanel
+              dynasty={dynasty}
+              franchises={franchises}
+              userFranchiseId={userFranchiseId}
+              devMode={devMode}
+              isPostSeason={Boolean(seasonComplete || dynasty.tradeWindowSurgeActive)}
+              onExecuteTrade={(nextDynasty, nextFranchises, summary) => {
+                onUpdateDynasty(nextDynasty, nextFranchises);
+                showMsg('ok', summary);
+              }}
+            />
+          )}
+
+          {/* STREAMLINED 4-PATH CLUB UPGRADES */}
           {tab === 'FACILITIES' && (
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
-              {/* Medical */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {/* 1. Stadium Capacity */}
+              <div className="rounded-2xl border border-[#E85D3F]/35 bg-[#141418] p-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="inline-flex items-center gap-1.5 text-sm font-extrabold text-[#E85D3F]">
+                    <Building2 className="h-4 w-4" /> Stadium Capacity
+                  </span>
+                  <span className="font-mono-num text-xs font-bold text-[#F5B041]">Tier {dynasty.stadium.tier}/5</span>
+                </div>
+                <div className="text-xs text-[#A3A097] space-y-1 tabular-nums">
+                  <div>Seats: <strong className="text-[#F8F6F0]">{dynasty.stadium.seatCapacity.toLocaleString()}</strong></div>
+                  <div>Gate Ceiling: <strong className="text-[#22C55E]">₹{dynasty.stadium.gateReceiptCeilingCr} Cr/yr</strong></div>
+                  <div>Seasonal Upkeep: <strong className="text-[#E85D3F]">₹{dynasty.stadium.seasonalUpkeepCr.toFixed(1)} Cr</strong></div>
+                </div>
+                <button
+                  type="button"
+                  disabled={dynasty.stadium.tier >= 5}
+                  onClick={() => {
+                    const nextCost = STADIUM_TIERS[(dynasty.stadium.tier + 1) as 2 | 3 | 4 | 5].upgradeCostCr;
+                    setPendingPayment({
+                      title: `Upgrade Stadium Capacity to Tier ${dynasty.stadium.tier + 1}`,
+                      subtitle: 'Scales attendance, hospitality suites, and annual ticketing revenue ceiling.',
+                      costCr: nextCost,
+                      confirmLabel: 'Confirm Upgrade',
+                      onConfirm: () => {
+                        const res = upgradeStadiumTier(dynasty, devMode);
+                        if (!res.ok) return showMsg('err', res.error ?? 'Cannot upgrade');
+                        soundEngine.playSoldHammer();
+                        onUpdateDynasty(res.state);
+                        showMsg('ok', `Upgraded Stadium Capacity to Tier ${res.state.stadium.tier}`);
+                      },
+                    });
+                  }}
+                  className="w-full min-h-[44px] gold-metallic-btn neu-press rounded-xl py-2 text-xs font-extrabold text-[#0B0B0D] disabled:opacity-40"
+                >
+                  {dynasty.stadium.tier >= 5
+                    ? 'MAX TIER'
+                    : `Upgrade (₹${STADIUM_TIERS[(dynasty.stadium.tier + 1) as 2 | 3 | 4 | 5].upgradeCostCr} Cr)`}
+                </button>
+              </div>
+
+              {/* 2. Training Facility */}
+              <div className="rounded-2xl border border-[#F5B041]/35 bg-[#141418] p-4 space-y-3">
+                {(() => {
+                  const trainingTier = (dynasty.trainingFacilityTier ?? dynasty.coaching.headCoachTier ?? 1) as 1 | 2 | 3 | 4 | 5;
+                  const tSpec = TRAINING_FACILITY_TIERS[trainingTier];
+                  const nextTSpec = trainingTier < 5 ? TRAINING_FACILITY_TIERS[(trainingTier + 1) as 2 | 3 | 4 | 5] : null;
+                  return (
+                    <>
+                      <div className="flex items-center justify-between">
+                        <span className="inline-flex items-center gap-1.5 text-sm font-extrabold text-[#F5B041]">
+                          <Users className="h-4 w-4" /> Training Facility
+                        </span>
+                        <span className="font-mono-num text-xs font-bold text-[#F5B041]">Tier {trainingTier}/5</span>
+                      </div>
+                      <div className="text-xs text-[#A3A097] space-y-1 tabular-nums">
+                        <div>Suite: <strong className="text-[#F8F6F0]">{tSpec.label}</strong></div>
+                        <div>Attribute Growth: <strong className="text-[#22C55E]">+{tSpec.growthBonusPerSeason} OVR/yr (≤25yo)</strong></div>
+                        <div>Match Boosts: <strong className="text-[#F8F6F0]">+{coachBoosts.battingBoostPct}% BAT · +{coachBoosts.bowlingBoostPct}% BOWL</strong></div>
+                        <div>Seasonal Upkeep: <strong className="text-[#E85D3F]">₹{tSpec.seasonalUpkeepCr.toFixed(1)} Cr</strong></div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={!nextTSpec}
+                        onClick={() => {
+                          if (!nextTSpec) return;
+                          setPendingPayment({
+                            title: `Upgrade Training Facility to Tier ${nextTSpec.tier}`,
+                            subtitle: `Accelerates youth development (+${nextTSpec.growthBonusPerSeason} OVR/yr) and lifts squad coaching boosts.`,
+                            costCr: nextTSpec.upgradeCostCr,
+                            confirmLabel: 'Confirm Upgrade',
+                            onConfirm: () => {
+                              const res = upgradeTrainingFacility(dynasty, devMode);
+                              if (!res.ok) return showMsg('err', res.error ?? 'Cannot upgrade');
+                              soundEngine.playSoldHammer();
+                              onUpdateDynasty(res.state);
+                              showMsg('ok', `Upgraded Training Facility to Tier ${nextTSpec.tier}`);
+                            },
+                          });
+                        }}
+                        className="w-full min-h-[44px] gold-metallic-btn neu-press rounded-xl py-2 text-xs font-extrabold text-[#0B0B0D] disabled:opacity-40"
+                      >
+                        {!nextTSpec ? 'MAX TIER' : `Upgrade (₹${nextTSpec.upgradeCostCr} Cr)`}
+                      </button>
+                    </>
+                  );
+                })()}
+              </div>
+
+              {/* 3. Medical */}
               <div className="rounded-2xl border border-[#38BDF8]/35 bg-[#141418] p-4 space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="inline-flex items-center gap-1.5 text-sm font-extrabold text-[#38BDF8]">
@@ -634,13 +944,22 @@ export const CareerDynastyHubScreen: React.FC<CareerDynastyHubScreenProps> = ({
                   type="button"
                   disabled={dynasty.medical.tier >= 5}
                   onClick={() => {
-                    const res = upgradeMedicalFacility(dynasty, devMode);
-                    if (!res.ok) return showMsg('err', res.error ?? 'Cannot upgrade');
-                    soundEngine.playSoldHammer();
-                    onUpdateDynasty(res.state);
-                    showMsg('ok', `Upgraded Medical Facility to Tier ${res.state.medical.tier}`);
+                    const nextCost = MEDICAL_TIERS[(dynasty.medical.tier + 1) as 2 | 3 | 4 | 5].upgradeCostCr;
+                    setPendingPayment({
+                      title: `Upgrade Medical to Tier ${dynasty.medical.tier + 1}`,
+                      subtitle: 'Reduces injury duration and accelerates fatigue recovery between matches.',
+                      costCr: nextCost,
+                      confirmLabel: 'Confirm Upgrade',
+                      onConfirm: () => {
+                        const res = upgradeMedicalFacility(dynasty, devMode);
+                        if (!res.ok) return showMsg('err', res.error ?? 'Cannot upgrade');
+                        soundEngine.playSoldHammer();
+                        onUpdateDynasty(res.state);
+                        showMsg('ok', `Upgraded Medical Facility to Tier ${res.state.medical.tier}`);
+                      },
+                    });
                   }}
-                  className="w-full gold-metallic-btn neu-press rounded-xl py-2 text-xs font-extrabold text-[#0B0B0D] disabled:opacity-40"
+                  className="w-full min-h-[44px] gold-metallic-btn neu-press rounded-xl py-2 text-xs font-extrabold text-[#0B0B0D] disabled:opacity-40"
                 >
                   {dynasty.medical.tier >= 5
                     ? 'MAX TIER'
@@ -666,7 +985,7 @@ export const CareerDynastyHubScreen: React.FC<CareerDynastyHubScreenProps> = ({
                       key={focus}
                       type="button"
                       onClick={() => onUpdateDynasty(setScoutingFocus(dynasty, focus))}
-                      className={`rounded-md px-2 py-1 text-[10px] font-bold ${
+                      className={`min-h-[34px] rounded-md px-2 py-1 text-[10px] font-bold ${
                         dynasty.scouting.focus === focus
                           ? 'bg-[#8B5CF6] text-white'
                           : 'border border-[#2B2B33] bg-[#0B0B0D] text-[#A3A097]'
@@ -680,60 +999,27 @@ export const CareerDynastyHubScreen: React.FC<CareerDynastyHubScreenProps> = ({
                   type="button"
                   disabled={dynasty.scouting.tier >= 5}
                   onClick={() => {
-                    const res = upgradeScoutingNetwork(dynasty, devMode);
-                    if (!res.ok) return showMsg('err', res.error ?? 'Cannot upgrade');
-                    soundEngine.playSoldHammer();
-                    onUpdateDynasty(res.state);
-                    showMsg('ok', `Upgraded Scouting to Tier ${res.state.scouting.tier}`);
+                    const nextCost = SCOUTING_TIERS[(dynasty.scouting.tier + 1) as 2 | 3 | 4 | 5].upgradeCostCr;
+                    setPendingPayment({
+                      title: `Upgrade Scouting to Tier ${dynasty.scouting.tier + 1}`,
+                      subtitle: 'Tightens prospect rating accuracy bands across domestic and overseas pools.',
+                      costCr: nextCost,
+                      confirmLabel: 'Confirm Upgrade',
+                      onConfirm: () => {
+                        const res = upgradeScoutingNetwork(dynasty, devMode);
+                        if (!res.ok) return showMsg('err', res.error ?? 'Cannot upgrade');
+                        soundEngine.playSoldHammer();
+                        onUpdateDynasty(res.state);
+                        showMsg('ok', `Upgraded Scouting to Tier ${res.state.scouting.tier}`);
+                      },
+                    });
                   }}
-                  className="w-full gold-metallic-btn neu-press rounded-xl py-2 text-xs font-extrabold text-[#0B0B0D] disabled:opacity-40"
+                  className="w-full min-h-[44px] gold-metallic-btn neu-press rounded-xl py-2 text-xs font-extrabold text-[#0B0B0D] disabled:opacity-40"
                 >
                   {dynasty.scouting.tier >= 5
                     ? 'MAX TIER'
                     : `Upgrade (₹${SCOUTING_TIERS[(dynasty.scouting.tier + 1) as 2 | 3 | 4 | 5].upgradeCostCr} Cr)`}
                 </button>
-              </div>
-
-              {/* Coaching Staff */}
-              <div className="rounded-2xl border border-[#F5B041]/35 bg-[#141418] p-4 space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <span className="inline-flex items-center gap-1.5 text-sm font-extrabold text-[#F5B041]">
-                    <Users className="h-4 w-4" /> Elite Coaching Staff
-                  </span>
-                  <span className="font-mono-num text-[10px] text-[#E85D3F]">
-                    Upkeep ₹{dynasty.coaching.seasonalUpkeepCr}Cr
-                  </span>
-                </div>
-                <div className="text-[11px] text-[#A3A097] tabular-nums">
-                  Boosts: +{coachBoosts.battingBoostPct}% BAT · +{coachBoosts.bowlingBoostPct}% BOWL · +{coachBoosts.fieldingBoostPct}% FLD · {coachBoosts.progressionMultiplier}x Dev
-                </div>
-                {([
-                  ['headCoachTier', 'Head Coach'],
-                  ['battingCoachTier', 'Batting Coach'],
-                  ['bowlingCoachTier', 'Bowling Coach'],
-                  ['fieldingCoachTier', 'Fielding Coach'],
-                ] as const).map(([slot, label]) => {
-                  const tier = dynasty.coaching[slot];
-                  const nextCost = tier < 5 ? COACHING_TIER_COST_CR[(tier + 1) as 2 | 3 | 4 | 5] : 0;
-                  return (
-                    <div key={slot} className="flex items-center justify-between gap-2 rounded-lg border border-[#2B2B33] bg-[#0B0B0D] px-2.5 py-1.5 text-xs">
-                      <span className="font-semibold text-[#F8F6F0]">{label} · T{tier}</span>
-                      <button
-                        type="button"
-                        disabled={tier >= 5}
-                        onClick={() => {
-                          const res = upgradeCoachSlot(dynasty, slot, devMode);
-                          if (!res.ok) return showMsg('err', res.error ?? 'Cannot upgrade');
-                          onUpdateDynasty(res.state);
-                          showMsg('ok', `${label} upgraded to Tier ${res.state.coaching[slot]}`);
-                        }}
-                        className="rounded-md border border-[#F5B041]/50 bg-[#F5B041]/15 px-2 py-0.5 font-mono-num text-[10px] font-bold text-[#F5B041] disabled:opacity-40"
-                      >
-                        {tier >= 5 ? 'MAX' : `+1 (₹${nextCost}Cr)`}
-                      </button>
-                    </div>
-                  );
-                })}
               </div>
             </div>
           )}
@@ -741,52 +1027,139 @@ export const CareerDynastyHubScreen: React.FC<CareerDynastyHubScreenProps> = ({
           {/* ROOKIE SCHOOL & STYLING SALON */}
           {tab === 'ROOKIE_SALON' && (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-              {/* Rookie School */}
+              {/* Rookie School Academy (Lv 1-5: 50, 52, 54, 56, 58 potential & +1 slot/lv) */}
               <div className="rounded-2xl border border-[#22C55E]/35 bg-[#141418] p-4 space-y-3">
-                <h2 className="inline-flex items-center gap-1.5 text-sm font-extrabold text-[#22C55E]">
-                  <GraduationCap className="h-4 w-4" /> Rookie School Academy
-                </h2>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="inline-flex items-center gap-1.5 text-sm font-extrabold text-[#22C55E]">
+                      <GraduationCap className="h-4 w-4" /> Rookie School Academy
+                    </h2>
+                    <p className="font-mono-num text-[10.5px] text-[#A3A097] tabular-nums">
+                      Lv {academyLevel}/5 · Max Pot {academySpec.maxPotential} · {rookiesUsed}/{academySpec.maxSlots} slots used
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    data-upgrade-academy="true"
+                    disabled={academyLevel >= 5}
+                    onClick={() => {
+                      const nextLv = (academyLevel + 1) as 2 | 3 | 4 | 5;
+                      const nextSpec = ROOKIE_ACADEMY_LEVELS[nextLv];
+                      setPendingPayment({
+                        title: `Upgrade Academy to Lv ${nextLv}`,
+                        subtitle: `Raises rookie potential cap to ${nextSpec.maxPotential} and unlocks ${nextSpec.maxSlots} total slots.`,
+                        costCr: nextSpec.upgradeCostCr,
+                        confirmLabel: 'Confirm Upgrade',
+                        onConfirm: () => {
+                          const res = upgradeRookieAcademy(dynasty, devMode);
+                          if (!res.ok) return showMsg('err', res.error ?? 'Upgrade failed');
+                          soundEngine.playSoldHammer();
+                          onUpdateDynasty(res.state);
+                          showMsg('ok', `Rookie Academy upgraded to Lv ${nextLv} (Max Pot ${nextSpec.maxPotential})!`);
+                        },
+                      });
+                    }}
+                    className="min-h-[40px] rounded-lg border border-[#22C55E]/55 bg-[#22C55E]/15 px-3 py-1.5 font-mono-num text-[10.5px] font-extrabold text-[#22C55E] disabled:opacity-40"
+                  >
+                    {academyLevel >= 5
+                      ? 'MAX LV 5'
+                      : `Upgrade (₹${ROOKIE_ACADEMY_LEVELS[(academyLevel + 1) as 2 | 3 | 4 | 5].upgradeCostCr} Cr)`}
+                  </button>
+                </div>
+
                 <div className="grid grid-cols-2 gap-2 text-xs">
-                  <input
-                    type="text"
-                    placeholder="Prospect Name..."
-                    value={rookieName}
-                    onChange={(e) => setRookieName(e.target.value)}
-                    className="col-span-2 rounded-lg border border-[#2B2B33] bg-[#0B0B0D] px-3 py-2 text-[#F8F6F0]"
-                  />
+                  <div className="col-span-2 space-y-1">
+                    <input
+                      type="text"
+                      aria-label="Rookie Prospect Name"
+                      data-rookie-name-input="true"
+                      placeholder="Enter Prospect Name (required)..."
+                      value={rookieName}
+                      onChange={(e) => {
+                        setRookieName(e.target.value);
+                        if (rookieError) setRookieError(null);
+                      }}
+                      className={`w-full min-h-[44px] rounded-lg border bg-[#0B0B0D] px-3 py-2 text-[#F8F6F0] ${
+                        rookieError ? 'border-[#E85D3F]' : 'border-[#2B2B33]'
+                      }`}
+                    />
+                    {rookieError && (
+                      <p
+                        role="alert"
+                        data-rookie-validation-error="true"
+                        className="text-[11px] font-semibold text-[#E85D3F]"
+                      >
+                        {rookieError}
+                      </p>
+                    )}
+                  </div>
                   <select
                     value={rookieRole}
                     onChange={(e) => setRookieRole(e.target.value as PlayerRole)}
-                    className="rounded-lg border border-[#2B2B33] bg-[#0B0B0D] px-2.5 py-2 text-[#F8F6F0]"
+                    className="min-h-[44px] rounded-lg border border-[#2B2B33] bg-[#0B0B0D] px-2.5 py-2 text-[#F8F6F0]"
                   >
                     <option value="BAT">Batter (BAT)</option>
                     <option value="BOWL">Bowler (BOWL)</option>
                     <option value="AR">All-Rounder (AR)</option>
                     <option value="WK">Wicketkeeper (WK)</option>
                   </select>
-                  <label className="flex flex-col text-[10px] text-[#A3A097]">
-                    Potential: {rookiePot}
-                    <input type="range" min={72} max={96} value={rookiePot} onChange={(e) => setRookiePot(Number(e.target.value))} className="accent-[#22C55E]" />
+                  <label className="flex flex-col justify-center text-[10px] text-[#A3A097] tabular-nums">
+                    Potential: {Math.min(rookiePot, academySpec.maxPotential)} / {academySpec.maxPotential}
+                    <input
+                      type="range"
+                      min={35}
+                      max={academySpec.maxPotential}
+                      value={Math.min(rookiePot, academySpec.maxPotential)}
+                      onChange={(e) => setRookiePot(Number(e.target.value))}
+                      className="accent-[#22C55E]"
+                    />
                   </label>
-                  <label className="flex flex-col text-[10px] text-[#A3A097]">
-                    Batting Base: {rookieBat}
-                    <input type="range" min={45} max={86} value={rookieBat} onChange={(e) => setRookieBat(Number(e.target.value))} className="accent-[#F5B041]" />
+                  <label className="flex flex-col text-[10px] text-[#A3A097] tabular-nums">
+                    Batting Base: {Math.min(rookieBat, academySpec.maxPotential)}
+                    <input
+                      type="range"
+                      min={35}
+                      max={academySpec.maxPotential}
+                      value={Math.min(rookieBat, academySpec.maxPotential)}
+                      onChange={(e) => setRookieBat(Number(e.target.value))}
+                      className="accent-[#F5B041]"
+                    />
                   </label>
-                  <label className="flex flex-col text-[10px] text-[#A3A097]">
-                    Bowling Base: {rookieBowl}
-                    <input type="range" min={40} max={86} value={rookieBowl} onChange={(e) => setRookieBowl(Number(e.target.value))} className="accent-[#38BDF8]" />
+                  <label className="flex flex-col text-[10px] text-[#A3A097] tabular-nums">
+                    Bowling Base: {Math.min(rookieBowl, academySpec.maxPotential)}
+                    <input
+                      type="range"
+                      min={35}
+                      max={academySpec.maxPotential}
+                      value={Math.min(rookieBowl, academySpec.maxPotential)}
+                      onChange={(e) => setRookieBowl(Number(e.target.value))}
+                      className="accent-[#38BDF8]"
+                    />
                   </label>
                 </div>
                 <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
+                    data-rookie-add-squad="true"
                     onClick={() => {
+                      const check = validateRookieSchoolEntry({
+                        name: rookieName,
+                        academyLevel,
+                        rookiesCreatedCount: rookiesUsed,
+                        requestedPotential: rookiePot,
+                      });
+                      if (!check.ok) {
+                        setRookieError(check.error ?? 'Invalid rookie entry.');
+                        return;
+                      }
+                      setRookieError(null);
                       const prospect = createRookieSchoolPlayer({
-                        name: rookieName || 'Academy Star',
+                        name: rookieName,
                         role: rookieRole,
                         battingBase: rookieBat,
                         bowlingBase: rookieBowl,
                         potential: rookiePot,
+                        academyLevel,
                         existingJerseyNumbers: squadPlayers.map((p) => p.jerseyNumber ?? 0),
                       });
                       const nextFranchises = franchises.map((f) =>
@@ -794,31 +1167,48 @@ export const CareerDynastyHubScreen: React.FC<CareerDynastyHubScreenProps> = ({
                           ? { ...f, squad: [...f.squad, { player: { ...prospect, currentTeamId: f.id }, boughtPriceCr: 0.3 }] }
                           : f,
                       );
+                      const nextDynasty: CareerDynastyState = {
+                        ...dynasty,
+                        rookiesCreatedCount: rookiesUsed + 1,
+                      };
                       soundEngine.playSoldHammer();
-                      onUpdateDynasty(dynasty, nextFranchises);
+                      onUpdateDynasty(nextDynasty, nextFranchises);
                       setRookieName('');
                       showMsg('ok', `Signed Rookie ${prospect.name} (#${prospect.jerseyNumber}, OVR ${prospect.ovr}) to squad!`);
                     }}
-                    className="flex-1 gold-metallic-btn neu-press rounded-xl py-2 text-xs font-extrabold text-[#0B0B0D]"
+                    className="flex-1 min-h-[48px] gold-metallic-btn neu-press rounded-xl py-2 text-xs font-extrabold text-[#0B0B0D]"
                   >
                     Route to My Squad
                   </button>
                   <button
                     type="button"
                     onClick={() => {
+                      const check = validateRookieSchoolEntry({
+                        name: rookieName,
+                        academyLevel,
+                        rookiesCreatedCount: rookiesUsed,
+                        requestedPotential: rookiePot,
+                      });
+                      if (!check.ok) {
+                        setRookieError(check.error ?? 'Invalid rookie entry.');
+                        return;
+                      }
+                      setRookieError(null);
                       const prospect = createRookieSchoolPlayer({
-                        name: rookieName || 'Auction Gem',
+                        name: rookieName,
                         role: rookieRole,
                         battingBase: rookieBat,
                         bowlingBase: rookieBowl,
                         potential: rookiePot,
+                        academyLevel,
                       });
                       soundEngine.playButtonTouch();
                       onAddRookieToAuctionPool(prospect);
+                      onUpdateDynasty({ ...dynasty, rookiesCreatedCount: rookiesUsed + 1 });
                       setRookieName('');
                       showMsg('ok', `Routed ${prospect.name} into the Mega Auction pool!`);
                     }}
-                    className="flex-1 neu-press rounded-xl border border-[#22C55E]/50 bg-[#22C55E]/15 py-2 text-xs font-extrabold text-[#22C55E]"
+                    className="flex-1 min-h-[48px] neu-press rounded-xl border border-[#22C55E]/50 bg-[#22C55E]/15 py-2 text-xs font-extrabold text-[#22C55E]"
                   >
                     Send to Auction Pool
                   </button>
@@ -841,7 +1231,13 @@ export const CareerDynastyHubScreen: React.FC<CareerDynastyHubScreenProps> = ({
                       <CricketAthleteRig
                         player={{
                           ...salonPlayer,
-                          appearance: { beardStyle: salonBeard, hairStyle: salonHair, specsStyle: salonSpecs },
+                          appearance: {
+                            beardStyle: salonBeard,
+                            hairStyle: salonHair,
+                            specsStyle: salonSpecs,
+                            capeStyle: salonCape,
+                            accessoryGoldChain: salonGoldChain,
+                          },
                         }}
                         teamCode={userFranchise?.shortCode}
                         customJerseyKit={dynasty.jerseyKit}
@@ -864,12 +1260,16 @@ export const CareerDynastyHubScreen: React.FC<CareerDynastyHubScreenProps> = ({
                           <option value="stubble">Stubble</option>
                           <option value="full_beard">Full Beard</option>
                           <option value="goatee">Goatee</option>
+                          <option value="imperial">Imperial</option>
                         </select>
                         <select value={salonHair} onChange={(e) => setSalonHair(e.target.value as HairStyleId)} className="rounded bg-[#0B0B0D] border border-[#2B2B33] px-1.5 py-1 text-[10px]">
                           <option value="short_crop">Crop</option>
                           <option value="fade_pomp">Fade Pomp</option>
                           <option value="slick_back">Slick Back</option>
+                          <option value="curly_volume">Curly Volume</option>
                           <option value="buzz">Buzz</option>
+                          <option value="long_hair">Long Hair</option>
+                          <option value="man_bun">Man-Bun</option>
                         </select>
                         <select value={salonSpecs} onChange={(e) => setSalonSpecs(e.target.value as SpecsStyleId)} className="rounded bg-[#0B0B0D] border border-[#2B2B33] px-1.5 py-1 text-[10px]">
                           <option value="none">No Specs</option>
@@ -877,6 +1277,34 @@ export const CareerDynastyHubScreen: React.FC<CareerDynastyHubScreenProps> = ({
                           <option value="sport_visor">Sport Visor</option>
                           <option value="classic_frames">Frames</option>
                         </select>
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <select
+                          value={salonCape ?? 'none'}
+                          onChange={(e) =>
+                            setSalonCape(
+                              e.target.value as NonNullable<Player['appearance']>['capeStyle'],
+                            )
+                          }
+                          className="rounded bg-[#0B0B0D] border border-[#2B2B33] px-1.5 py-1 text-[10px]"
+                        >
+                          <option value="none">No Cape</option>
+                          <option value="universe_boss_royal">Royal Boss Cape</option>
+                          <option value="star_mantle">Star Mantle</option>
+                          <option value="captain_sovereign">Captain Sovereign</option>
+                          <option value="imperial_gold">Imperial Gold Cape</option>
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => setSalonGoldChain((v) => !v)}
+                          className={`rounded border px-1.5 py-1 text-[10px] font-bold transition-colors ${
+                            salonGoldChain
+                              ? 'border-[#F5B041] bg-[#F5B041]/20 text-[#F5B041]'
+                              : 'border-[#2B2B33] bg-[#0B0B0D] text-[#A3A097]'
+                          }`}
+                        >
+                          {salonGoldChain ? 'Gold Chain: ON' : 'Gold Chain: OFF'}
+                        </button>
                       </div>
                       <input
                         type="text"
@@ -888,24 +1316,40 @@ export const CareerDynastyHubScreen: React.FC<CareerDynastyHubScreenProps> = ({
                       <button
                         type="button"
                         onClick={() => {
-                          const res = applyStylingSalonCustomization(
-                            salonPlayer,
-                            { beardStyle: salonBeard, hairStyle: salonHair, specsStyle: salonSpecs, nickname: salonNick },
-                            dynasty.clubTreasuryCr,
-                            devMode,
-                          );
-                          if (!res.ok) return showMsg('err', res.error ?? 'Insufficient funds');
-                          const nextFranchises = franchises.map((f) =>
-                            f.id === userFranchiseId
-                              ? { ...f, squad: f.squad.map((s) => (s.player.id === salonPlayer.id ? { ...s, player: res.player } : s)) }
-                              : f,
-                          );
-                          onUpdateDynasty({ ...dynasty, clubTreasuryCr: res.treasuryCr }, nextFranchises);
-                          showMsg('ok', `Updated ${salonPlayer.name}'s look!`);
+                          setPendingPayment({
+                            title: `Apply Salon Makeover for ${salonPlayer.name}`,
+                            subtitle: 'Updates physique styling, beard, hair, eyewear, cape, and jersey back name across Auction and Match.',
+                            costCr: STYLING_SALON_COST_CR,
+                            confirmLabel: 'Confirm & Pay',
+                            onConfirm: () => {
+                              const res = applyStylingSalonCustomization(
+                                salonPlayer,
+                                {
+                                  beardStyle: salonBeard,
+                                  hairStyle: salonHair,
+                                  specsStyle: salonSpecs,
+                                  capeStyle: salonCape,
+                                  accessoryGoldChain: salonGoldChain,
+                                  nickname: salonNick,
+                                },
+                                dynasty.clubTreasuryCr,
+                                devMode,
+                              );
+                              if (!res.ok) return showMsg('err', res.error ?? 'Insufficient funds');
+                              const nextFranchises = franchises.map((f) =>
+                                f.id === userFranchiseId
+                                  ? { ...f, squad: f.squad.map((s) => (s.player.id === salonPlayer.id ? { ...s, player: res.player } : s)) }
+                                  : f,
+                              );
+                              soundEngine.playSoldHammer();
+                              onUpdateDynasty({ ...dynasty, clubTreasuryCr: res.treasuryCr }, nextFranchises);
+                              showMsg('ok', `Updated ${salonPlayer.name}'s look!`);
+                            },
+                          });
                         }}
-                        className="w-full gold-metallic-btn neu-press rounded-lg py-1.5 font-extrabold text-[#0B0B0D]"
+                        className="w-full min-h-[44px] gold-metallic-btn neu-press rounded-lg py-2 font-extrabold text-[#0B0B0D]"
                       >
-                        Apply Makeover
+                        Apply Makeover (₹{STYLING_SALON_COST_CR.toFixed(2)} Cr)
                       </button>
                     </div>
                   </div>
@@ -914,28 +1358,67 @@ export const CareerDynastyHubScreen: React.FC<CareerDynastyHubScreenProps> = ({
             </div>
           )}
 
-          {/* LIFECYCLE: RETIREMENT FORECASTS, MENTORSHIP & HALL OF FAME */}
+          {/* LIFECYCLE: RETIREMENT FORECASTS, 3-CYCLE RETENTION, MENTORSHIP & HALL OF FAME */}
           {tab === 'LIFECYCLE' && (
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
-              <div className="rounded-2xl border border-[#E85D3F]/35 bg-[#141418] p-4 space-y-2">
-                <h2 className="inline-flex items-center gap-1.5 text-sm font-extrabold text-[#E85D3F]">
-                  <Flame className="h-4 w-4" /> Retirement Forecasts (38–40)
-                </h2>
-                {retirementForecasts.length === 0 ? (
-                  <p className="text-xs text-[#A3A097]">No players projected to retire in the next 1–2 seasons.</p>
-                ) : (
-                  retirementForecasts.map((rf) => (
-                    <div key={rf.playerId} className="rounded-lg border border-[#2B2B33] bg-[#0B0B0D] px-3 py-2 text-xs flex items-center justify-between">
-                      <div>
-                        <div className="font-bold text-[#F8F6F0]">{rf.playerName}</div>
-                        <div className="text-[10px] text-[#A3A097]">Age {rf.currentAge} · Target {rf.predictedRetirementAge}</div>
+              <div className="space-y-3">
+                <div className="rounded-2xl border border-[#F5B041]/40 bg-[#141418] p-4 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="inline-flex items-center gap-1.5 text-sm font-extrabold text-[#F5B041]">
+                      <Layers className="h-4 w-4" /> 3-Cycle Retention &amp; Mega Draft
+                    </h2>
+                    <span className={`rounded border px-1.5 py-0.5 text-[10px] font-bold ${cycleRetention.isMegaAuctionSeason ? 'border-[#E85D3F]/60 bg-[#E85D3F]/15 text-[#E85D3F]' : 'border-[#38BDF8]/45 bg-[#38BDF8]/10 text-[#BAE6FD]'}`}>
+                      {cycleRetention.isMegaAuctionSeason ? 'MEGA DRAFT YR' : `${cycleRetention.seasonsUntilMegaAuction} YR TO MEGA`}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-[#A3A097]">
+                    Cycle {cycleRetention.cycleNumber} · Year {cycleRetention.seasonInCycle}/3 · Max {cycleRetention.maxRetentionsPerCycle} retentions before mandatory release clause triggers.
+                  </p>
+                  <div className="space-y-1.5 max-h-40 overflow-y-auto overscroll-contain neu-scroll pr-1">
+                    {cycleRetention.entries.slice(0, 6).map((entry) => (
+                      <div key={entry.playerId} className="rounded-lg border border-[#2B2B33] bg-[#0B0B0D] px-2.5 py-1.5 text-[11px] flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="font-bold text-[#F8F6F0] truncate">{entry.playerName}</div>
+                          <div className="text-[10px] text-[#A3A097]">
+                            {entry.role} · OVR {entry.ovr} · Clause ₹{entry.releaseClauseCr.toFixed(1)}Cr
+                          </div>
+                        </div>
+                        <span className={`shrink-0 font-mono-num text-[10px] font-bold ${entry.mandatoryReleaseDue ? 'text-[#E85D3F]' : 'text-[#F5B041]'}`}>
+                          {entry.mandatoryReleaseDue ? 'RELEASE DUE' : `${entry.cycleRetentionCount}/${entry.maxCyclesAllowed}`}
+                        </span>
                       </div>
-                      <span className="font-mono-num text-[11px] font-bold text-[#E85D3F]">
-                        {rf.seasonsRemaining === 0 ? 'THIS YR' : `${rf.seasonsRemaining} YR LEFT`}
-                      </span>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="rounded-2xl border border-[#E85D3F]/35 bg-[#141418] p-4 space-y-2">
+                  <h2 className="inline-flex items-center gap-1.5 text-sm font-extrabold text-[#E85D3F]">
+                    <Flame className="h-4 w-4" /> Aging &amp; Retirement (34–40)
+                  </h2>
+                  {retirementForecasts.length === 0 ? (
+                    <p className="text-xs text-[#A3A097]">No players projected to decline or retire in the next 1–2 seasons.</p>
+                  ) : (
+                    <div className="space-y-1.5 max-h-56 overflow-y-auto overscroll-contain neu-scroll pr-1">
+                      {retirementForecasts.map((rf) => (
+                        <div key={rf.playerId} className="rounded-lg border border-[#2B2B33] bg-[#0B0B0D] px-3 py-2 text-xs flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="font-bold text-[#F8F6F0] truncate">{rf.playerName}</div>
+                            <div className="text-[10px] text-[#A3A097] font-mono-num tabular-nums">
+                              Age {rf.currentAge}→{rf.predictedRetirementAge} · OVR {rf.ovr}→{rf.projectedOvrNextSeason}→{rf.projectedOvrTwoSeasons}
+                            </div>
+                          </div>
+                          <span className={`shrink-0 font-mono-num text-[10px] font-bold ${rf.seasonsRemaining <= 1 || rf.declinePerSeason >= 3 ? 'text-[#E85D3F]' : 'text-[#F5B041]'}`}>
+                            {rf.seasonsRemaining === 0
+                              ? 'RETIRING'
+                              : rf.declineRiskLabel === 'RETIREMENT_IMMINENT'
+                                ? `${rf.seasonsRemaining} YR LEFT`
+                                : `-${rf.declinePerSeason}/YR`}
+                          </span>
+                        </div>
+                      ))}
                     </div>
-                  ))
-                )}
+                  )}
+                </div>
               </div>
 
               <div className="rounded-2xl border border-[#8B5CF6]/35 bg-[#141418] p-4 space-y-2">
@@ -1039,13 +1522,23 @@ export const CareerDynastyHubScreen: React.FC<CareerDynastyHubScreenProps> = ({
                   type="button"
                   disabled={dynasty.stadium.tier >= 5}
                   onClick={() => {
-                    const res = upgradeStadiumTier(dynasty, devMode);
-                    if (!res.ok) return showMsg('err', res.error ?? 'Cannot expand');
-                    soundEngine.playSoldHammer();
-                    onUpdateDynasty(res.state);
-                    showMsg('ok', `Expanded stadium to Tier ${res.state.stadium.tier}!`);
+                    const nextTier = (dynasty.stadium.tier + 1) as 2 | 3 | 4 | 5;
+                    const nextCost = STADIUM_TIERS[nextTier].upgradeCostCr;
+                    setPendingPayment({
+                      title: `Expand Stadium to Tier ${nextTier}`,
+                      subtitle: `Increases seating to ${STADIUM_TIERS[nextTier].seatCapacity.toLocaleString()} and boosts gate receipt ceiling.`,
+                      costCr: nextCost,
+                      confirmLabel: 'Confirm Expansion',
+                      onConfirm: () => {
+                        const res = upgradeStadiumTier(dynasty, devMode);
+                        if (!res.ok) return showMsg('err', res.error ?? 'Cannot expand');
+                        soundEngine.playSoldHammer();
+                        onUpdateDynasty(res.state);
+                        showMsg('ok', `Expanded stadium to Tier ${res.state.stadium.tier}!`);
+                      },
+                    });
                   }}
-                  className="w-full gold-metallic-btn neu-press rounded-xl py-2 text-xs font-extrabold text-[#0B0B0D] disabled:opacity-40"
+                  className="w-full min-h-[44px] gold-metallic-btn neu-press rounded-xl py-2 text-xs font-extrabold text-[#0B0B0D] disabled:opacity-40"
                 >
                   {dynasty.stadium.tier >= 5
                     ? 'MAX STADIUM TIER'
@@ -1067,24 +1560,42 @@ export const CareerDynastyHubScreen: React.FC<CareerDynastyHubScreenProps> = ({
                     const spec = MODULAR_PITCH_SPECS[vid];
                     const unlocked = dynasty.stadium.unlockedPitches.includes(vid);
                     const active = dynasty.stadium.activePitch === vid;
+                    const actionCost = unlocked ? spec.installCostCr : spec.unlockCostCr;
                     return (
                       <button
                         key={vid}
                         type="button"
                         onClick={() => {
+                          if (active) return;
+                          if (actionCost > 0) {
+                            setPendingPayment({
+                              title: `${unlocked ? 'Rotate' : 'Unlock'} Pitch: ${spec.label}`,
+                              subtitle: spec.summary,
+                              costCr: actionCost,
+                              confirmLabel: unlocked ? 'Rotate Pitch' : 'Unlock & Install',
+                              onConfirm: () => {
+                                const res = unlockOrInstallModularPitch(dynasty, vid, devMode);
+                                if (!res.ok) return showMsg('err', res.error ?? 'Cannot install');
+                                soundEngine.playButtonTouch();
+                                onUpdateDynasty(res.state);
+                                showMsg('ok', `${spec.label} active for home matches!`);
+                              },
+                            });
+                            return;
+                          }
                           const res = unlockOrInstallModularPitch(dynasty, vid, devMode);
                           if (!res.ok) return showMsg('err', res.error ?? 'Cannot install');
                           soundEngine.playButtonTouch();
                           onUpdateDynasty(res.state);
                           showMsg('ok', `${spec.label} active for home matches!`);
                         }}
-                        className={`rounded-xl border p-2.5 text-left text-xs ${
+                        className={`min-h-[64px] rounded-xl border p-2.5 text-left text-xs ${
                           active ? 'border-[#F5B041] bg-[#1E1E24]' : 'border-[#2B2B33] bg-[#0B0B0D]'
                         }`}
                       >
-                        <div className="flex items-center justify-between">
+                        <div className="flex items-center justify-between gap-1">
                           <span className="font-bold text-[#F8F6F0]">{spec.label}</span>
-                          <span className="font-mono-num text-[10px] text-[#F5B041]">
+                          <span className="font-mono-num text-[10px] text-[#F5B041] shrink-0">
                             {active ? 'ACTIVE' : unlocked ? `Rotate ₹${spec.installCostCr}Cr` : `₹${spec.unlockCostCr}Cr`}
                           </span>
                         </div>
@@ -1113,9 +1624,26 @@ export const CareerDynastyHubScreen: React.FC<CareerDynastyHubScreenProps> = ({
           franchise={userFranchise}
           dynasty={dynasty}
           devMode={devMode}
+          retiredNumbers={dynasty.retiredNumbers ?? []}
           onUpdateKit={handleUpdateKit}
         />
       )}
+
+      <PaymentConfirmModal
+        open={Boolean(pendingPayment)}
+        title={pendingPayment?.title ?? ''}
+        description={pendingPayment?.subtitle ?? ''}
+        currentTreasuryCr={dynasty.clubTreasuryCr}
+        costCr={pendingPayment?.costCr ?? 0}
+        devMode={devMode}
+        confirmLabel={pendingPayment?.confirmLabel}
+        onCancel={() => setPendingPayment(null)}
+        onConfirm={() => {
+          const fn = pendingPayment?.onConfirm;
+          setPendingPayment(null);
+          fn?.();
+        }}
+      />
     </main>
   );
 };

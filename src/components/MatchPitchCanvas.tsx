@@ -14,7 +14,7 @@ import {
   drawCricketAthleteOnCanvas,
   resolveAthleteKit,
 } from '../engine/athleteRig';
-import { BallOutcomeEvent, DeliveryType, PitchProfile, ShotIntent } from '../engine/types';
+import { BallOutcomeEvent, DeliveryType, JerseyKitConfig, PitchProfile, ShotIntent } from '../engine/types';
 
 export type InteractiveCanvasPhase = 'AIMING' | 'DELIVERING' | 'BALL_IN_PLAY';
 
@@ -61,6 +61,8 @@ export interface MatchPitchCanvasProps {
   /** Unified athlete visual identity props (same renderer as Auction Stage) */
   battingTeamShortCode?: string | null;
   bowlingTeamShortCode?: string | null;
+  battingCustomJerseyKit?: JerseyKitConfig | null;
+  bowlingCustomJerseyKit?: JerseyKitConfig | null;
   strikerPlayer?: Partial<AthleteVisualInput> | null;
   nonStrikerPlayer?: Partial<AthleteVisualInput> | null;
   bowlerPlayer?: Partial<AthleteVisualInput> | null;
@@ -101,6 +103,8 @@ export const MatchPitchCanvas: React.FC<MatchPitchCanvasProps> = ({
   botTargetPreview = null,
   battingTeamShortCode = null,
   bowlingTeamShortCode = null,
+  battingCustomJerseyKit = null,
+  bowlingCustomJerseyKit = null,
   strikerPlayer = null,
   nonStrikerPlayer = null,
   bowlerPlayer = null,
@@ -116,6 +120,8 @@ export const MatchPitchCanvas: React.FC<MatchPitchCanvasProps> = ({
     bowlingTeamColor,
     battingTeamShortCode,
     bowlingTeamShortCode,
+    battingCustomJerseyKit,
+    bowlingCustomJerseyKit,
     strikerPlayer,
     nonStrikerPlayer,
     bowlerPlayer,
@@ -143,12 +149,14 @@ export const MatchPitchCanvas: React.FC<MatchPitchCanvasProps> = ({
       runs: number;
       seed: number;
     } | null,
-    camZoom: 1.42,
-    camFocusY: 0.48,
+    camZoom: 1.54,
+    camFocusX: 0.5,
+    camFocusY: 0.51,
     touchKey: 0,
     dust: [] as DustParticle[],
     bounceEmittedKey: -1,
     sixSparkEmittedKey: -1,
+    diveDustEmittedKey: -1,
   });
   const redrawRef = useRef<(() => void) | null>(null);
 
@@ -157,6 +165,8 @@ export const MatchPitchCanvas: React.FC<MatchPitchCanvasProps> = ({
   stateRef.current.bowlingTeamColor = bowlingTeamColor;
   stateRef.current.battingTeamShortCode = battingTeamShortCode;
   stateRef.current.bowlingTeamShortCode = bowlingTeamShortCode;
+  stateRef.current.battingCustomJerseyKit = battingCustomJerseyKit;
+  stateRef.current.bowlingCustomJerseyKit = bowlingCustomJerseyKit;
   stateRef.current.strikerPlayer = strikerPlayer;
   stateRef.current.nonStrikerPlayer = nonStrikerPlayer;
   stateRef.current.bowlerPlayer = bowlerPlayer;
@@ -336,9 +346,10 @@ export const MatchPitchCanvas: React.FC<MatchPitchCanvasProps> = ({
       const ad = s.activeDelivery;
       const lp = s.legacyPulse;
 
-      // Determine camera mode: Bowler's-end zoomed vs Wide Aerial View
-      let targetZoom = 1.42;
-      let targetFocusY = 0.51;
+      // Determine camera mode: Tightened Broadcast Angle + Dynamic Shot Tracking (X & Y)
+      let targetZoom = 1.54;
+      let targetFocusX = 0.5;
+      let targetFocusY = 0.52;
       let animPhase: 'IDLE' | 'DELIVERY' | 'PLAY' = 'IDLE';
       let delT = 0;
       let playT = 0;
@@ -348,15 +359,27 @@ export const MatchPitchCanvas: React.FC<MatchPitchCanvasProps> = ({
         if (s.interactivePhase === 'DELIVERING' || elapsed < ad.deliveryDurationMs) {
           animPhase = 'DELIVERY';
           delT = Math.max(0, Math.min(1, elapsed / Math.max(1, ad.deliveryDurationMs)));
-          targetZoom = 1.46 - delT * 0.14;
-          targetFocusY = 0.52;
+          targetZoom = 1.60 - delT * 0.14;
+          targetFocusX = 0.5 + ad.targetX * 0.04;
+          targetFocusY = 0.50 + delT * 0.04;
         } else {
           animPhase = 'PLAY';
           const playElapsed = elapsed - ad.deliveryDurationMs;
           const totalPlayMs = Math.max(950, ad.plan.chaseDurationMs + ad.plan.throwTimeMs);
           playT = Math.max(0, Math.min(1, playElapsed / totalPlayMs));
-          targetZoom = ad.plan.kind === 'WICKET_STUMPS' ? 1.45 : 0.98;
-          targetFocusY = ad.plan.kind === 'WICKET_STUMPS' ? 0.54 : 0.50;
+          if (ad.plan.kind === 'WICKET_STUMPS') {
+            targetZoom = 1.66;
+            targetFocusX = 0.5;
+            targetFocusY = 0.55;
+          } else {
+            const splitT = ad.plan.throwTimeMs > 0 ? 0.72 : 1.0;
+            const u = playT <= splitT ? playT / splitT : 1 - (playT - splitT) / (1 - splitT);
+            const trackEase = Math.sin(Math.min(1, u) * Math.PI * 0.5);
+            // Dynamically track ball trajectory across the stadium while keeping framing grounded
+            targetFocusX = 0.5 + ad.plan.landingX * 0.15 * trackEase;
+            targetFocusY = 0.52 + ad.plan.landingY * 0.11 * trackEase;
+            targetZoom = ad.isSix ? 1.02 : ad.isFour ? 1.08 : 1.18;
+          }
         }
       } else if (lp) {
         const elapsed = now - lp.startTime;
@@ -365,35 +388,47 @@ export const MatchPitchCanvas: React.FC<MatchPitchCanvasProps> = ({
           if (u < 0.42) {
             animPhase = 'DELIVERY';
             delT = u / 0.42;
-            targetZoom = 1.38;
+            targetZoom = 1.50;
+            targetFocusY = 0.51 + delT * 0.03;
           } else {
             animPhase = 'PLAY';
             playT = (u - 0.42) / 0.58;
-            targetZoom = lp.isWicket ? 1.38 : 1.0;
+            targetZoom = lp.isWicket ? 1.58 : lp.isSix ? 1.05 : 1.12;
+            const dirAng = ((lp.seed % 140) - 70) * (Math.PI / 180) - Math.PI * 0.5;
+            const panScale = lp.runs > 0 ? Math.sin(playT * Math.PI) * 0.11 : 0;
+            targetFocusX = 0.5 + Math.cos(dirAng) * panScale;
+            targetFocusY = 0.52 + Math.sin(dirAng) * panScale * 0.7;
           }
         } else {
           s.legacyPulse = null;
         }
       }
 
-      const camLerp = 1 - Math.exp(-6.5 * dt);
+      // Safe camera clamps so blank canvas edges never peek through on any aspect ratio
+      targetFocusX = Math.max(0.36, Math.min(0.64, targetFocusX));
+      targetFocusY = Math.max(0.38, Math.min(0.64, targetFocusY));
+
+      const camLerp = 1 - Math.exp(-7.2 * dt);
       s.camZoom += (targetZoom - s.camZoom) * camLerp;
+      s.camFocusX += (targetFocusX - s.camFocusX) * camLerp;
       s.camFocusY += (targetFocusY - s.camFocusY) * camLerp;
 
       ctx.save();
       ctx.scale(dpr, dpr);
       ctx.clearRect(0, 0, width, height);
 
-      // Apply camera transform centered on stadium
+      // Apply camera transform centered smoothly on tracked ball/pitch focal point
       const cx = width * 0.5;
-      const cy = height * s.camFocusY;
+      const cy = height * 0.51;
+      const camWorldX = width * s.camFocusX;
+      const camWorldY = height * s.camFocusY;
       ctx.save();
       ctx.translate(width * 0.5, height * 0.52);
       ctx.scale(s.camZoom, s.camZoom);
-      ctx.translate(-cx, -cy);
+      ctx.translate(-camWorldX, -camWorldY);
 
-      const rx = Math.min(width * 0.43, height * 0.88);
-      const ry = height * 0.40;
+      const rx = Math.min(width * 0.46, height * 0.94);
+      const ry = height * 0.43;
 
       // 0. Floodlit Night Stadium Atmosphere (Towers, Halo Flares & Soft Volumetric Beams)
       const towerCoords = [
@@ -587,13 +622,37 @@ export const MatchPitchCanvas: React.FC<MatchPitchCanvasProps> = ({
         ctx.restore();
       }
 
+      // Subtle realistic footmark wear patches near both popping creases
+      ctx.fillStyle = 'rgba(118, 86, 52, 0.28)';
+      ctx.beginPath();
+      ctx.ellipse(cx - topHalfW * 0.35, topCreaseY + 12, topHalfW * 0.32, 6, -0.1, 0, Math.PI * 2);
+      ctx.ellipse(cx + botHalfW * 0.28, botCreaseY - 14, botHalfW * 0.36, 7.5, 0.12, 0, Math.PI * 2);
+      ctx.fill();
+
       // Helper converting normalized oval (-1..1) into canvas coordinates
       const ovalToCanvas = (ox: number, oy: number) => ({
         x: cx + ox * rx,
         y: cy + oy * ry,
       });
 
-      // 3. Draw 9 Dynamic Outfielders (Sprint & Dive on ball-in-play)
+      // STRICT PAINTER'S ALGORITHM DEPTH QUEUE (sorted ascending by ground-contact Y coordinate)
+      // Guarantees stumps, keeper, batters, bowler, umpire & fielders NEVER swap or clip incorrectly!
+      const renderQueue: Array<{ y: number; draw: () => void }> = [];
+
+      // Detect bowler action type (FAST vs SPIN) cleanly from style metadata
+      const styleStr = String(
+        (s.bowlerPlayer as { bowlingStyle?: string } | null)?.bowlingStyle ?? '',
+      ).toLowerCase();
+      const bowlerAction: 'FAST' | 'SPIN' =
+        styleStr.includes('spin') ||
+        styleStr.includes('break') ||
+        styleStr.includes('orthodox') ||
+        styleStr.includes('chinaman') ||
+        styleStr.includes('googly')
+          ? 'SPIN'
+          : 'FAST';
+
+      // 3. Queue 9 Dynamic Outfielders (Ready Bounce, Sprint, Dive, & Overarm Throw)
       const placements = getFieldPlacements(
         s.fieldPresetId,
         s.bowlerSide,
@@ -602,19 +661,41 @@ export const MatchPitchCanvas: React.FC<MatchPitchCanvasProps> = ({
       const outfielders = placements.filter((f) => f.role === 'OUTFIELDER');
       const interceptIdx =
         animPhase === 'PLAY' && ad ? ad.plan.interceptFielderIdx : -1;
+      const splitThrowT = ad && ad.plan.throwTimeMs > 0 ? 0.72 : 1.0;
 
       outfielders.forEach((f, idx) => {
         let fx = f.x;
         let fy = f.y;
         let stride = 0;
         let diving = false;
+        let throwing = false;
+        let diveSide: -1 | 1 = 1;
 
         if (animPhase === 'PLAY' && ad && idx === interceptIdx) {
-          const chaseFrac = Math.min(1, playT / 0.72);
+          const chaseFrac = Math.min(1, playT / Math.max(0.1, splitThrowT));
           fx = f.x + (ad.plan.interceptX - f.x) * chaseFrac;
           fy = f.y + (ad.plan.interceptY - f.y) * chaseFrac;
-          stride = chaseFrac < 0.96 ? now * 0.025 : 0;
-          diving = ad.plan.fielderDive && chaseFrac > 0.78 && chaseFrac < 0.96;
+          diveSide = ad.plan.interceptX >= f.x ? 1 : -1;
+          stride = chaseFrac < 0.94 ? now * 0.028 : 0;
+          diving = ad.plan.fielderDive && chaseFrac > 0.74 && chaseFrac < 0.96;
+          throwing = playT > splitThrowT && playT < splitThrowT + 0.16;
+
+          if (diving && s.diveDustEmittedKey !== ad.key) {
+            s.diveDustEmittedKey = ad.key;
+            const dPt = ovalToCanvas(fx, fy);
+            for (let k = 0; k < 6; k++) {
+              s.dust.push({
+                x: dPt.x,
+                y: dPt.y,
+                vx: -diveSide * (14 + k * 5),
+                vy: -6 - (k % 3) * 4,
+                life: 0,
+                maxLife: 0.42,
+                size: 2.2,
+                color: 'rgba(134, 239, 172, ',
+              });
+            }
+          }
         }
 
         const pt = ovalToCanvas(fx, fy);
@@ -623,33 +704,49 @@ export const MatchPitchCanvas: React.FC<MatchPitchCanvasProps> = ({
             ? s.fieldingPlayers[idx % s.fieldingPlayers.length]
             : null;
         const fPose: AthletePose =
-          animPhase === 'PLAY' && ad && idx === interceptIdx
+          animPhase === 'PLAY' && ad && idx === interceptIdx && !throwing
             ? 'field_sprint'
             : 'field_ready';
-        drawCricketAthleteOnCanvas(ctx, pt.x, pt.y, 0.72, {
-          player: fPlayer,
-          teamCode: s.bowlingTeamShortCode,
-          fallbackColor: s.bowlingTeamColor || '#3B82F6',
-          pose: fPose,
-          stridePhase: stride,
-          diving,
+        const depthScale = 0.64 + Math.max(0, Math.min(1, (pt.y - (cy - ry)) / (ry * 2))) * 0.22;
+
+        renderQueue.push({
+          y: pt.y,
+          draw: () =>
+            drawCricketAthleteOnCanvas(ctx, pt.x, pt.y, depthScale, {
+              player: fPlayer,
+              teamCode: s.bowlingTeamShortCode,
+              customJerseyKit: s.bowlingCustomJerseyKit,
+              fallbackColor: s.bowlingTeamColor || '#3B82F6',
+              pose: fPose,
+              stridePhase: stride,
+              idleBobPhase: now * 0.0038 + idx * 0.9,
+              diving,
+              diveSide,
+              throwing,
+            }),
         });
       });
 
-      // 4. Umpire behind bowler's stumps
+      // 4. Queue Umpire behind bowler's stumps
       const umpireSignal =
         animPhase === 'PLAY' && (ad?.isWicket || lp?.isWicket)
           ? 'OUT'
           : animPhase === 'PLAY' && (ad?.isFour || ad?.isSix || lp?.isFour || lp?.isSix)
             ? 'BOUNDARY'
             : 'NONE';
-      drawCricketAthleteOnCanvas(ctx, cx + topHalfW * 0.98, pitchTopY - 11, 0.76, {
-        pose: 'field_ready',
-        isUmpire: true,
-        umpireSignal,
+      const umpireY = pitchTopY - 12;
+      renderQueue.push({
+        y: umpireY,
+        draw: () =>
+          drawCricketAthleteOnCanvas(ctx, cx + topHalfW * 0.98, umpireY, 0.78, {
+            pose: 'field_ready',
+            isUmpire: true,
+            umpireSignal,
+            idleBobPhase: now * 0.0022,
+          }),
       });
 
-      // 5. Bowler Run-up & Arm Windmill Rotation (Back/Three-Quarter View)
+      // 5. Queue Bowler (Fast Windmill vs Smooth Spin Pivot)
       const activeSide = ad ? ad.bowlerSide : s.bowlerSide;
       const sideSign = activeSide === 'OVER' ? -1 : 1;
       const runUpFrac =
@@ -665,38 +762,45 @@ export const MatchPitchCanvas: React.FC<MatchPitchCanvasProps> = ({
       const bowlerX = cx + sideSign * topHalfW * 0.65;
       const bowlerArmAngle =
         animPhase === 'DELIVERY' && delT < 0.48
-          ? -Math.PI + delT * 12
+          ? bowlerAction === 'SPIN'
+            ? -Math.PI * 0.8 + delT * 7.5
+            : -Math.PI + delT * 12.6
           : undefined;
       const bowlerPose: AthletePose =
         animPhase === 'DELIVERY' && delT >= 0.34
           ? 'bowl_release'
           : 'bowl_runup';
-      drawCricketAthleteOnCanvas(ctx, bowlerX, curBowlerY, 0.84, {
-        player: s.bowlerPlayer,
-        teamCode: s.bowlingTeamShortCode,
-        fallbackColor: s.bowlingTeamColor || '#3B82F6',
-        pose: bowlerPose,
-        view: 'BACK',
-        stridePhase: animPhase === 'DELIVERY' && delT < 0.42 ? now * 0.032 : 0,
-        armAngle: bowlerArmAngle,
+      renderQueue.push({
+        y: curBowlerY,
+        draw: () =>
+          drawCricketAthleteOnCanvas(ctx, bowlerX, curBowlerY, 0.86, {
+            player: s.bowlerPlayer,
+            teamCode: s.bowlingTeamShortCode,
+            customJerseyKit: s.bowlingCustomJerseyKit,
+            fallbackColor: s.bowlingTeamColor || '#3B82F6',
+            pose: bowlerPose,
+            bowlingAction: bowlerAction,
+            view: 'BACK',
+            stridePhase:
+              animPhase === 'DELIVERY' && delT < 0.44
+                ? now * (bowlerAction === 'SPIN' ? 0.022 : 0.036)
+                : 0,
+            idleBobPhase: now * 0.0042 + 0.4,
+            armAngle: bowlerArmAngle,
+          }),
       });
 
-      // 6. Far-end Stumps + Near-end Stumps (Fly & shatter on wicket!)
+      // 6. Queue Far-End Stumps
       const isBowledOrRunOutImpact =
         animPhase === 'PLAY' &&
         ((ad?.isWicket && ad.plan.kind === 'WICKET_STUMPS') || Boolean(lp?.isWicket));
-      drawStumps3D(cx, pitchTopY + 2, 0.64, false, 0);
-
-      // 7. Wicketkeeper crouching behind striker stumps (with pads, gloves & helmet)
-      drawCricketAthleteOnCanvas(ctx, cx, pitchBotY + 20, 0.96, {
-        player: s.wicketKeeperPlayer,
-        teamCode: s.bowlingTeamShortCode,
-        fallbackColor: s.bowlingTeamColor || '#3B82F6',
-        pose: 'wk_crouch',
-        wearsHelmet: true,
+      const farStumpsY = pitchTopY + 2;
+      renderQueue.push({
+        y: farStumpsY,
+        draw: () => drawStumps3D(cx, farStumpsY, 0.66, false, 0),
       });
 
-      // 8. Striker & Non-Striker (with Crease Offset + Shot Swing + Running Between Wickets!)
+      // 7. Compute Striker & Non-Striker positions + Fluid Shot Animation
       const runState = runningStateRef?.current ?? null;
       let strikerPosX = cx + botHalfW * 0.48 + s.creaseOffset * (botHalfW * 0.42);
       let strikerPosY = botCreaseY - 2;
@@ -717,59 +821,111 @@ export const MatchPitchCanvas: React.FC<MatchPitchCanvasProps> = ({
           nonStrikerStride = now * 0.035;
         }
       } else if (animPhase === 'PLAY' && !ad?.isWicket && ad && ad.runs > 0 && !runState) {
-        // Auto-sim visual sprint
         const sprintP = Math.min(1, playT * 1.4);
         strikerPosY = botCreaseY - (botCreaseY - topCreaseY) * sprintP * 0.85;
         nonStrikerPosY = topCreaseY + (botCreaseY - topCreaseY) * sprintP * 0.85;
-        strikerStride = now * 0.03;
-        nonStrikerStride = now * 0.03;
+        strikerStride = now * 0.032;
+        nonStrikerStride = now * 0.032;
       }
 
-      // Draw Non-Striker
-      drawCricketAthleteOnCanvas(ctx, nonStrikerPosX, nonStrikerPosY, 0.84, {
-        player: s.nonStrikerPlayer,
-        teamCode: s.battingTeamShortCode,
-        fallbackColor: s.battingTeamColor || '#F5B82E',
-        pose: 'bat_stance',
-        batAngle: -0.25,
-        stridePhase: nonStrikerStride,
-        wearsHelmet: true,
+      // Queue Non-Striker
+      renderQueue.push({
+        y: nonStrikerPosY,
+        draw: () =>
+          drawCricketAthleteOnCanvas(ctx, nonStrikerPosX, nonStrikerPosY, 0.86, {
+            player: s.nonStrikerPlayer,
+            teamCode: s.battingTeamShortCode,
+            customJerseyKit: s.battingCustomJerseyKit,
+            fallbackColor: s.battingTeamColor || '#F5B82E',
+            pose: 'bat_stance',
+            batAngle: -0.25,
+            stridePhase: nonStrikerStride,
+            idleBobPhase: now * 0.0036 + 1.2,
+            wearsHelmet: true,
+          }),
       });
 
-      // Draw Near-End Stumps
-      drawStumps3D(
-        cx,
-        pitchBotY - 1,
-        0.96,
-        isBowledOrRunOutImpact,
-        isBowledOrRunOutImpact ? Math.min(1, playT * 2.1) : 0,
-      );
-
-      // Draw Striker + Dynamic Bat Swing Pose (bat_stance / bat_drive / bat_loft)
-      let batAngle = -0.55;
+      // Queue Striker + Dynamic Backlift / Stride / Follow-Through Rotation
+      let batAngle = -0.58;
       let strikerPose: AthletePose = 'bat_stance';
-      if (animPhase === 'DELIVERY' && delT > 0.82) {
-        const swingU = (delT - 0.82) / 0.18;
-        batAngle = -0.55 + swingU * 1.45;
-        strikerPose =
-          ad?.powerMode === 'LOFT' || ad?.isSuperHit ? 'bat_loft' : 'bat_drive';
-      } else if (animPhase === 'PLAY' && playT < 0.25) {
-        const swingFinish = 1 - playT / 0.25;
-        const isLoft = ad?.powerMode === 'LOFT' || ad?.isSuperHit || ad?.isSix;
-        const powerArc = isLoft ? 1.55 : ad?.powerMode === 'DEFENSIVE' ? 0.55 : 1.1;
-        batAngle = -0.55 + swingFinish * powerArc;
-        strikerPose = isLoft ? 'bat_loft' : 'bat_drive';
+      let swingProgress = 0;
+      const activeShotType: 'DEFENSIVE' | 'STROKE' | 'LOFT' =
+        ad?.powerMode === 'LOFT' || ad?.isSuperHit || ad?.isSix || lp?.isSix
+          ? 'LOFT'
+          : ad?.powerMode === 'DEFENSIVE'
+            ? 'DEFENSIVE'
+            : 'STROKE';
+
+      if (animPhase === 'DELIVERY' && delT > 0.72) {
+        const swingU = (delT - 0.72) / 0.28;
+        swingProgress = swingU;
+        const backlift = -0.58 - Math.sin(Math.min(1, swingU * 2) * Math.PI * 0.5) * 0.42;
+        const powerArc = activeShotType === 'LOFT' ? 1.85 : activeShotType === 'DEFENSIVE' ? 0.65 : 1.35;
+        batAngle = swingU < 0.35 ? backlift : backlift + ((swingU - 0.35) / 0.65) * powerArc;
+        strikerPose = activeShotType === 'LOFT' ? 'bat_loft' : 'bat_drive';
+      } else if (animPhase === 'PLAY' && playT < 0.32) {
+        const swingFinish = 1 - playT / 0.32;
+        swingProgress = swingFinish;
+        const powerArc = activeShotType === 'LOFT' ? 1.72 : activeShotType === 'DEFENSIVE' ? 0.55 : 1.18;
+        batAngle = -0.52 + swingFinish * powerArc;
+        strikerPose = activeShotType === 'LOFT' ? 'bat_loft' : 'bat_drive';
       }
 
-      drawCricketAthleteOnCanvas(ctx, strikerPosX, strikerPosY, 1.08, {
-        player: s.strikerPlayer,
-        teamCode: s.battingTeamShortCode,
-        fallbackColor: s.battingTeamColor || '#F5B82E',
-        pose: strikerPose,
-        batAngle,
-        stridePhase: strikerStride,
-        wearsHelmet: true,
+      renderQueue.push({
+        y: strikerPosY,
+        draw: () =>
+          drawCricketAthleteOnCanvas(ctx, strikerPosX, strikerPosY, 1.12, {
+            player: s.strikerPlayer,
+            teamCode: s.battingTeamShortCode,
+            customJerseyKit: s.battingCustomJerseyKit,
+            fallbackColor: s.battingTeamColor || '#F5B82E',
+            pose: strikerPose,
+            shotType: activeShotType,
+            swingProgress,
+            batAngle,
+            stridePhase: strikerStride,
+            idleBobPhase: now * 0.0044,
+            wearsHelmet: true,
+            forceHighLod: true,
+          }),
       });
+
+      // Queue Near-End Stumps (mathematically ALWAYS drawn IN FRONT of striker when striker is in crease!)
+      const nearStumpsY = pitchBotY + 1;
+      renderQueue.push({
+        y: nearStumpsY,
+        draw: () =>
+          drawStumps3D(
+            cx,
+            nearStumpsY,
+            0.98,
+            isBowledOrRunOutImpact,
+            isBowledOrRunOutImpact ? Math.min(1, playT * 2.1) : 0,
+          ),
+      });
+
+      // Queue Wicketkeeper (strictly BEHIND near stumps from camera? No — keeper stands at pitchBotY+22, closer to camera!)
+      const wkY = pitchBotY + 22;
+      renderQueue.push({
+        y: wkY,
+        draw: () =>
+          drawCricketAthleteOnCanvas(ctx, cx, wkY, 1.0, {
+            player: s.wicketKeeperPlayer,
+            teamCode: s.bowlingTeamShortCode,
+            customJerseyKit: s.bowlingCustomJerseyKit,
+            fallbackColor: s.bowlingTeamColor || '#3B82F6',
+            pose: 'wk_crouch',
+            idleBobPhase: now * 0.0048 + 0.7,
+            wearsHelmet: true,
+            forceHighLod: true,
+          }),
+      });
+
+      // Execute strictly Y-sorted back-to-front draw calls!
+      renderQueue.sort((a, b) => a.y - b.y);
+      for (const item of renderQueue) {
+        item.draw();
+      }
 
       // 9. Delivery Ball Flight + Pitch Bounce Dust + Post-Contact Ball Physics
       if (animPhase === 'DELIVERY') {
@@ -1034,18 +1190,18 @@ export const MatchPitchCanvas: React.FC<MatchPitchCanvasProps> = ({
       rafId = 0;
       const cameraMoving =
         Math.abs(targetZoom - s.camZoom) > 0.002 ||
+        Math.abs(targetFocusX - s.camFocusX) > 0.002 ||
         Math.abs(targetFocusY - s.camFocusY) > 0.002;
-      const needsContinuousAnim =
+      const needsFastAnim =
         animPhase !== 'IDLE' ||
         s.dust.length > 0 ||
         cameraMoving ||
         Boolean(runningStateRef?.current && runningStateRef.current.direction !== 0);
 
-      if (needsContinuousAnim) {
-        timerId = window.setTimeout(() => {
-          scheduleDraw();
-        }, 16);
-      }
+      // Run silky 60 FPS during active ball play and gentle ~20 FPS living idle breathing loop
+      timerId = window.setTimeout(() => {
+        scheduleDraw();
+      }, needsFastAnim ? 16 : 50);
     };
 
     const ro = new ResizeObserver(resize);
