@@ -13,6 +13,41 @@ import {
   normalizeDifficulty,
 } from './ballResolutionEngine';
 import type { DifficultyLevel } from './types';
+import {
+  BatContactResult,
+  FielderActionStyle,
+  OutfieldBouncePoint,
+  resolveBatBallContact,
+  resolveTurfSurfaceProfile,
+  simulateOutfieldBounces,
+  solveKinematicInterception,
+  TurfSurfaceId,
+} from './cricketPhysicsEngine';
+
+export {
+  evaluateContextualAiBatterShot,
+  resolveBatBallContact,
+  resolveTurfSurfaceProfile,
+  simulateDeliveryFlight,
+  simulateOutfieldBounces,
+  solveKinematicInterception,
+} from './cricketPhysicsEngine';
+export type {
+  AiBatterShotEvaluation,
+  AiBatterShotEvaluationInput,
+  BatContactInput,
+  BatContactResult,
+  BatContactZone,
+  DeliveryFlightInput,
+  DeliveryFlightPoint,
+  DeliveryFlightResult,
+  FielderActionStyle,
+  KinematicInterceptionInput,
+  KinematicInterceptionResult,
+  OutfieldBouncePoint,
+  TurfSurfaceId,
+  TurfSurfaceProfile,
+} from './cricketPhysicsEngine';
 
 export type FieldPresetId =
   | 'AGGRESSIVE_4'
@@ -592,6 +627,50 @@ export interface BallPlayPhysicsPlan {
   throwTimeMs: number;
   naturalRuns: 0 | 1 | 2 | 3 | 4 | 6;
   allowsRunningHud: boolean;
+  /** Optional v1.3.00+ physical realism metadata (backward-compatible) */
+  surfaceId?: TurfSurfaceId;
+  contact?: BatContactResult;
+  bouncePoints?: OutfieldBouncePoint[];
+  fielderAction?: FielderActionStyle;
+  relayFielderIdx?: number | null;
+  relayPoint?: { x: number; y: number } | null;
+  exitVelocityKmh?: number;
+  pursuitArcCurvature?: number;
+}
+
+function findBestRelayFielder(
+  outfielders: ReadonlyArray<{ x: number; y: number }>,
+  interceptIdx: number,
+  interceptX: number,
+  interceptY: number,
+): { idx: number; point: { x: number; y: number } } | null {
+  const throwDistToStumps = Math.hypot(interceptX, 0.24 - interceptY);
+  if (throwDistToStumps < 0.72) return null;
+
+  let bestIdx = -1;
+  let bestScore = 999;
+  outfielders.forEach((f, idx) => {
+    if (idx === interceptIdx) return;
+    const distFromFielderToStumps = Math.hypot(f.x, 0.24 - f.y);
+    // Ideal cutoff fielder stands inside the 30-yard / mid-outfield ring along the throw corridor
+    if (distFromFielderToStumps < 0.22 || distFromFielderToStumps > throwDistToStumps * 0.78) {
+      return;
+    }
+    const leg1 = Math.hypot(f.x - interceptX, f.y - interceptY);
+    const totalPath = leg1 + distFromFielderToStumps;
+    const detourPenalty = totalPath - throwDistToStumps;
+    if (detourPenalty > 0.22) return;
+    // Prefer midpoint relay roughly 45–55% back from the boundary
+    const midScore = Math.abs(leg1 / throwDistToStumps - 0.5) + detourPenalty * 1.4;
+    if (midScore < bestScore) {
+      bestScore = midScore;
+      bestIdx = idx;
+    }
+  });
+
+  if (bestIdx === -1) return null;
+  const rf = outfielders[bestIdx];
+  return { idx: bestIdx, point: { x: rf.x, y: rf.y } };
 }
 
 export function simulateBallTrajectoryAndFielding(params: {
@@ -601,6 +680,7 @@ export function simulateBallTrajectoryAndFielding(params: {
   timingQuality: number;
   presetId: FieldPresetId;
   pitch?: PitchProfile;
+  dewLevel?: number;
   overridePlacements?: FielderPlacement[] | null;
   rng?: () => number;
 }): BallPlayPhysicsPlan {
@@ -610,17 +690,29 @@ export function simulateBallTrajectoryAndFielding(params: {
     powerMode,
     timingQuality,
     presetId,
+    pitch,
+    dewLevel = 0,
     overridePlacements,
     rng = Math.random,
   } = params;
+  const surface = resolveTurfSurfaceProfile(pitch);
   const outfieldersList =
     overridePlacements && overridePlacements.length >= 9
       ? overridePlacements.filter((f) => f.role === 'OUTFIELDER')
       : getFieldPreset(presetId).outfielders;
   const preset = { outfielders: outfieldersList };
   const normAngle = normalizeAngleDeg(shotAngleDeg);
-  const jitter = (rng() - 0.5) * 16;
-  const effectiveAngle = normalizeAngleDeg(normAngle + jitter);
+
+  // Micro-contact physics drives real dispersion, bat speed, exit velocity, and launch arc
+  const contact = resolveBatBallContact({
+    pitch,
+    powerMode,
+    timingQuality,
+    shotAngleDeg: normAngle,
+    outcome,
+  });
+  const jitter = (rng() - 0.5) * (contact.contactZone === 'MIDDLE' ? 12 : 18);
+  const effectiveAngle = normalizeAngleDeg(normAngle + contact.deflectionAngleDeg * 0.35 + jitter);
   const rad = (effectiveAngle * Math.PI) / 180;
   const dx = Math.sin(rad);
   const dy = -Math.cos(rad);
@@ -641,6 +733,7 @@ export function simulateBallTrajectoryAndFielding(params: {
           bestIdx = idx;
         }
       });
+      const isDiveCatch = bestDist > 0.2;
       return {
         kind: 'WICKET_CAUGHT',
         shotAngleDeg: effectiveAngle,
@@ -651,10 +744,16 @@ export function simulateBallTrajectoryAndFielding(params: {
         interceptFielderIdx: bestIdx,
         interceptX: lx,
         interceptY: ly,
-        fielderDive: bestDist > 0.2,
+        fielderDive: isDiveCatch,
         throwTimeMs: 420,
         naturalRuns: 0,
         allowsRunningHud: false,
+        surfaceId: surface.id,
+        contact,
+        fielderAction: isDiveCatch ? 'DIVE_CATCH' : 'RUN_CLEAN',
+        relayFielderIdx: null,
+        relayPoint: null,
+        exitVelocityKmh: contact.exitVelocityKmh,
       };
     }
 
@@ -672,17 +771,24 @@ export function simulateBallTrajectoryAndFielding(params: {
       throwTimeMs: 0,
       naturalRuns: 0,
       allowsRunningHud: false,
+      surfaceId: surface.id,
+      contact,
+      fielderAction: 'RUN_CLEAN',
+      relayFielderIdx: null,
+      relayPoint: null,
+      exitVelocityKmh: contact.exitVelocityKmh,
     };
   }
 
   if (outcome === '6') {
     const reach = 1.08 + timingQuality * 0.12;
+    const peakHeight = 88 + timingQuality * 22;
     return {
       kind: 'SIX',
       shotAngleDeg: effectiveAngle,
       landingX: dx * reach,
       landingY: dy * reach,
-      peakHeight: 88 + timingQuality * 22,
+      peakHeight,
       chaseDurationMs: 1250,
       interceptFielderIdx: 0,
       interceptX: dx * 0.94,
@@ -691,6 +797,21 @@ export function simulateBallTrajectoryAndFielding(params: {
       throwTimeMs: 0,
       naturalRuns: 6,
       allowsRunningHud: false,
+      surfaceId: surface.id,
+      contact,
+      bouncePoints: simulateOutfieldBounces({
+        startX: 0,
+        startY: 0.24,
+        landingX: dx * reach,
+        landingY: dy * reach,
+        peakHeight,
+        pitch,
+        isSix: true,
+      }),
+      fielderAction: 'RUN_CLEAN',
+      relayFielderIdx: null,
+      relayPoint: null,
+      exitVelocityKmh: contact.exitVelocityKmh,
     };
   }
 
@@ -698,6 +819,7 @@ export function simulateBallTrajectoryAndFielding(params: {
     const reach = 1.01;
     const lx = dx * reach;
     const ly = dy * reach;
+    const peakHeight = powerMode === 'LOFT' ? 40 : 12;
     let bestIdx = 0;
     let bestDist = 999;
     preset.outfielders.forEach((f, idx) => {
@@ -707,12 +829,14 @@ export function simulateBallTrajectoryAndFielding(params: {
         bestIdx = idx;
       }
     });
+    const fielderAction: FielderActionStyle =
+      bestDist > 0.26 ? 'DIVE_SAVE' : 'SLIDE_STOP';
     return {
       kind: 'FOUR',
       shotAngleDeg: effectiveAngle,
       landingX: lx,
       landingY: ly,
-      peakHeight: powerMode === 'LOFT' ? 40 : 12,
+      peakHeight,
       chaseDurationMs: 1200,
       interceptFielderIdx: bestIdx,
       interceptX: lx * 0.92,
@@ -721,10 +845,25 @@ export function simulateBallTrajectoryAndFielding(params: {
       throwTimeMs: 0,
       naturalRuns: 4,
       allowsRunningHud: false,
+      surfaceId: surface.id,
+      contact,
+      bouncePoints: simulateOutfieldBounces({
+        startX: 0,
+        startY: 0.24,
+        landingX: lx,
+        landingY: ly,
+        peakHeight,
+        pitch,
+        isLofted: powerMode === 'LOFT',
+      }),
+      fielderAction,
+      relayFielderIdx: null,
+      relayPoint: null,
+      exitVelocityKmh: contact.exitVelocityKmh,
     };
   }
 
-  // 0, 1, 2, or 3 runs into infield / outfield
+  // 0, 1, 2, or 3 runs into infield / outfield (influenced subtly by outfield surface drag)
   const naturalRuns = (outcome === '3'
     ? 3
     : outcome === '2'
@@ -733,19 +872,21 @@ export function simulateBallTrajectoryAndFielding(params: {
         ? 1
         : 0) as 0 | 1 | 2 | 3;
 
+  const surfaceSpeedBonus = surface.id === 'HARD_TURF' ? 0.04 : surface.id === 'DAMP_SEAM' ? -0.04 : 0;
   const reach =
     naturalRuns === 3
       ? 0.84 + rng() * 0.08
       : naturalRuns === 2
-        ? 0.72 + rng() * 0.12
+        ? Math.min(0.88, Math.max(0.64, 0.72 + surfaceSpeedBonus + rng() * 0.12))
         : naturalRuns === 1
-          ? 0.48 + rng() * 0.18
+          ? Math.max(0.38, 0.48 + surfaceSpeedBonus * 0.6 + rng() * 0.18)
           : powerMode === 'DEFENSIVE'
             ? 0.14 + rng() * 0.08
             : 0.26 + rng() * 0.14;
 
   const lx = Math.max(-0.92, Math.min(0.92, dx * reach));
   const ly = Math.max(-0.9, Math.min(0.84, dy * reach));
+  const peakHeight = powerMode === 'LOFT' ? 32 : 10;
 
   let bestIdx = 0;
   let bestDist = 999;
@@ -757,25 +898,56 @@ export function simulateBallTrajectoryAndFielding(params: {
     }
   });
 
-  const chaseMs = Math.round(
-    900 + reach * 850 + bestDist * 750,
-  );
-  const throwMs = Math.round(440 + reach * 480);
+  // Kinematics-based dew-aware interception solver
+  const nearestFielder = preset.outfielders[bestIdx];
+  const interceptSolve = solveKinematicInterception({
+    fielderX: nearestFielder?.x ?? 0,
+    fielderY: nearestFielder?.y ?? 0,
+    targetX: lx,
+    targetY: ly,
+    exitVelocityKmh: contact.exitVelocityKmh,
+    dewLevel,
+  });
+  const fielderAction: FielderActionStyle = interceptSolve.recommendedAction;
+  const fielderDive = interceptSolve.requiresDive;
+
+  // Deep boundary retrievals trigger a realistic two-stage cutoff relay throw
+  const relay = findBestRelayFielder(preset.outfielders, bestIdx, interceptSolve.interceptX, interceptSolve.interceptY);
+
+  const chaseMs = Math.round(900 + reach * 820 + interceptSolve.pursuitDistance * 720);
+  const throwMs = Math.round(440 + reach * 480 + (relay ? 180 : 0));
 
   return {
     kind: naturalRuns === 0 && reach < 0.22 ? 'INFIELD_DOT' : 'OUTFIELD',
     shotAngleDeg: effectiveAngle,
-    landingX: lx,
-    landingY: ly,
-    peakHeight: powerMode === 'LOFT' ? 32 : 10,
+    landingX: interceptSolve.interceptX,
+    landingY: interceptSolve.interceptY,
+    peakHeight,
     chaseDurationMs: Math.max(1050, Math.min(2400, chaseMs)),
     interceptFielderIdx: bestIdx,
-    interceptX: lx,
-    interceptY: ly,
-    fielderDive: bestDist > 0.34,
+    interceptX: interceptSolve.interceptX,
+    interceptY: interceptSolve.interceptY,
+    fielderDive,
     throwTimeMs: throwMs,
     naturalRuns,
     allowsRunningHud: naturalRuns > 0 || reach >= 0.22,
+    surfaceId: surface.id,
+    contact,
+    bouncePoints: simulateOutfieldBounces({
+      startX: 0,
+      startY: 0.24,
+      landingX: interceptSolve.interceptX,
+      landingY: interceptSolve.interceptY,
+      peakHeight,
+      pitch,
+      dewLevel,
+      isLofted: powerMode === 'LOFT',
+    }),
+    fielderAction: relay ? 'RELAY_THROW' : fielderAction,
+    relayFielderIdx: relay ? relay.idx : null,
+    relayPoint: relay ? relay.point : null,
+    exitVelocityKmh: contact.exitVelocityKmh,
+    pursuitArcCurvature: interceptSolve.arcCurvature,
   };
 }
 

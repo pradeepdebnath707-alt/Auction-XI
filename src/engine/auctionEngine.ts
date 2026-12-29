@@ -910,6 +910,7 @@ export function resolveCurrentLot(
     // Exclusive routing: BALANCED_SHUFFLE routes directly & exclusively to UNSOLD_RECALL
     // (never overflowing into standard sets), and SET_WISE concludes via UNSOLD_RECALL.
     if (
+      mode.acceleratedBidding !== false &&
       !auction.isAcceleratedRound &&
       updatedUnsoldPool.length > 0 &&
       anyTeamHasOpenSlotsAndPurse(updatedFranchises, mode)

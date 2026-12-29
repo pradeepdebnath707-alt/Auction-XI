@@ -595,6 +595,18 @@ export interface CanvasAthleteRenderOpts {
   isUmpire?: boolean;
   wearsHelmet?: boolean;
   forceHighLod?: boolean;
+  /** v1.3.00+ subtle character realism props (all optional, default 0/undefined) */
+  sweatLevel?: number; // 0..1 progressive match exertion sheen
+  dirtLevel?: number; // 0..1 turf scuff weathering on knees/trousers
+  windPhase?: number; // continuous ambient wind phase for cloth sway
+  actionStyle?: 'RUN_CLEAN' | 'SLIDE_STOP' | 'DIVE_SAVE' | 'DIVE_CATCH' | 'RELAY_THROW';
+  contactFollowThrough?: number; // 0.3..1.0 bat follow-through energy
+  /** v1.3.00+ milestone celebration kinematics & real-time cloth ripple physics */
+  celebrationPose?: 'NONE' | 'BAT_RAISE_50' | 'BAT_RAISE_100' | 'BALL_RAISE_3W';
+  celebrationBlend?: number; // 0..1 smooth cubic-eased skeletal interpolation
+  clothEnergy?: number; // 0.35..1.35 fabric ripple stiffness-damped energy
+  shoulderTension?: number; // 0..1 subtle trapezius lift during raised arms
+  windKmh?: number; // coupled crosswind velocity for directional cloth sway
 }
 
 function drawCanvasJerseyPatternAndFinish(
@@ -945,6 +957,17 @@ export function drawCricketAthleteOnCanvas(
   const strideSin = opts.stridePhase ? Math.sin(opts.stridePhase) : 0;
   const strideCos = opts.stridePhase ? Math.cos(opts.stridePhase) : 0;
   const bobSin = opts.idleBobPhase !== undefined ? Math.sin(opts.idleBobPhase) : 0;
+  const breathCycle = opts.idleBobPhase !== undefined ? Math.sin(opts.idleBobPhase * 0.68) : 0;
+  const windSway = opts.windPhase !== undefined ? Math.sin(opts.windPhase + profile.hash * 0.01) : bobSin * 0.5;
+  const sweatLevel = Math.max(0, Math.min(1, opts.sweatLevel ?? 0));
+  const dirtLevel = Math.max(0, Math.min(1, opts.dirtLevel ?? 0));
+  const followThrough = Math.max(0.3, Math.min(1, opts.contactFollowThrough ?? 0.85));
+  const celebPose = opts.celebrationPose ?? 'NONE';
+  const celebBlend = celebPose !== 'NONE' ? Math.max(0, Math.min(1, opts.celebrationBlend ?? 0)) : 0;
+  const clothEnergy = Math.max(0.25, Math.min(1.5, opts.clothEnergy ?? (celebBlend > 0 ? 0.95 : 0.4)));
+  const shoulderTension = Math.max(0, Math.min(1, opts.shoulderTension ?? celebBlend * 0.82));
+  const windForce = Math.max(-1, Math.min(1, (opts.windKmh ?? 0) / 18));
+  const isSliding = opts.actionStyle === 'SLIDE_STOP';
   const isSpinBowler = opts.bowlingAction === 'SPIN';
   const swingP = opts.swingProgress ?? 0;
 
@@ -957,7 +980,7 @@ export function drawCricketAthleteOnCanvas(
 
   // Living breathing / ready-stance crouch bounce (no static statues!)
   const readyBounce =
-    !isSprint && !opts.diving && opts.pose !== 'bat_drive' && opts.pose !== 'bat_loft'
+    !isSprint && !opts.diving && !isSliding && opts.pose !== 'bat_drive' && opts.pose !== 'bat_loft'
       ? Math.abs(bobSin) * (isCrouch ? 5.5 : 4.2)
       : 0;
 
@@ -966,50 +989,62 @@ export function drawCricketAthleteOnCanvas(
     ? opts.pose === 'bat_stance'
       ? bobSin * 3.5
       : opts.shotType === 'LOFT'
-        ? (swingP - 0.35) * 14
+        ? (swingP - 0.35) * (14 * followThrough)
         : opts.shotType === 'DEFENSIVE'
           ? swingP * 6
-          : swingP * 11
+          : swingP * (12 * followThrough)
     : 0;
 
   const bodyDrop =
-    opts.diving
+    opts.diving && !isSliding
       ? 92
-      : isCrouch
-        ? 48 + readyBounce
-        : opts.pose === 'bat_drive'
-          ? 16 + swingP * 6
-          : opts.pose === 'bat_loft'
-            ? 10 - Math.sin(swingP * Math.PI) * 8
-            : opts.pose === 'bowl_release'
-              ? (isSpinBowler ? 10 : 18)
-              : isSprint
-                ? Math.abs(strideSin) * 8
-                : readyBounce;
+      : isSliding
+        ? 58
+        : isCrouch
+          ? 48 + readyBounce
+          : opts.pose === 'bat_drive'
+            ? 16 + swingP * 6
+            : opts.pose === 'bat_loft'
+              ? 10 - Math.sin(swingP * Math.PI) * 8
+              : opts.pose === 'bowl_release'
+                ? (isSpinBowler ? 10 : 18)
+                : isSprint
+                  ? Math.abs(strideSin) * 8
+                  : readyBounce * (1 - celebBlend * 0.72) - celebBlend * 3.5;
 
   const diveDir = opts.diveSide ?? 1;
   const leanAngle =
-    opts.diving
+    opts.diving && !isSliding
       ? diveDir * 1.18
-      : opts.throwing
-        ? -0.22
-        : opts.pose === 'bat_drive'
-          ? 0.14 + swingP * 0.08
-          : opts.pose === 'bat_loft'
-            ? -0.10 - swingP * 0.10
-            : opts.pose === 'bowl_release'
-              ? (isSpinBowler ? 0.10 : 0.22)
-              : isSprint
-                ? (isSpinBowler ? 0.05 : 0.12)
-                : bobSin * 0.025;
+      : isSliding
+        ? -diveDir * 0.44
+        : opts.throwing
+          ? opts.actionStyle === 'RELAY_THROW'
+            ? -0.28
+            : -0.22
+          : celebBlend > 0.01
+            ? (celebPose === 'BALL_RAISE_3W' ? -0.05 : 0.04) * celebBlend
+            : opts.pose === 'bat_drive'
+              ? 0.14 + swingP * 0.08 * followThrough
+              : opts.pose === 'bat_loft'
+                ? -0.10 - swingP * 0.12 * followThrough
+                : opts.pose === 'bowl_release'
+                  ? (isSpinBowler ? 0.10 : 0.22)
+                  : isSprint
+                    ? (isSpinBowler ? 0.05 : 0.12)
+                    : bobSin * 0.025 + breathCycle * 0.012;
 
   ctx.save();
   ctx.translate(x + batWeightShiftX * s, y);
 
-  // Dynamic ground contact shadow (stretches horizontally during dives, shifts with spotlight)
-  const shadowRx = opts.diving ? (hipW + 86) * s : (hipW + 32) * s;
-  const shadowRy = opts.diving ? 10 * s : 14 * s;
-  const shadowShiftX = opts.diving ? diveDir * 24 * s : 4 * s;
+  // Dynamic ground contact shadow (stretches horizontally during dives/slides, shifts with spotlight)
+  const shadowRx = isSliding
+    ? (hipW + 58) * s
+    : opts.diving
+      ? (hipW + 86) * s
+      : (hipW + 32) * s;
+  const shadowRy = isSliding ? 11 * s : opts.diving ? 10 * s : 14 * s;
+  const shadowShiftX = isSliding ? diveDir * 14 * s : opts.diving ? diveDir * 24 * s : 4 * s;
   ctx.fillStyle = 'rgba(2, 6, 16, 0.46)';
   ctx.beginPath();
   ctx.ellipse(shadowShiftX, 3 * s, shadowRx, shadowRy, 0, 0, Math.PI * 2);
@@ -1026,8 +1061,20 @@ export function drawCricketAthleteOnCanvas(
 
   const hipY = -126 + bodyDrop;
   const waistY = -148 + bodyDrop;
-  const shoulderY = -222 + bodyDrop * 0.9;
-  const headY = -268 + bodyDrop * 0.85;
+  // Subtle chest/shoulder breath expansion + celebration trapezius/shoulder tension lift
+  const breathLift = !isSprint && !opts.diving && !isSliding ? breathCycle * 2.2 : 0;
+  const tensionLift = shoulderTension * 4.5;
+  const shoulderWBreath = shoulderW * (1 + breathCycle * 0.022 + shoulderTension * 0.032);
+  // Multi-node jersey cloth displacement (damped spring ripple + wind force)
+  const clothPhase = (opts.windPhase ?? 0) * 1.45 + profile.hash * 0.01;
+  const clothHemSway =
+    (isSprint ? -strideSin * 5.2 : windSway * 2.8) +
+    windForce * 5.5 * clothEnergy +
+    (isSliding ? -diveDir * 6.5 : 0);
+  const clothRippleMid = Math.sin(clothPhase * 2.1) * 2.8 * clothEnergy;
+  const clothRippleHem = Math.sin(clothPhase * 2.8 - 1.1) * 4.2 * clothEnergy;
+  const shoulderY = -222 + bodyDrop * 0.9 - breathLift - tensionLift;
+  const headY = -268 + bodyDrop * 0.85 - breathLift * 0.8 - tensionLift * 0.45;
   const kneeY = -64 + bodyDrop * 0.45;
   const soleY = 0;
 
@@ -1035,10 +1082,10 @@ export function drawCricketAthleteOnCanvas(
   if (!opts.isUmpire && profile.cape.style !== 'none') {
     const capeLen = 158 * profile.cape.lengthRatio;
     const capeSway = isSprint
-      ? -strideSin * 20 - 10
+      ? -strideSin * 20 - 10 + windSway * 6
       : opts.pose === 'bat_drive' || opts.pose === 'bat_loft'
-        ? -swingP * 26 - 6
-        : bobSin * 6;
+        ? -swingP * 26 * followThrough - 6 + windSway * 4
+        : windSway * 9 + bobSin * 3.5;
     const capeFlare = isSprint ? 24 : 14;
     const capeGrad = ctx.createLinearGradient(-shoulderW, shoulderY, shoulderW, shoulderY + capeLen);
     capeGrad.addColorStop(0, profile.cape.primaryHex);
@@ -1090,10 +1137,18 @@ export function drawCricketAthleteOnCanvas(
       : opts.pose === 'bat_loft'
         ? 12 + swingP * 14
         : 0;
-  const leftFootX = -hipW * 0.68 - strideAmt * 0.68 - batStrideSpread * 0.55;
-  const rightFootX = hipW * 0.68 + strideAmt * 0.68 + batStrideSpread * 0.45;
-  const leftKneeX = -hipW * 0.72 - (isCrouch ? 18 : strideAmt * 0.3 + batStrideSpread * 0.35);
-  const rightKneeX = hipW * 0.72 + (isCrouch ? 18 : strideAmt * 0.3 + batStrideSpread * 0.25);
+  const leftFootX = isSliding
+    ? -hipW * 0.35 + diveDir * 48
+    : -hipW * 0.68 - strideAmt * 0.68 - batStrideSpread * 0.55;
+  const rightFootX = isSliding
+    ? hipW * 0.5 - diveDir * 14
+    : hipW * 0.68 + strideAmt * 0.68 + batStrideSpread * 0.45;
+  const leftKneeX = isSliding
+    ? -hipW * 0.28 + diveDir * 24
+    : -hipW * 0.72 - (isCrouch ? 18 : strideAmt * 0.3 + batStrideSpread * 0.35);
+  const rightKneeX = isSliding
+    ? hipW * 0.62 - diveDir * 8
+    : hipW * 0.72 + (isCrouch ? 18 : strideAmt * 0.3 + batStrideSpread * 0.25);
 
   const trGrad = ctx.createLinearGradient(-hipW, hipY, hipW, soleY);
   trGrad.addColorStop(0, kit.trouserLight);
@@ -1122,6 +1177,18 @@ export function drawCricketAthleteOnCanvas(
     ctx.lineTo(kX + outDir * legW * 0.68, kneeY);
     ctx.lineTo(fX + outDir * legW * 0.58, soleY - 16);
     ctx.stroke();
+
+    // Dynamic turf dirt scuff weathering on knees & lower trousers after slides/dives
+    if (!opts.isUmpire && dirtLevel > 0.05 && lod !== 'LOW') {
+      ctx.fillStyle = `rgba(92, 68, 42, ${(dirtLevel * 0.42).toFixed(3)})`;
+      ctx.beginPath();
+      ctx.ellipse(kX, legKneeY + 4, legW * 0.82, 11.5, outDir * 0.14, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = `rgba(54, 108, 62, ${(dirtLevel * 0.28).toFixed(3)})`;
+      ctx.beginPath();
+      ctx.ellipse(kX + outDir * 2, legKneeY + 18, legW * 0.62, 8.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
 
     // Batting / WK Protective Leg Pads
     if (isBatting || isCrouch) {
@@ -1164,8 +1231,8 @@ export function drawCricketAthleteOnCanvas(
   drawLeg(-hipW * 0.56, leftKneeX, leftFootX, kneeLiftL);
   drawLeg(hipW * 0.56, rightKneeX, rightFootX, kneeLiftR);
 
-  // ==================== SCULPTED TORSO & JERSEY ====================
-  const jerseyGrad = ctx.createLinearGradient(-shoulderW, shoulderY, shoulderW, hipY);
+  // ==================== SCULPTED TORSO & JERSEY (WITH CLOTH RIPPLE DISPLACEMENT) ====================
+  const jerseyGrad = ctx.createLinearGradient(-shoulderWBreath, shoulderY, shoulderWBreath, hipY);
   jerseyGrad.addColorStop(0, kit.primaryLight);
   jerseyGrad.addColorStop(0.45, kit.primary);
   jerseyGrad.addColorStop(1, kit.primaryDark);
@@ -1175,16 +1242,46 @@ export function drawCricketAthleteOnCanvas(
   ctx.lineWidth = 1.6;
   ctx.beginPath();
   ctx.moveTo(-build.neckHalf - 6, shoulderY - 8);
-  ctx.quadraticCurveTo(-shoulderW * 0.65, shoulderY - 5, -shoulderW, shoulderY + 10);
-  ctx.lineTo(-waistW, waistY);
-  ctx.lineTo(-hipW, hipY + 4);
-  ctx.quadraticCurveTo(0, hipY + 12, hipW, hipY + 4);
-  ctx.lineTo(waistW, waistY);
-  ctx.lineTo(shoulderW, shoulderY + 10);
-  ctx.quadraticCurveTo(shoulderW * 0.65, shoulderY - 5, build.neckHalf + 6, shoulderY - 8);
+  ctx.quadraticCurveTo(-shoulderWBreath * 0.65, shoulderY - 5 - tensionLift * 0.35, -shoulderWBreath, shoulderY + 10);
+  // Multi-node damped vertex wave along left torso seam (chest safe-zone untouched)
+  ctx.quadraticCurveTo(
+    -waistW * 1.04 + clothHemSway * 0.28 + clothRippleMid,
+    (shoulderY + waistY) * 0.5 + 8,
+    -waistW + clothHemSway * 0.38 + clothRippleMid * 0.6,
+    waistY,
+  );
+  ctx.lineTo(-hipW + clothHemSway + clothRippleHem, hipY + 4);
+  ctx.quadraticCurveTo(
+    clothHemSway * 0.9 + clothRippleHem * 0.5,
+    hipY + 12 + Math.abs(clothRippleHem) * 0.4,
+    hipW + clothHemSway + clothRippleHem * 0.75,
+    hipY + 4,
+  );
+  ctx.lineTo(waistW + clothHemSway * 0.38 - clothRippleMid * 0.5, waistY);
+  // Multi-node damped vertex wave along right torso seam
+  ctx.quadraticCurveTo(
+    waistW * 1.04 + clothHemSway * 0.28 - clothRippleMid,
+    (shoulderY + waistY) * 0.5 + 8,
+    shoulderWBreath,
+    shoulderY + 10,
+  );
+  ctx.quadraticCurveTo(shoulderWBreath * 0.65, shoulderY - 5 - tensionLift * 0.35, build.neckHalf + 6, shoulderY - 8);
   ctx.closePath();
   ctx.fill();
   ctx.stroke();
+
+  // Real-time subtle horizontal fabric tension ripple folds during celebration hold / sprint / wind
+  if (lod !== 'LOW' && !opts.isUmpire && (celebBlend > 0.05 || clothEnergy > 0.6)) {
+    const foldAlpha = Math.min(0.28, 0.09 + clothEnergy * 0.1 + celebBlend * 0.08);
+    ctx.strokeStyle = `rgba(255, 255, 255, ${foldAlpha.toFixed(3)})`;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(-waistW * 0.76 + clothRippleMid * 0.3, waistY - 16);
+    ctx.quadraticCurveTo(clothHemSway * 0.3, waistY - 21 + clothRippleMid * 0.7, waistW * 0.76 + clothRippleMid * 0.2, waistY - 15);
+    ctx.moveTo(-hipW * 0.72 + clothHemSway * 0.5, hipY - 8);
+    ctx.quadraticCurveTo(clothHemSway * 0.7, hipY - 3 + clothRippleHem * 0.5, hipW * 0.72 + clothHemSway * 0.5, hipY - 9);
+    ctx.stroke();
+  }
 
   // Full 15-style Jersey Studio Pattern & 7 Material Finishes synchronized on Match Field
   if (activeKitCfg) {
@@ -1370,7 +1467,109 @@ export function drawCricketAthleteOnCanvas(
     ctx.stroke();
   };
 
-  if (opts.pose === 'bowl_release' || opts.pose === 'bowl_runup' || opts.armAngle !== undefined) {
+  if (celebBlend > 0.01 && (celebPose === 'BAT_RAISE_50' || celebPose === 'BAT_RAISE_100')) {
+    // Smooth kinematic interpolation from batting stance -> raised bat celebration (50 / 100)
+    const b = celebBlend;
+    const isCentury = celebPose === 'BAT_RAISE_100';
+    // Non-dominant hand lifts helmet/salute slightly for 100 or waves modestly for 50
+    const leftElbowX = -shoulderWBreath * 0.55 + (-shoulderWBreath * 0.6 - -shoulderWBreath * 0.55) * b;
+    const leftElbowY = shoulderY + 52 + (shoulderY - 12 - (shoulderY + 52)) * b;
+    drawLimb(-shoulderWBreath, shoulderY + 10, leftElbowX, leftElbowY, build.bicepR * 0.86, true);
+    if (b > 0.25) {
+      const wave = isCentury ? Math.sin(clothPhase * 2.5) * 14 * b : 0;
+      drawLimb(
+        leftElbowX,
+        leftElbowY,
+        leftElbowX - 10 * b + wave,
+        leftElbowY - (isCentury ? 48 : 30) * b,
+        build.forearmR * 0.82,
+        false,
+      );
+      ctx.fillStyle = kit.gloveColor;
+      ctx.beginPath();
+      ctx.arc(leftElbowX - 10 * b + wave, leftElbowY - (isCentury ? 52 : 34) * b, 8.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Dominant arm rises smoothly overhead holding willow bat high toward pavilion
+    const rElbowX = shoulderWBreath * 0.55 + (shoulderWBreath * 0.58 - shoulderWBreath * 0.55) * b;
+    const rElbowY = shoulderY + 52 + (shoulderY - 38 - (shoulderY + 52)) * b;
+    const rHandX = shoulderWBreath * 0.68 + Math.sin(clothPhase * 2.2) * 5 * b;
+    const rHandY = shoulderY + 52 + (shoulderY - 86 - (shoulderY + 52)) * b;
+    drawLimb(shoulderWBreath, shoulderY + 10, rElbowX, rElbowY, build.bicepR * 0.9, true);
+    drawLimb(rElbowX, rElbowY, rHandX, rHandY, build.forearmR * 0.86, false);
+
+    ctx.save();
+    const startPivotX = 10;
+    const startPivotY = shoulderY + 54;
+    ctx.translate(
+      startPivotX + (rHandX - startPivotX) * b,
+      startPivotY + (rHandY - startPivotY) * b,
+    );
+    const baseBatAngle = opts.batAngle ?? -0.45;
+    const targetBatAngle = isCentury ? Math.PI * 0.96 : Math.PI * 0.88;
+    ctx.rotate(baseBatAngle + (targetBatAngle - baseBatAngle) * b);
+
+    ctx.strokeStyle = '#1E293B';
+    ctx.lineWidth = 7;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(0, -28);
+    ctx.lineTo(0, 10);
+    ctx.stroke();
+
+    const batGrad = ctx.createLinearGradient(-11, 8, 11, 8);
+    batGrad.addColorStop(0, '#C79B5B');
+    batGrad.addColorStop(0.5, '#F5DEB3');
+    batGrad.addColorStop(1, '#A6783C');
+    ctx.fillStyle = batGrad;
+    ctx.strokeStyle = '#784E1D';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.roundRect(-11, 8, 22, 92, 5);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = kit.secondary;
+    ctx.fillRect(-10.5, 22, 21, 9);
+
+    ctx.fillStyle = kit.gloveColor;
+    ctx.strokeStyle = kit.padTrim;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(0, -8, 11, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  } else if (celebBlend > 0.01 && celebPose === 'BALL_RAISE_3W') {
+    // Smooth kinematic interpolation from bowling pose -> raised ball aloft (3-wicket haul)
+    const b = celebBlend;
+    const pulseWave = Math.sin(clothPhase * 2.4) * 5 * b;
+    // Lead arm bends outward for athletic balance
+    drawLimb(-shoulderWBreath, shoulderY + 10, -shoulderWBreath - 18 - 10 * b, shoulderY + 42 - 22 * b, build.bicepR * 0.85, true);
+    drawLimb(-shoulderWBreath - 18 - 10 * b, shoulderY + 42 - 22 * b, -shoulderWBreath - 28 * b, shoulderY + 10 - 28 * b, build.forearmR * 0.82, false);
+
+    // Bowling arm raises high straight up showcasing match ball aloft
+    const rElbowX = shoulderWBreath + 10 * b;
+    const rElbowY = shoulderY + 10 - 42 * b;
+    const rHandX = shoulderWBreath + 14 * b + pulseWave;
+    const rHandY = shoulderY + 10 - 94 * b;
+    drawLimb(shoulderWBreath, shoulderY + 10, rElbowX, rElbowY, build.bicepR * 0.9, true);
+    drawLimb(rElbowX, rElbowY, rHandX, rHandY, build.forearmR * 0.86, false);
+
+    // Skin hand + raised leather cricket ball
+    ctx.fillStyle = skin.mid;
+    ctx.beginPath();
+    ctx.arc(rHandX, rHandY, 8.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#F8FAFC';
+    ctx.strokeStyle = '#E11D48';
+    ctx.lineWidth = 2.0;
+    ctx.beginPath();
+    ctx.arc(rHandX, rHandY - 9, 9.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  } else if (opts.pose === 'bowl_release' || opts.pose === 'bowl_runup' || opts.armAngle !== undefined) {
     // Bowling windmill arm action
     const rot = opts.armAngle ?? (opts.pose === 'bowl_release' ? -0.35 : -2.2);
     // Non-bowling lead arm
@@ -1395,9 +1594,10 @@ export function drawCricketAthleteOnCanvas(
     drawLimb(-shoulderW, shoulderY + 10, -shoulderW - 44, shoulderY - 26, build.bicepR * 0.82, false);
     drawLimb(shoulderW, shoulderY + 10, shoulderW + 44, shoulderY - 26, build.bicepR * 0.82, false);
   } else if (isBatting) {
-    // Batting arms holding detailed English willow bat
-    drawLimb(-shoulderW, shoulderY + 10, -shoulderW * 0.55, shoulderY + 52, build.bicepR * 0.88, true);
-    drawLimb(shoulderW, shoulderY + 10, shoulderW * 0.55, shoulderY + 52, build.bicepR * 0.88, true);
+    // Articulated batting arms with subtle shoulder/elbow rotation through shot arc
+    const elbowLift = opts.pose === 'bat_loft' ? -14 * swingP : opts.pose === 'bat_drive' ? -6 * swingP : 0;
+    drawLimb(-shoulderWBreath, shoulderY + 10, -shoulderWBreath * 0.55 - swingP * 6, shoulderY + 52 + elbowLift, build.bicepR * 0.88, true);
+    drawLimb(shoulderWBreath, shoulderY + 10, shoulderWBreath * 0.55 + swingP * 8, shoulderY + 52 + elbowLift * 0.8, build.bicepR * 0.88, true);
 
     const swingAngle = opts.batAngle ?? (opts.pose === 'bat_loft' ? 0.95 : opts.pose === 'bat_drive' ? 0.35 : -0.45);
     ctx.save();
@@ -1457,21 +1657,28 @@ export function drawCricketAthleteOnCanvas(
     drawLimb(-shoulderW - 24, shoulderY + 34, -shoulderW - 36, shoulderY + 58, build.forearmR * 0.84, false);
     drawLimb(shoulderW, shoulderY + 10, shoulderW + 22, shoulderY - 34, build.bicepR * 0.86, true);
     drawLimb(shoulderW + 22, shoulderY - 34, shoulderW + 30, shoulderY - 76, build.forearmR * 0.84, false);
-  } else if (opts.diving) {
+  } else if (opts.diving && !isSliding) {
     // Full-stretch diving boundary save arms
     const reachDir = diveDir;
-    drawLimb(-shoulderW, shoulderY + 10, reachDir * (shoulderW + 26), shoulderY - 32, build.bicepR * 0.84, true);
-    drawLimb(reachDir * (shoulderW + 26), shoulderY - 32, reachDir * (shoulderW + 46), shoulderY - 62, build.forearmR * 0.82, false);
-    drawLimb(shoulderW, shoulderY + 10, reachDir * (shoulderW + 32), shoulderY - 22, build.bicepR * 0.84, true);
-    drawLimb(reachDir * (shoulderW + 32), shoulderY - 22, reachDir * (shoulderW + 52), shoulderY - 50, build.forearmR * 0.82, false);
+    drawLimb(-shoulderWBreath, shoulderY + 10, reachDir * (shoulderWBreath + 26), shoulderY - 32, build.bicepR * 0.84, true);
+    drawLimb(reachDir * (shoulderWBreath + 26), shoulderY - 32, reachDir * (shoulderWBreath + 46), shoulderY - 62, build.forearmR * 0.82, false);
+    drawLimb(shoulderWBreath, shoulderY + 10, reachDir * (shoulderWBreath + 32), shoulderY - 22, build.bicepR * 0.84, true);
+    drawLimb(reachDir * (shoulderWBreath + 32), shoulderY - 22, reachDir * (shoulderWBreath + 52), shoulderY - 50, build.forearmR * 0.82, false);
+  } else if (isSliding) {
+    // Athletic boundary sliding stop: trailing brace arm + low scooping reach arm
+    const reachDir = diveDir;
+    drawLimb(-shoulderWBreath, shoulderY + 10, -reachDir * (shoulderWBreath + 26), shoulderY + 42, build.bicepR * 0.82, true);
+    drawLimb(-reachDir * (shoulderWBreath + 26), shoulderY + 42, -reachDir * (shoulderWBreath + 38), shoulderY + 72, build.forearmR * 0.82, false);
+    drawLimb(shoulderWBreath, shoulderY + 10, reachDir * (shoulderWBreath + 22), shoulderY + 46, build.bicepR * 0.84, true);
+    drawLimb(reachDir * (shoulderWBreath + 22), shoulderY + 46, reachDir * (shoulderWBreath + 40), shoulderY + 74, build.forearmR * 0.82, false);
   } else {
     // Alert ready bounce or high-tempo sprinting fielders
     const armSwing = isSprint ? strideSin * 28 : bobSin * 5;
     const readySpread = isSprint ? 16 : 22;
-    drawLimb(-shoulderW, shoulderY + 10, -shoulderW - readySpread, shoulderY + 46 - armSwing, build.bicepR * 0.82, true);
-    drawLimb(-shoulderW - readySpread, shoulderY + 46 - armSwing, -shoulderW - readySpread + 2, shoulderY + 78 - armSwing, build.forearmR * 0.82, false);
-    drawLimb(shoulderW, shoulderY + 10, shoulderW + readySpread, shoulderY + 46 + armSwing, build.bicepR * 0.82, true);
-    drawLimb(shoulderW + readySpread, shoulderY + 46 + armSwing, shoulderW + readySpread - 2, shoulderY + 78 + armSwing, build.forearmR * 0.82, false);
+    drawLimb(-shoulderWBreath, shoulderY + 10, -shoulderWBreath - readySpread, shoulderY + 46 - armSwing, build.bicepR * 0.82, true);
+    drawLimb(-shoulderWBreath - readySpread, shoulderY + 46 - armSwing, -shoulderWBreath - readySpread + 2, shoulderY + 78 - armSwing, build.forearmR * 0.82, false);
+    drawLimb(shoulderWBreath, shoulderY + 10, shoulderWBreath + readySpread, shoulderY + 46 + armSwing, build.bicepR * 0.82, true);
+    drawLimb(shoulderWBreath + readySpread, shoulderY + 46 + armSwing, shoulderWBreath + readySpread - 2, shoulderY + 78 + armSwing, build.forearmR * 0.82, false);
   }
 
   // ==================== NECK, HEAD & HELMET ====================
@@ -1523,10 +1730,11 @@ export function drawCricketAthleteOnCanvas(
     // Parametric Athlete Head with unique jawline, cheekbones, brow ridge, hair, beard & specs
     const jawW = build.headHalfW * face.jawWidthRatio;
     const jawSq = face.jawSquareness;
+    // Subsurface-inspired skin shading (warm hemoglobin scatter eliminates plastic sheen)
     const headGrad = ctx.createRadialGradient(-5, headY - 7, 2, 0, headY, build.headHalfH + 4);
     headGrad.addColorStop(0, skin.highlight);
     headGrad.addColorStop(0.45, skin.lit);
-    headGrad.addColorStop(0.8, skin.mid);
+    headGrad.addColorStop(0.76, skin.mid);
     headGrad.addColorStop(1, skin.shadow);
     ctx.fillStyle = headGrad;
     ctx.beginPath();
@@ -1558,6 +1766,44 @@ export function drawCricketAthleteOnCanvas(
     );
     ctx.closePath();
     ctx.fill();
+
+    // Warm subsurface scattering bloom across cheeks/jaw/ear rim under floodlights
+    if (!isBackView && lod !== 'LOW') {
+      const sssGrad = ctx.createRadialGradient(
+        -build.headHalfW * 0.48,
+        headY + 4,
+        1,
+        -build.headHalfW * 0.48,
+        headY + 4,
+        build.headHalfW * 0.9,
+      );
+      sssGrad.addColorStop(0, 'rgba(220, 108, 92, 0.19)');
+      sssGrad.addColorStop(1, 'rgba(220, 108, 92, 0)');
+      ctx.fillStyle = sssGrad;
+      ctx.fill();
+
+      // Subtle nose bridge geometry scaled per player's FacialAnatomyProfile
+      if (lod === 'HIGH' && !opts.isUmpire) {
+        ctx.strokeStyle = skin.shadow;
+        ctx.globalAlpha = 0.32;
+        ctx.lineWidth = 1.15 * face.noseWidth;
+        ctx.beginPath();
+        ctx.moveTo(0, headY + 1.5);
+        ctx.lineTo(-face.noseWidth * 1.1, headY + 8.5);
+        ctx.lineTo(face.noseWidth * 1.4, headY + 8.8);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
+
+      // Dynamic match-exertion sweat sheen highlight on temple & brow
+      if (sweatLevel > 0.08 && lod === 'HIGH') {
+        ctx.fillStyle = `rgba(255, 252, 240, ${(sweatLevel * 0.24).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.ellipse(-build.headHalfW * 0.38, headY - 3, 3.2, 1.5, -0.35, 0, Math.PI * 2);
+        ctx.ellipse(build.headHalfW * 0.34, headY + 6, 2.0, 1.0, 0.25, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
 
     // Distinct hairstyles (7 styles: short_crop, fade_pomp, slick_back, curly_volume, buzz, long_hair, man_bun)
     ctx.fillStyle = profile.hairColor;

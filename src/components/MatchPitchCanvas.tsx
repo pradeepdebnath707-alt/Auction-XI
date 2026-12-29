@@ -5,8 +5,10 @@ import {
   FieldPresetId,
   FielderPlacement,
   getFieldPlacements,
+  resolveTurfSurfaceProfile,
   RunningBetweenWicketsState,
   ShotPowerMode,
+  simulateDeliveryFlight,
 } from '../engine/interactiveMatchEngine';
 import {
   AthletePose,
@@ -14,6 +16,11 @@ import {
   drawCricketAthleteOnCanvas,
   resolveAthleteKit,
 } from '../engine/athleteRig';
+import {
+  ActiveCelebrationState,
+  evaluateCelebrationPoseBlend,
+  MatchChemistrySnapshot,
+} from '../engine/matchChemistryEngine';
 import { BallOutcomeEvent, DeliveryType, JerseyKitConfig, PitchProfile, ShotIntent } from '../engine/types';
 
 export type InteractiveCanvasPhase = 'AIMING' | 'DELIVERING' | 'BALL_IN_PLAY';
@@ -68,6 +75,9 @@ export interface MatchPitchCanvasProps {
   bowlerPlayer?: Partial<AthleteVisualInput> | null;
   wicketKeeperPlayer?: Partial<AthleteVisualInput> | null;
   fieldingPlayers?: Array<Partial<AthleteVisualInput> | null>;
+  /** v1.3.00+ subtle chemistry wear/dew & milestone celebration pose drivers */
+  chemistry?: MatchChemistrySnapshot | null;
+  activeCelebration?: ActiveCelebrationState | null;
 }
 
 interface DustParticle {
@@ -110,6 +120,8 @@ export const MatchPitchCanvas: React.FC<MatchPitchCanvasProps> = ({
   bowlerPlayer = null,
   wicketKeeperPlayer = null,
   fieldingPlayers = [],
+  chemistry = null,
+  activeCelebration = null,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -157,6 +169,9 @@ export const MatchPitchCanvas: React.FC<MatchPitchCanvasProps> = ({
     bounceEmittedKey: -1,
     sixSparkEmittedKey: -1,
     diveDustEmittedKey: -1,
+    fielderDirt: {} as Record<number, number>,
+    chemistry,
+    activeCelebration,
   });
   const redrawRef = useRef<(() => void) | null>(null);
 
@@ -183,6 +198,8 @@ export const MatchPitchCanvas: React.FC<MatchPitchCanvasProps> = ({
   stateRef.current.activeDelivery = activeDelivery;
   stateRef.current.dynamicPlacements = dynamicPlacements;
   stateRef.current.botTargetPreview = botTargetPreview;
+  stateRef.current.chemistry = chemistry;
+  stateRef.current.activeCelebration = activeCelebration;
 
   // Fallback pulse when auto-sim 1x/5x steps without activeDelivery
   if (ballSequenceKey !== stateRef.current.lastKey) {
@@ -622,12 +639,48 @@ export const MatchPitchCanvas: React.FC<MatchPitchCanvasProps> = ({
         ctx.restore();
       }
 
-      // Subtle realistic footmark wear patches near both popping creases
-      ctx.fillStyle = 'rgba(118, 86, 52, 0.28)';
+      // Subtle progressive footmark wear patches, hairline dryness cracks & quiet dew sheen
+      const chem = s.chemistry;
+      const footmarkAlpha = chem ? chem.footmarkWearOpacity : 0.28;
+      ctx.fillStyle = `rgba(118, 86, 52, ${footmarkAlpha.toFixed(3)})`;
       ctx.beginPath();
-      ctx.ellipse(cx - topHalfW * 0.35, topCreaseY + 12, topHalfW * 0.32, 6, -0.1, 0, Math.PI * 2);
-      ctx.ellipse(cx + botHalfW * 0.28, botCreaseY - 14, botHalfW * 0.36, 7.5, 0.12, 0, Math.PI * 2);
+      ctx.ellipse(cx - topHalfW * 0.35, topCreaseY + 12, topHalfW * (0.32 + (chem?.wear ?? 0) * 0.14), 6 + (chem?.wear ?? 0) * 2.5, -0.1, 0, Math.PI * 2);
+      ctx.ellipse(cx + botHalfW * 0.28, botCreaseY - 14, botHalfW * (0.36 + (chem?.wear ?? 0) * 0.14), 7.5 + (chem?.wear ?? 0) * 2.5, 0.12, 0, Math.PI * 2);
       ctx.fill();
+
+      // Subtle hairline dry cracks appear gradually as pitch wears across overs
+      if (chem && chem.pitchCrackOpacity > 0.04) {
+        ctx.save();
+        ctx.strokeStyle = `rgba(74, 48, 24, ${chem.pitchCrackOpacity.toFixed(3)})`;
+        ctx.lineWidth = 0.85;
+        ctx.beginPath();
+        const midY1 = pitchTopY + (pitchBotY - pitchTopY) * 0.38;
+        const midY2 = pitchTopY + (pitchBotY - pitchTopY) * 0.64;
+        ctx.moveTo(cx - topHalfW * 0.45, midY1);
+        ctx.lineTo(cx - topHalfW * 0.12, midY1 + 9);
+        ctx.lineTo(cx + topHalfW * 0.22, midY1 + 4);
+        ctx.moveTo(cx + botHalfW * 0.18, midY2);
+        ctx.lineTo(cx - botHalfW * 0.08, midY2 + 12);
+        ctx.lineTo(cx - botHalfW * 0.34, midY2 + 6);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Ultra-gentle dew sheen glaze on outfield/strip during dew-heavy chases (locked lights untouched)
+      if (chem && chem.dewLevel > 0.18) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, rx * 0.96, ry * 0.96, 0, 0, Math.PI * 2);
+        ctx.clip();
+        const dewAlpha = Math.min(0.085, (chem.dewLevel - 0.15) * 0.11);
+        const dewGrad = ctx.createRadialGradient(cx, cy - ry * 0.1, 14, cx, cy, rx * 0.88);
+        dewGrad.addColorStop(0, `rgba(226, 244, 255, ${dewAlpha.toFixed(3)})`);
+        dewGrad.addColorStop(0.6, `rgba(186, 230, 253, ${(dewAlpha * 0.45).toFixed(3)})`);
+        dewGrad.addColorStop(1, 'rgba(186, 230, 253, 0)');
+        ctx.fillStyle = dewGrad;
+        ctx.fillRect(cx - rx, cy - ry, rx * 2, ry * 2);
+        ctx.restore();
+      }
 
       // Helper converting normalized oval (-1..1) into canvas coordinates
       const ovalToCanvas = (ox: number, oy: number) => ({
@@ -652,7 +705,19 @@ export const MatchPitchCanvas: React.FC<MatchPitchCanvasProps> = ({
           ? 'SPIN'
           : 'FAST';
 
-      // 3. Queue 9 Dynamic Outfielders (Ready Bounce, Sprint, Dive, & Overarm Throw)
+      // 3. Queue 9 Dynamic Outfielders (Ready Bounce, Sprint, Slide, Dive, & Cutoff Relay Throw)
+      const activeSurface = resolveTurfSurfaceProfile(s.pitch);
+      const windPhase = now * 0.0022;
+      const matchSweat = Math.min(0.88, Math.max(0, s.lastKey) / 48);
+      const reducedMotion =
+        typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const celebBlendState = evaluateCelebrationPoseBlend(s.activeCelebration, now);
+      const celebActiveKind = celebBlendState.active && s.activeCelebration ? s.activeCelebration.kind : 'NONE';
+      const celebActiveRole = celebBlendState.active && s.activeCelebration ? s.activeCelebration.role : null;
+      const effClothEnergy = reducedMotion ? 0.35 : celebBlendState.clothEnergy;
+      const effWindKmh = s.chemistry?.windKmh ?? 0;
       const placements = getFieldPlacements(
         s.fieldPresetId,
         s.bowlerSide,
@@ -661,7 +726,13 @@ export const MatchPitchCanvas: React.FC<MatchPitchCanvasProps> = ({
       const outfielders = placements.filter((f) => f.role === 'OUTFIELDER');
       const interceptIdx =
         animPhase === 'PLAY' && ad ? ad.plan.interceptFielderIdx : -1;
-      const splitThrowT = ad && ad.plan.throwTimeMs > 0 ? 0.72 : 1.0;
+      const relayIdx =
+        animPhase === 'PLAY' && ad && typeof ad.plan.relayFielderIdx === 'number'
+          ? ad.plan.relayFielderIdx
+          : -1;
+      const hasRelay = Boolean(ad && ad.plan.relayPoint && relayIdx >= 0 && ad.plan.throwTimeMs > 0);
+      const splitThrowT = ad && ad.plan.throwTimeMs > 0 ? 0.68 : 1.0;
+      const relayMidT = hasRelay ? splitThrowT + (1 - splitThrowT) * 0.52 : 1.0;
 
       outfielders.forEach((f, idx) => {
         let fx = f.x;
@@ -670,32 +741,53 @@ export const MatchPitchCanvas: React.FC<MatchPitchCanvasProps> = ({
         let diving = false;
         let throwing = false;
         let diveSide: -1 | 1 = 1;
+        let actionStyle: 'RUN_CLEAN' | 'SLIDE_STOP' | 'DIVE_SAVE' | 'DIVE_CATCH' | 'RELAY_THROW' = 'RUN_CLEAN';
 
         if (animPhase === 'PLAY' && ad && idx === interceptIdx) {
           const chaseFrac = Math.min(1, playT / Math.max(0.1, splitThrowT));
-          fx = f.x + (ad.plan.interceptX - f.x) * chaseFrac;
-          fy = f.y + (ad.plan.interceptY - f.y) * chaseFrac;
+          const curve = (ad.plan.pursuitArcCurvature ?? 0) * Math.sin(chaseFrac * Math.PI);
+          const dirX = ad.plan.interceptX - f.x;
+          const dirY = ad.plan.interceptY - f.y;
+          const len = Math.max(0.001, Math.hypot(dirX, dirY));
+          fx = f.x + dirX * chaseFrac - (dirY / len) * curve;
+          fy = f.y + dirY * chaseFrac + (dirX / len) * curve;
           diveSide = ad.plan.interceptX >= f.x ? 1 : -1;
           stride = chaseFrac < 0.94 ? now * 0.028 : 0;
-          diving = ad.plan.fielderDive && chaseFrac > 0.74 && chaseFrac < 0.96;
-          throwing = playT > splitThrowT && playT < splitThrowT + 0.16;
+          const plannedAction = ad.plan.fielderAction ?? (ad.plan.fielderDive ? 'DIVE_SAVE' : 'RUN_CLEAN');
+          const isSlideStop = plannedAction === 'SLIDE_STOP' || (ad.plan.fielderDive && plannedAction === 'RELAY_THROW');
+          diving = ad.plan.fielderDive && chaseFrac > 0.72 && chaseFrac < 0.96;
+          throwing = playT > splitThrowT && playT < splitThrowT + (hasRelay ? 0.14 : 0.18);
+          if (throwing && hasRelay) {
+            actionStyle = 'RELAY_THROW';
+          } else if (diving && isSlideStop) {
+            actionStyle = 'SLIDE_STOP';
+          } else if (diving) {
+            actionStyle = plannedAction === 'DIVE_CATCH' ? 'DIVE_CATCH' : 'DIVE_SAVE';
+          }
 
           if (diving && s.diveDustEmittedKey !== ad.key) {
             s.diveDustEmittedKey = ad.key;
+            // Accumulate gentle dirt weathering on knee/trouser hem after slides/dives
+            s.fielderDirt[idx] = Math.min(1, (s.fielderDirt[idx] ?? 0) + (isSlideStop ? 0.45 : 0.32));
             const dPt = ovalToCanvas(fx, fy);
-            for (let k = 0; k < 6; k++) {
+            const dustCount = isSlideStop ? 8 : 6;
+            for (let k = 0; k < dustCount; k++) {
               s.dust.push({
                 x: dPt.x,
                 y: dPt.y,
-                vx: -diveSide * (14 + k * 5),
-                vy: -6 - (k % 3) * 4,
+                vx: -diveSide * (isSlideStop ? 18 + k * 6 : 14 + k * 5),
+                vy: -5 - (k % 3) * 3.5,
                 life: 0,
-                maxLife: 0.42,
-                size: 2.2,
-                color: 'rgba(134, 239, 172, ',
+                maxLife: isSlideStop ? 0.48 : 0.42,
+                size: isSlideStop ? 2.5 : 2.2,
+                color: isSlideStop ? activeSurface.skidColorRgba : 'rgba(134, 239, 172, ',
               });
             }
           }
+        } else if (hasRelay && idx === relayIdx && animPhase === 'PLAY' && ad) {
+          // Cutoff ring fielder turns and fires second-stage relay throw to keeper
+          throwing = playT >= relayMidT && playT < relayMidT + 0.16;
+          actionStyle = throwing ? 'RELAY_THROW' : 'RUN_CLEAN';
         }
 
         const pt = ovalToCanvas(fx, fy);
@@ -720,9 +812,13 @@ export const MatchPitchCanvas: React.FC<MatchPitchCanvasProps> = ({
               pose: fPose,
               stridePhase: stride,
               idleBobPhase: now * 0.0038 + idx * 0.9,
+              windPhase,
+              sweatLevel: matchSweat * 0.72,
+              dirtLevel: s.fielderDirt[idx] ?? 0,
               diving,
               diveSide,
               throwing,
+              actionStyle,
             }),
         });
       });
@@ -786,7 +882,14 @@ export const MatchPitchCanvas: React.FC<MatchPitchCanvasProps> = ({
                 ? now * (bowlerAction === 'SPIN' ? 0.022 : 0.036)
                 : 0,
             idleBobPhase: now * 0.0042 + 0.4,
+            windPhase,
+            sweatLevel: Math.min(0.92, matchSweat + 0.14),
             armAngle: bowlerArmAngle,
+            windKmh: effWindKmh,
+            clothEnergy: celebActiveRole === 'BOWLER' ? effClothEnergy : 0.42,
+            celebrationPose: celebActiveRole === 'BOWLER' ? celebActiveKind : 'NONE',
+            celebrationBlend: celebActiveRole === 'BOWLER' ? celebBlendState.blend : 0,
+            shoulderTension: celebActiveRole === 'BOWLER' ? celebBlendState.shoulderTension : 0,
           }),
       });
 
@@ -885,8 +988,16 @@ export const MatchPitchCanvas: React.FC<MatchPitchCanvasProps> = ({
             batAngle,
             stridePhase: strikerStride,
             idleBobPhase: now * 0.0044,
+            windPhase,
+            sweatLevel: matchSweat,
+            contactFollowThrough: ad?.plan.contact?.followThroughIntensity ?? 0.85,
             wearsHelmet: true,
             forceHighLod: true,
+            windKmh: effWindKmh,
+            clothEnergy: celebActiveRole === 'STRIKER' ? effClothEnergy : 0.45,
+            celebrationPose: celebActiveRole === 'STRIKER' ? celebActiveKind : 'NONE',
+            celebrationBlend: celebActiveRole === 'STRIKER' ? celebBlendState.blend : 0,
+            shoulderTension: celebActiveRole === 'STRIKER' ? celebBlendState.shoulderTension : 0,
           }),
       });
 
@@ -927,11 +1038,10 @@ export const MatchPitchCanvas: React.FC<MatchPitchCanvasProps> = ({
         item.draw();
       }
 
-      // 9. Delivery Ball Flight + Pitch Bounce Dust + Post-Contact Ball Physics
+      // 9. Delivery Ball Flight + Pitch Bounce Dust + Post-Contact Multi-Bounce Ball Physics
       if (animPhase === 'DELIVERY') {
         const flightT = Math.max(0, (delT - 0.34) / 0.66);
         if (delT >= 0.34) {
-          const bounceT = 0.62;
           const targetYRatio = ad ? 0.86 - ad.targetY01 * 0.64 : 0.65;
           const halfAtBounce = topHalfW + (botHalfW - topHalfW) * targetYRatio;
           const bounceX = cx + (ad ? ad.targetX * halfAtBounce * 0.78 : 0);
@@ -942,39 +1052,41 @@ export const MatchPitchCanvas: React.FC<MatchPitchCanvasProps> = ({
           const endX = strikerPosX - 6;
           const endY = botCreaseY - 6;
 
-          let bx = startX;
-          let by = startY;
-          let arcHeight = 0;
+          const deliveryFlight = simulateDeliveryFlight({
+            pitch: s.pitch,
+            deliveryType: ad?.deliveryType ?? null,
+            bowlingAction: bowlerAction,
+            swingDirDeg: ad?.swingDirDeg ?? 10,
+            targetX: ad?.targetX ?? 0,
+            targetY01: ad?.targetY01 ?? 0.4,
+            startX,
+            startY,
+            bounceX,
+            bounceY,
+            endX,
+            endY,
+          });
 
-          if (flightT < bounceT) {
-            const u = flightT / bounceT;
-            const swingBend =
-              Math.sin(u * Math.PI) *
-              (ad ? Math.sin((ad.swingDirDeg * Math.PI) / 180) * 14 : 6);
-            bx = startX + (bounceX - startX) * u + swingBend;
-            by = startY + (bounceY - startY) * u;
-            arcHeight = Math.sin(u * Math.PI) * 16;
-          } else {
-            const u = (flightT - bounceT) / (1 - bounceT);
-            bx = bounceX + (endX - bounceX) * u;
-            by = bounceY + (endY - bounceY) * u;
-            arcHeight = Math.sin(u * Math.PI) * (s.pitch.paceBounce > 72 ? 12 : 8);
+          const sample = deliveryFlight.sampleAt(flightT);
+          const bx = sample.x;
+          const by = sample.y;
+          const arcHeight = sample.heightZ;
 
-            // Spawn dust puff particles once on pitch bounce
-            if (ad && s.bounceEmittedKey !== ad.key) {
-              s.bounceEmittedKey = ad.key;
-              for (let pIdx = 0; pIdx < 7; pIdx++) {
-                const ang = (pIdx / 7) * Math.PI * 2;
-                s.dust.push({
-                  x: bounceX,
-                  y: bounceY,
-                  vx: Math.cos(ang) * (12 + (pIdx % 3) * 6),
-                  vy: Math.sin(ang) * 5 - 8,
-                  life: 0,
-                  maxLife: 0.38,
-                  size: 2.2 + (pIdx % 2) * 1.1,
-                });
-              }
+          // Spawn surface-matched dust puff particles once on pitch bounce
+          if (flightT >= deliveryFlight.bounceT && ad && s.bounceEmittedKey !== ad.key) {
+            s.bounceEmittedKey = ad.key;
+            for (let pIdx = 0; pIdx < 8; pIdx++) {
+              const ang = (pIdx / 8) * Math.PI * 2;
+              s.dust.push({
+                x: bounceX,
+                y: bounceY,
+                vx: Math.cos(ang) * (12 + (pIdx % 3) * 6),
+                vy: Math.sin(ang) * 5 - 8,
+                life: 0,
+                maxLife: 0.4,
+                size: 2.2 + (pIdx % 2) * 1.1,
+                color: deliveryFlight.surface.dustColorRgba,
+              });
             }
           }
 
@@ -1009,7 +1121,7 @@ export const MatchPitchCanvas: React.FC<MatchPitchCanvasProps> = ({
           } else {
             const startPt = { x: strikerPosX - 4, y: strikerPosY - 4 };
             const landPt = ovalToCanvas(plan.landingX, plan.landingY);
-            const splitT = plan.throwTimeMs > 0 ? 0.72 : 1.0;
+            const splitT = splitThrowT;
 
             let bx = landPt.x;
             let by = landPt.y;
@@ -1017,11 +1129,29 @@ export const MatchPitchCanvas: React.FC<MatchPitchCanvasProps> = ({
 
             if (playT <= splitT) {
               const u = playT / splitT;
-              // Grass deceleration ease-out
-              const easeU = plan.kind === 'SIX' ? u : 1 - Math.pow(1 - u, 2.1);
-              bx = startPt.x + (landPt.x - startPt.x) * easeU;
-              by = startPt.y + (landPt.y - startPt.y) * easeU;
-              heightZ = Math.sin(u * Math.PI) * plan.peakHeight;
+              const bp = plan.bouncePoints;
+              if (bp && bp.length >= 2) {
+                // Multi-bounce outfield grass-drag interpolation
+                let segIdx = 0;
+                while (segIdx < bp.length - 2 && bp[segIdx + 1].t < u) {
+                  segIdx++;
+                }
+                const p0 = bp[segIdx];
+                const p1 = bp[segIdx + 1];
+                const segSpan = Math.max(0.001, p1.t - p0.t);
+                const localU = Math.max(0, Math.min(1, (u - p0.t) / segSpan));
+                const ox = p0.x + (p1.x - p0.x) * localU;
+                const oy = p0.y + (p1.y - p0.y) * localU;
+                const bPt = ovalToCanvas(ox, oy);
+                bx = bPt.x;
+                by = bPt.y;
+                heightZ = p0.heightZ + (p1.heightZ - p0.heightZ) * localU;
+              } else {
+                const easeU = plan.kind === 'SIX' ? u : 1 - Math.pow(1 - u, 2.1);
+                bx = startPt.x + (landPt.x - startPt.x) * easeU;
+                by = startPt.y + (landPt.y - startPt.y) * easeU;
+                heightZ = Math.sin(u * Math.PI) * plan.peakHeight;
+              }
 
               // Glowing Metallic-Gold Comet Trail (SIX / SUPER HIT) or Cyan Streak (FOUR)
               const midX = (startPt.x + bx) * 0.5;
@@ -1108,21 +1238,54 @@ export const MatchPitchCanvas: React.FC<MatchPitchCanvasProps> = ({
                 ctx.stroke();
               }
             } else {
-              // Outfielder overarm throw back to keeper stumps!
-              const u = (playT - splitT) / (1 - splitT);
+              // Single-stage overarm throw OR two-stage cutoff relay throw back to keeper stumps!
               const throwStart = ovalToCanvas(plan.interceptX, plan.interceptY);
-              bx = throwStart.x + (cx - throwStart.x) * u;
-              by = throwStart.y + (pitchBotY - 8 - throwStart.y) * u;
-              heightZ = Math.sin(u * Math.PI) * 26;
+              const stumpsPt = { x: cx, y: pitchBotY - 8 };
 
-              ctx.strokeStyle = 'rgba(248, 113, 113, 0.55)';
-              ctx.lineWidth = 1.4;
-              ctx.setLineDash([4, 3]);
-              ctx.beginPath();
-              ctx.moveTo(throwStart.x, throwStart.y);
-              ctx.lineTo(bx, by - heightZ);
-              ctx.stroke();
-              ctx.setLineDash([]);
+              if (hasRelay && plan.relayPoint) {
+                const relayCanvas = ovalToCanvas(plan.relayPoint.x, plan.relayPoint.y);
+                if (playT < relayMidT) {
+                  const u1 = (playT - splitT) / Math.max(0.01, relayMidT - splitT);
+                  bx = throwStart.x + (relayCanvas.x - throwStart.x) * u1;
+                  by = throwStart.y + (relayCanvas.y - throwStart.y) * u1;
+                  heightZ = Math.sin(u1 * Math.PI) * 18;
+                  ctx.strokeStyle = 'rgba(251, 191, 36, 0.58)';
+                  ctx.lineWidth = 1.5;
+                  ctx.setLineDash([4, 3]);
+                  ctx.beginPath();
+                  ctx.moveTo(throwStart.x, throwStart.y);
+                  ctx.lineTo(bx, by - heightZ);
+                  ctx.stroke();
+                  ctx.setLineDash([]);
+                } else {
+                  const u2 = (playT - relayMidT) / Math.max(0.01, 1 - relayMidT);
+                  bx = relayCanvas.x + (stumpsPt.x - relayCanvas.x) * u2;
+                  by = relayCanvas.y + (stumpsPt.y - relayCanvas.y) * u2;
+                  heightZ = Math.sin(u2 * Math.PI) * 16;
+                  ctx.strokeStyle = 'rgba(248, 113, 113, 0.65)';
+                  ctx.lineWidth = 1.6;
+                  ctx.setLineDash([4, 3]);
+                  ctx.beginPath();
+                  ctx.moveTo(relayCanvas.x, relayCanvas.y);
+                  ctx.lineTo(bx, by - heightZ);
+                  ctx.stroke();
+                  ctx.setLineDash([]);
+                }
+              } else {
+                const u = (playT - splitT) / Math.max(0.01, 1 - splitT);
+                bx = throwStart.x + (stumpsPt.x - throwStart.x) * u;
+                by = throwStart.y + (stumpsPt.y - throwStart.y) * u;
+                heightZ = Math.sin(u * Math.PI) * 26;
+
+                ctx.strokeStyle = 'rgba(248, 113, 113, 0.55)';
+                ctx.lineWidth = 1.4;
+                ctx.setLineDash([4, 3]);
+                ctx.beginPath();
+                ctx.moveTo(throwStart.x, throwStart.y);
+                ctx.lineTo(bx, by - heightZ);
+                ctx.stroke();
+                ctx.setLineDash([]);
+              }
             }
 
             // Ball Ground Shadow
@@ -1196,6 +1359,7 @@ export const MatchPitchCanvas: React.FC<MatchPitchCanvasProps> = ({
         animPhase !== 'IDLE' ||
         s.dust.length > 0 ||
         cameraMoving ||
+        celebBlendState.active ||
         Boolean(runningStateRef?.current && runningStateRef.current.direction !== 0);
 
       // Run silky 60 FPS during active ball play and gentle ~20 FPS living idle breathing loop

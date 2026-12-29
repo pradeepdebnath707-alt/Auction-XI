@@ -1,15 +1,22 @@
 import { registerCustomFranchiseKit } from '../engine/athleteRig';
 import {
   AUCTION_SET_META,
+  AuctionMode,
+  DEFAULT_FREESTYLE_RULES,
+  FreestyleRules,
   LiveMatchSnapshot,
   OFFICIAL_IPL_FRANCHISES,
   SaveSlotRecord,
   SessionState,
+  gameModeIdToAuctionMode,
+  normalizeFreestyleRules,
   resolveModeSpec,
 } from '../engine/types';
 
 export const MAX_SAVE_SLOTS = 6;
 export const SAVE_SLOTS_STORAGE_KEY = 'auction_xi_save_slots_v1';
+export const AUCTION_MODE_PREFS_KEY = 'auction_xi_mode_prefs_v1';
+export const ACTIVE_SAVE_SLOT_KEY = 'auction_xi_active_save_slot_v1';
 
 export type SaveSlotsArray = Array<SaveSlotRecord | null>;
 
@@ -166,6 +173,12 @@ export function saveSessionToSlot(
     phaseLabel: inferSavePhaseLabel(session),
     savedAtIso: new Date().toISOString(),
     activeRules: session.config?.activeRules,
+    selectedAuctionMode: session.config?.mode
+      ? gameModeIdToAuctionMode(session.config.mode)
+      : 'blitz',
+    freestyleConfig: session.config?.customRules
+      ? normalizeFreestyleRules(session.config.customRules)
+      : existing[slotNumber - 1]?.freestyleConfig,
     playerRatings: session.playerRatings,
     customGround: userFranchise?.customGround ?? session.config?.customGround ?? null,
     customFranchise: session.config?.customFranchise ?? null,
@@ -179,6 +192,7 @@ export function saveSessionToSlot(
   const next = [...existing];
   next[slotNumber - 1] = record;
   writeSaveSlots(next, storage);
+  setActiveSaveSlotNumber(slotNumber, storage);
   return { slots: next, savedRecord: record };
 }
 
@@ -222,6 +236,8 @@ export function autoSaveToSlot1(
           currentYear: result.savedRecord.currentYear,
           phaseLabel: result.savedRecord.phaseLabel,
           activeRules: session.config?.activeRules ?? null,
+          selectedAuctionMode: result.savedRecord.selectedAuctionMode ?? 'blitz',
+          freestyleConfig: result.savedRecord.freestyleConfig ?? null,
           playerRatings: session.playerRatings ?? null,
           customGround: result.savedRecord.customGround ?? null,
           customFranchise: result.savedRecord.customFranchise ?? null,
@@ -275,6 +291,157 @@ export function loadSavedSlot1PlayerRatings(
     return slots[0]?.playerRatings ?? slots[0]?.session?.playerRatings ?? null;
   } catch {
     return null;
+  }
+}
+
+export function getActiveSaveSlotNumber(
+  storage: StorageReader | null = typeof window !== 'undefined'
+    ? window.localStorage
+    : null,
+): 1 | 2 | 3 | 4 | 5 | 6 {
+  if (!storage) return AUTO_SAVE_SLOT_NUMBER;
+  try {
+    const raw = Number(storage.getItem(ACTIVE_SAVE_SLOT_KEY));
+    if (Number.isInteger(raw) && raw >= 1 && raw <= MAX_SAVE_SLOTS) {
+      return raw as 1 | 2 | 3 | 4 | 5 | 6;
+    }
+  } catch {
+    // ignore storage read error
+  }
+  return AUTO_SAVE_SLOT_NUMBER;
+}
+
+export function setActiveSaveSlotNumber(
+  slotNumber: 1 | 2 | 3 | 4 | 5 | 6,
+  storage: StorageWriter | null = typeof window !== 'undefined'
+    ? window.localStorage
+    : null,
+): void {
+  if (!storage) return;
+  try {
+    storage.setItem(ACTIVE_SAVE_SLOT_KEY, String(slotNumber));
+  } catch {
+    // ignore storage write error
+  }
+}
+
+export interface StoredAuctionModePrefs {
+  selectedAuctionMode: AuctionMode;
+  freestyleConfig: FreestyleRules;
+}
+
+function isValidAuctionMode(value: unknown): value is AuctionMode {
+  return (
+    value === 'blitz' ||
+    value === 'standard' ||
+    value === 'super_realistic' ||
+    value === 'freestyle'
+  );
+}
+
+/**
+ * Persists selectedAuctionMode & freestyleConfig to the active save slot (if populated)
+ * across all 6 save slots AND mirrors to the local preference key.
+ */
+export function saveAuctionModePrefs(
+  selectedAuctionMode: AuctionMode,
+  freestyleConfig: FreestyleRules,
+  slotNumber?: 1 | 2 | 3 | 4 | 5 | 6,
+  storage: StorageWriter | null = typeof window !== 'undefined'
+    ? window.localStorage
+    : null,
+): { slotNumber: 1 | 2 | 3 | 4 | 5 | 6; savedPrefs: StoredAuctionModePrefs } {
+  const normalizedRules = normalizeFreestyleRules(freestyleConfig);
+  const targetSlot = slotNumber ?? getActiveSaveSlotNumber(storage);
+  const savedPrefs: StoredAuctionModePrefs = {
+    selectedAuctionMode,
+    freestyleConfig: normalizedRules,
+  };
+
+  if (storage) {
+    try {
+      storage.setItem(AUCTION_MODE_PREFS_KEY, JSON.stringify(savedPrefs));
+    } catch {
+      // Ignore quota exceeded errors
+    }
+    try {
+      const slots = loadSaveSlots(storage);
+      const existing = slots[targetSlot - 1];
+      if (existing) {
+        const nextSlots = [...slots];
+        nextSlots[targetSlot - 1] = {
+          ...existing,
+          selectedAuctionMode,
+          freestyleConfig: normalizedRules,
+        };
+        writeSaveSlots(nextSlots, storage);
+      }
+      if (targetSlot === AUTO_SAVE_SLOT_NUMBER) {
+        const metaRaw = storage.getItem(AUTO_SAVE_META_KEY);
+        if (metaRaw) {
+          const parsed = JSON.parse(metaRaw);
+          if (parsed && typeof parsed === 'object') {
+            storage.setItem(
+              AUTO_SAVE_META_KEY,
+              JSON.stringify({
+                ...parsed,
+                selectedAuctionMode,
+                freestyleConfig: normalizedRules,
+              }),
+            );
+          }
+        }
+      }
+    } catch {
+      // Ignore metadata sync errors
+    }
+  }
+
+  return { slotNumber: targetSlot, savedPrefs };
+}
+
+/**
+ * Hydrates freestyleConfig & optional selectedAuctionMode from the active save slot
+ * (all 6 slots supported), falling back to local preferences and defaults.
+ */
+export function loadAuctionModePrefs(
+  slotNumber?: 1 | 2 | 3 | 4 | 5 | 6,
+  storage: StorageReader | null = typeof window !== 'undefined'
+    ? window.localStorage
+    : null,
+): StoredAuctionModePrefs {
+  const fallback: StoredAuctionModePrefs = {
+    selectedAuctionMode: 'blitz',
+    freestyleConfig: { ...DEFAULT_FREESTYLE_RULES },
+  };
+  if (!storage) return fallback;
+
+  try {
+    const targetSlot = slotNumber ?? getActiveSaveSlotNumber(storage);
+    const slots = loadSaveSlots(storage);
+    const slotRec = slots[targetSlot - 1];
+
+    let localPrefs: Partial<StoredAuctionModePrefs> | null = null;
+    const rawLocal = storage.getItem(AUCTION_MODE_PREFS_KEY);
+    if (rawLocal) {
+      const parsed = JSON.parse(rawLocal);
+      if (parsed && typeof parsed === 'object') {
+        localPrefs = parsed as Partial<StoredAuctionModePrefs>;
+      }
+    }
+
+    const modeCandidate = slotRec?.selectedAuctionMode ?? localPrefs?.selectedAuctionMode;
+    const rulesCandidate =
+      slotRec?.freestyleConfig ??
+      slotRec?.session?.config?.customRules ??
+      localPrefs?.freestyleConfig;
+
+    return {
+      selectedAuctionMode: isValidAuctionMode(modeCandidate) ? modeCandidate : 'blitz',
+      freestyleConfig: normalizeFreestyleRules(rulesCandidate ?? DEFAULT_FREESTYLE_RULES),
+    };
+  } catch {
+    return fallback;
   }
 }
 

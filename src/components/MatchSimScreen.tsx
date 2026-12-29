@@ -141,6 +141,13 @@ import {
 } from '../engine/bowlingPlanEngine';
 import { detectNewlyTriggeredMilestones } from '../engine/milestoneEngine';
 import {
+  ActiveCelebrationState,
+  computeDeliveryTelemetry,
+  computeMatchChemistry,
+  createCelebrationFromMilestone,
+  resolveArchetypeMatchup,
+} from '../engine/matchChemistryEngine';
+import {
   BoundaryCelebrationEvent,
   BoundaryCelebrationOverlay,
 } from './BoundaryCelebrationOverlay';
@@ -610,6 +617,8 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
   const [swingAngleDeg, setSwingAngleDeg] = useState<number>(45);
   const [activeDelivery, setActiveDelivery] =
     useState<ActiveDeliveryAnimation | null>(null);
+  const [activeCelebration, setActiveCelebration] =
+    useState<ActiveCelebrationState | null>(null);
   const [runningHudActive, setRunningHudActive] = useState<boolean>(false);
   const [runningRunsDisplay, setRunningRunsDisplay] = useState<number>(0);
   const [runningStatusLabel, setRunningStatusLabel] =
@@ -1454,6 +1463,12 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
       }
       setSpeed('PAUSED');
       setMilestoneQueue((prev) => [...prev, ...mappedEvents]);
+      const celebEvent = triggeredMilestones
+        .map((m) => createCelebrationFromMilestone(m, performance.now()))
+        .find((c): c is ActiveCelebrationState => c !== null);
+      if (celebEvent) {
+        setActiveCelebration(celebEvent);
+      }
     }
 
     const memeBatter = effectiveRules.memeLordsEnabled
@@ -2347,6 +2362,55 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
     );
   }, [bowlingTeam.squad, currentBowler]);
 
+  const liveChemistry = useMemo(
+    () =>
+      computeMatchChemistry({
+        pitch: venuePitch,
+        inningsNumber: inningsNum,
+        oversCompleted: activeInnings.ballsBowled / 6,
+        maxOvers: activeInnings.maxOvers,
+        bowlerOversBalls: currentBowler?.oversBalls ?? 0,
+        batterBallsFaced: striker?.balls ?? 0,
+      }),
+    [
+      venuePitch,
+      inningsNum,
+      activeInnings.ballsBowled,
+      activeInnings.maxOvers,
+      currentBowler?.oversBalls,
+      striker?.balls,
+    ],
+  );
+
+  const liveMatchup = useMemo(
+    () =>
+      resolveArchetypeMatchup({
+        batter: currentStrikerPlayer,
+        bowler: currentBowlerPlayer,
+        overNumber: Math.floor(activeInnings.ballsBowled / 6),
+        maxOvers: activeInnings.maxOvers,
+        chemistry: liveChemistry,
+      }),
+    [
+      currentStrikerPlayer,
+      currentBowlerPlayer,
+      activeInnings.ballsBowled,
+      activeInnings.maxOvers,
+      liveChemistry,
+    ],
+  );
+
+  const liveTelemetry = useMemo(
+    () =>
+      computeDeliveryTelemetry({
+        bowler: currentBowlerPlayer,
+        deliveryType: activeDelivery?.deliveryType ?? null,
+        chemistry: liveChemistry,
+        matchupLabel: liveMatchup.matchupLabel,
+      }),
+    [currentBowlerPlayer, activeDelivery?.deliveryType, liveChemistry, liveMatchup.matchupLabel],
+  );
+
   const currentNonStrikerPlayer = useMemo(() => {
     if (!nonStriker) return null;
     return (
@@ -2715,6 +2779,7 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
       timingQuality: timingQualityForSfx,
       presetId: effectiveFieldPresetId,
       pitch: venuePitch,
+      dewLevel: liveChemistry.dewLevel,
       overridePlacements: effectiveDynamicPlacements,
     });
 
@@ -3110,6 +3175,8 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
             shotAngleDeg={shotAngleDeg}
             activeDelivery={activeDelivery}
             runningStateRef={runningStateRef}
+            chemistry={liveChemistry}
+            activeCelebration={activeCelebration}
           />
         </div>
       </div>
@@ -3354,6 +3421,34 @@ export const MatchSimScreen: React.FC<MatchSimScreenProps> = ({
             </div>
           </div>
         </header>
+
+        {/* Compact unboxed read-only ball telemetry strip (tabular numerals, zero shift to HUD buttons) */}
+        <div
+          data-testid="live-telemetry-strip"
+          aria-label="Live delivery telemetry"
+          className="pointer-events-none mx-auto mt-1 flex max-w-[1280px] items-center justify-center gap-x-2 text-[10px] font-medium tracking-wide text-slate-200/85 drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]"
+        >
+          <span className="font-mono-num tabular-nums text-[#F5B82E]">
+            {liveTelemetry.speedKmh.toFixed(1)} km/h
+          </span>
+          <span aria-hidden="true" className="text-slate-500">·</span>
+          <span className="font-mono-num tabular-nums">
+            {liveTelemetry.rpm.toLocaleString()} RPM
+          </span>
+          <span aria-hidden="true" className="text-slate-500">·</span>
+          <span className="font-mono-num tabular-nums">
+            {liveTelemetry.turnOrDriftDeg.toFixed(1)}° {liveTelemetry.movementKind}
+          </span>
+          <span aria-hidden="true" className="text-slate-500">·</span>
+          <span className="font-mono-num tabular-nums">
+            {liveTelemetry.bounceVarianceCm >= 0 ? '+' : ''}
+            {liveTelemetry.bounceVarianceCm.toFixed(1)} cm
+          </span>
+          <span aria-hidden="true" className="hidden sm:inline text-slate-500">·</span>
+          <span className="hidden sm:inline text-slate-300/80">
+            {liveTelemetry.matchupTag}
+          </span>
+        </div>
       </div>
 
       {/* LAYER 2: UPPER-CORNER FLOATING PLAYER HUDS + CENTERED RESULT / SUPER OVER DIALOGS */}

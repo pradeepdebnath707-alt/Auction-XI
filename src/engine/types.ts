@@ -509,6 +509,48 @@ export function normalizeActiveRules(
 
 export type GameModeId = 'BLITZ' | 'STANDARD' | 'SUPER_REALISTIC' | 'FREESTYLE';
 
+export type AuctionMode = 'blitz' | 'standard' | 'super_realistic' | 'freestyle';
+
+export const AUCTION_MODES: readonly AuctionMode[] = [
+  'blitz',
+  'standard',
+  'super_realistic',
+  'freestyle',
+] as const;
+
+export const AUCTION_MODE_LABELS: Record<AuctionMode, string> = {
+  blitz: 'Blitz',
+  standard: 'Standard',
+  super_realistic: 'Super Realistic',
+  freestyle: 'Freestyle',
+};
+
+export function auctionModeToGameModeId(mode: AuctionMode): GameModeId {
+  switch (mode) {
+    case 'blitz':
+      return 'BLITZ';
+    case 'standard':
+      return 'STANDARD';
+    case 'super_realistic':
+      return 'SUPER_REALISTIC';
+    case 'freestyle':
+      return 'FREESTYLE';
+  }
+}
+
+export function gameModeIdToAuctionMode(mode: GameModeId): AuctionMode {
+  switch (mode) {
+    case 'BLITZ':
+      return 'blitz';
+    case 'STANDARD':
+      return 'standard';
+    case 'SUPER_REALISTIC':
+      return 'super_realistic';
+    case 'FREESTYLE':
+      return 'freestyle';
+  }
+}
+
 export interface FreestyleRules {
   purseCr: number;
   minSquadSize: number;
@@ -520,6 +562,12 @@ export interface FreestyleRules {
   maxOversPerBowler: number;
   matchesPerTeam: number;
   isTestFormat?: boolean;
+  bidTimerSeconds?: number;
+  unlimitedTimer?: boolean;
+  retentionsEnabled?: boolean;
+  rtmEnabled?: boolean;
+  acceleratedBidding?: boolean;
+  dynamicAiBidding?: boolean;
 }
 
 export const DEFAULT_FREESTYLE_RULES: FreestyleRules = {
@@ -533,6 +581,12 @@ export const DEFAULT_FREESTYLE_RULES: FreestyleRules = {
   maxOversPerBowler: 3,
   matchesPerTeam: 7,
   isTestFormat: false,
+  bidTimerSeconds: 12,
+  unlimitedTimer: false,
+  retentionsEnabled: true,
+  rtmEnabled: false,
+  acceleratedBidding: true,
+  dynamicAiBidding: true,
 };
 
 export const DEFAULT_TEST_FORMAT_RULES: FreestyleRules = {
@@ -546,7 +600,23 @@ export const DEFAULT_TEST_FORMAT_RULES: FreestyleRules = {
   maxOversPerBowler: 20,
   matchesPerTeam: 3,
   isTestFormat: true,
+  bidTimerSeconds: 15,
+  unlimitedTimer: false,
+  retentionsEnabled: true,
+  rtmEnabled: false,
+  acceleratedBidding: true,
+  dynamicAiBidding: true,
 };
+
+export interface AuctionLaunchPayload {
+  franchiseId: string;
+  era: EraPool[];
+  peakOvr: { mode: 'PEAK' | 'AVG' | 'YEAR'; label: string };
+  auctionMode: AuctionMode;
+  rules: GameModeSpec;
+  isCustom: boolean;
+  freestyleConfig?: FreestyleRules;
+}
 
 export interface GameModeSpec {
   id: GameModeId;
@@ -563,6 +633,11 @@ export interface GameModeSpec {
   isTestFormat?: boolean;
   bidTimerSeconds: number;
   acceleratedTimerSeconds: number;
+  unlimitedTimer?: boolean;
+  retentionsEnabled?: boolean;
+  rtmEnabled?: boolean;
+  acceleratedBidding?: boolean;
+  dynamicAiBidding?: boolean;
   minMatchesPerTeam: number;
   maxMatchesPerTeam: number;
   hasFullPlayoffs: true;
@@ -654,53 +729,97 @@ function clampInt(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, Math.round(val)));
 }
 
-export function resolveModeSpec(config: RoomConfig): GameModeSpec {
-  if (config.mode !== 'FREESTYLE') {
-    return GAME_MODES[config.mode];
-  }
-  const r = config.customRules ?? DEFAULT_FREESTYLE_RULES;
-  const purseCr = clampInt(r.purseCr, 10, 250);
-  const minSquadSize = clampInt(r.minSquadSize, 5, 30);
-  const maxSquadSize = clampInt(r.maxSquadSize, minSquadSize, 30);
-  const playingCount = clampInt(r.playingCount, 5, Math.min(15, minSquadSize));
-  const maxOverseasSquad = clampInt(r.maxOverseasSquad, 0, maxSquadSize);
+export function normalizeFreestyleRules(
+  rules?: Partial<FreestyleRules> | null,
+): FreestyleRules {
+  const base = { ...DEFAULT_FREESTYLE_RULES, ...(rules ?? {}) };
+  const purseCr = clampInt(Number(base.purseCr ?? 100), 10, 250);
+  const minSquadSize = clampInt(Number(base.minSquadSize ?? 15), 5, 30);
+  const maxSquadSize = clampInt(Number(base.maxSquadSize ?? 22), minSquadSize, 30);
+  const playingCount = clampInt(
+    Number(base.playingCount ?? 11),
+    5,
+    Math.min(15, minSquadSize),
+  );
+  const maxOverseasSquad = clampInt(
+    Number(base.maxOverseasSquad ?? 6),
+    0,
+    maxSquadSize,
+  );
   const maxOverseasPlaying = clampInt(
-    r.maxOverseasPlaying,
+    Number(base.maxOverseasPlaying ?? 4),
     0,
     Math.min(playingCount, maxOverseasSquad),
   );
-  const isTestFormat = Boolean(r.isTestFormat);
-  const oversPerInnings = clampInt(r.oversPerInnings, 5, 100);
+  const isTestFormat = Boolean(base.isTestFormat);
+  const oversPerInnings = clampInt(Number(base.oversPerInnings ?? 20), 5, 100);
   const defaultBowlerCap =
-    oversPerInnings > 20 ? Math.ceil(oversPerInnings / 5) : r.maxOversPerBowler;
+    oversPerInnings > 20 ? Math.ceil(oversPerInnings / 5) : Number(base.maxOversPerBowler ?? 3);
   const maxOversPerBowler = clampInt(
-    r.maxOversPerBowler > 0 ? r.maxOversPerBowler : defaultBowlerCap,
+    defaultBowlerCap > 0 ? defaultBowlerCap : Math.max(1, Math.ceil(oversPerInnings / 5)),
     1,
     oversPerInnings,
   );
-  const matchesPerTeam = clampInt(r.matchesPerTeam ?? config.matchesPerTeam, 1, 14);
-  const maxNamedSubs = Math.min(4, Math.max(0, maxSquadSize - playingCount));
-  const formatTag = isTestFormat ? 'Test (2 Inn/Team) · ' : '';
-
+  const matchesPerTeam = clampInt(Number(base.matchesPerTeam ?? 7), 1, 14);
+  const bidTimerSeconds = clampInt(Number(base.bidTimerSeconds ?? 12), 5, 30);
   return {
-    id: 'FREESTYLE',
-    label: isTestFormat ? 'Freestyle Test Format' : 'Freestyle Mode',
+    purseCr,
     minSquadSize,
     maxSquadSize,
     playingCount,
-    maxNamedSubs,
-    startingPurseCr: purseCr,
     maxOverseasSquad,
     maxOverseasPlaying,
     oversPerInnings,
     maxOversPerBowler,
+    matchesPerTeam,
     isTestFormat,
-    bidTimerSeconds: 12,
-    acceleratedTimerSeconds: 6,
+    bidTimerSeconds,
+    unlimitedTimer: Boolean(base.unlimitedTimer),
+    retentionsEnabled: base.retentionsEnabled !== false,
+    rtmEnabled: Boolean(base.rtmEnabled),
+    acceleratedBidding: base.acceleratedBidding !== false,
+    dynamicAiBidding: base.dynamicAiBidding !== false,
+  };
+}
+
+export function resolveModeSpec(config: RoomConfig): GameModeSpec {
+  if (config.mode !== 'FREESTYLE') {
+    return GAME_MODES[config.mode];
+  }
+  const r = normalizeFreestyleRules(config.customRules);
+  const matchesPerTeam = clampInt(
+    config.customRules?.matchesPerTeam ?? config.matchesPerTeam ?? r.matchesPerTeam,
+    1,
+    14,
+  );
+  const maxNamedSubs = Math.min(4, Math.max(0, r.maxSquadSize - r.playingCount));
+  const formatTag = r.isTestFormat ? 'Test (2 Inn/Team) · ' : '';
+  const bidTimerSeconds = r.bidTimerSeconds ?? 12;
+
+  return {
+    id: 'FREESTYLE',
+    label: r.isTestFormat ? 'Freestyle Test Format' : 'Freestyle Mode',
+    minSquadSize: r.minSquadSize,
+    maxSquadSize: r.maxSquadSize,
+    playingCount: r.playingCount,
+    maxNamedSubs,
+    startingPurseCr: r.purseCr,
+    maxOverseasSquad: r.maxOverseasSquad,
+    maxOverseasPlaying: r.maxOverseasPlaying,
+    oversPerInnings: r.oversPerInnings,
+    maxOversPerBowler: r.maxOversPerBowler,
+    isTestFormat: r.isTestFormat,
+    bidTimerSeconds,
+    acceleratedTimerSeconds: Math.min(6, bidTimerSeconds),
+    unlimitedTimer: r.unlimitedTimer,
+    retentionsEnabled: r.retentionsEnabled,
+    rtmEnabled: r.rtmEnabled,
+    acceleratedBidding: r.acceleratedBidding,
+    dynamicAiBidding: r.dynamicAiBidding,
     minMatchesPerTeam: 1,
     maxMatchesPerTeam: 14,
     hasFullPlayoffs: true,
-    formatSummary: `${formatTag}${minSquadSize}–${maxSquadSize} Squad (${playingCount} Lineup) · ${oversPerInnings} Ov (Max ${maxOversPerBowler}/bowler) · ${maxOverseasSquad}/${maxOverseasPlaying} OVS · ${matchesPerTeam} Matches`,
+    formatSummary: `${formatTag}${r.minSquadSize}–${r.maxSquadSize} Squad (${r.playingCount} Lineup) · ${r.oversPerInnings} Ov (Max ${r.maxOversPerBowler}/bowler) · ${r.maxOverseasSquad}/${r.maxOverseasPlaying} OVS · ${matchesPerTeam} Matches`,
   };
 }
 
@@ -1365,6 +1484,8 @@ export interface SaveSlotRecord {
   phaseLabel: string;
   savedAtIso: string;
   activeRules?: ActiveRulesConfig;
+  selectedAuctionMode?: AuctionMode;
+  freestyleConfig?: FreestyleRules;
   playerRatings?: Record<string, number>;
   customGround?: CustomGroundProfile | null;
   customFranchise?: CustomFranchiseConfig | null;

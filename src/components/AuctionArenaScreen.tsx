@@ -503,7 +503,7 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
   }, [auction.activeSet, auction.currentIndex, auction.isAcceleratedRound]);
 
   useEffect(() => {
-    if (auction.status !== 'BIDDING') return;
+    if (auction.status !== 'BIDDING' || mode.unlimitedTimer) return;
     const id = window.setInterval(() => {
       if (auction.secondsRemaining <= 1) {
         handleTimerExpiredResolution();
@@ -518,7 +518,12 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
   });
 
   useEffect(() => {
-    if (auction.status !== 'BIDDING' || !currentPlayer) return;
+    if (
+      auction.status !== 'BIDDING' ||
+      !currentPlayer ||
+      mode.dynamicAiBidding === false
+    )
+      return;
     const rankS = isRankSLegend(currentPlayer);
     const delayMs = rankS
       ? 320 + Math.floor(Math.random() * 240)
@@ -1831,7 +1836,7 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
 
                       <div
                         className="relative inline-flex h-7 w-7 lg:h-10 lg:w-10 items-center justify-center shrink-0"
-                        aria-label={`Bid Timer ${auction.secondsRemaining}s`}
+                        aria-label={mode.unlimitedTimer ? 'Bid Timer Unlimited' : `Bid Timer ${auction.secondsRemaining}s`}
                       >
                         <svg className="h-7 w-7 lg:h-10 lg:w-10 -rotate-90" viewBox="0 0 56 56">
                           <circle
@@ -1872,7 +1877,7 @@ export const AuctionArenaScreen: React.FC<AuctionArenaScreenProps> = ({
                                 : 'text-[#00E5FF]'
                           }`}
                         >
-                          {auction.secondsRemaining}s
+                          {mode.unlimitedTimer ? '∞' : `${auction.secondsRemaining}s`}
                         </span>
                       </div>
                     </div>

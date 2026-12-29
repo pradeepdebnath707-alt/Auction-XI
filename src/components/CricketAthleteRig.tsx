@@ -219,6 +219,13 @@ export const CricketAthleteRig: React.FC<CricketAthleteRigProps> = ({
           <stop offset="100%" stopColor={skin.shadow} />
         </radialGradient>
 
+        {/* Subsurface scattering warm hemoglobin bloom under floodlights */}
+        <radialGradient id={`sss-${uid}`} cx="30%" cy="54%" r="58%">
+          <stop offset="0%" stopColor="#DC6C5C" stopOpacity="0.22" />
+          <stop offset="55%" stopColor="#DC6C5C" stopOpacity="0.06" />
+          <stop offset="100%" stopColor="#DC6C5C" stopOpacity="0" />
+        </radialGradient>
+
         {/* Cylindrical muscular forearm & bicep shading */}
         <linearGradient id={`arm-${uid}`} x1="10%" y1="0%" x2="90%" y2="100%">
           <stop offset="0%" stopColor={skin.highlight} />
@@ -1407,6 +1414,16 @@ export const CricketAthleteRig: React.FC<CricketAthleteRigProps> = ({
                   C ${cx - jawW * (0.35 + jawSq * 0.34)} ${headY + 22.8}, ${cx - jawW} ${headY + 14.5 + jawSq * 5.2}, ${cx - jawW} ${headY + 7.2}
                   Z`}
               fill={`url(#face-${uid})`}
+            />
+            {/* Warm subsurface scattering cheek/jaw glow (eliminates flat plastic look) */}
+            <path
+              d={`M ${cx - m.headHalfW} ${headY - 6}
+                  C ${cx - m.headHalfW} ${headY - m.headHalfH - 4}, ${cx + m.headHalfW} ${headY - m.headHalfH - 4}, ${cx + m.headHalfW} ${headY - 6}
+                  L ${cx + jawW} ${headY + 7.2}
+                  C ${cx + jawW} ${headY + 14.5 + jawSq * 5.2}, ${cx + jawW * (0.35 + jawSq * 0.34)} ${headY + 22.8}, ${cx} ${headY + 23.8}
+                  C ${cx - jawW * (0.35 + jawSq * 0.34)} ${headY + 22.8}, ${cx - jawW} ${headY + 14.5 + jawSq * 5.2}, ${cx - jawW} ${headY + 7.2}
+                  Z`}
+              fill={`url(#sss-${uid})`}
             />
 
             {/* Sculpted Cheekbone & Jaw Contour Shadow Planes */}

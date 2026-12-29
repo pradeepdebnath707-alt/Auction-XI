@@ -105,6 +105,9 @@ import {
   ScreenRoute,
   SessionState,
   TradeOfferType,
+  auctionModeToGameModeId,
+  getPresetTeamCount,
+  normalizeFreestyleRules,
   resolveModeSpec,
 } from './engine/types';
 import { subscribeWipeAllData } from './utils/leagueHistory';
@@ -112,6 +115,7 @@ import {
   SaveSlotsArray,
   autoSaveToSlot1,
   deleteSaveSlotByNumber,
+  getActiveSaveSlotNumber,
   loadSaveSlots,
   loadSavedSlot1ActiveRules,
   saveSessionToSlot,
@@ -1255,6 +1259,7 @@ export default function App() {
           pendingConfig={session.config}
           initialSelectedFranchiseId={session.selectedFranchiseId ?? null}
           isCareerDynasty={Boolean(session.pendingCareerDynastyStart || session.isCareerDynasty)}
+          activeSaveSlot={getActiveSaveSlotNumber()}
           onBack={() =>
             setSession((prev) => ({
               ...prev,
@@ -1270,18 +1275,32 @@ export default function App() {
             selectedYears,
             activeRules,
             customFranchise,
+            launchPayload,
           ) => {
             if (!session.config) return;
             if (customFranchise) {
               registerCustomFranchiseKit(customFranchise);
             }
+            const nextGameMode = launchPayload
+              ? auctionModeToGameModeId(launchPayload.auctionMode)
+              : session.config.mode;
+            const presetTeamCount = getPresetTeamCount(nextGameMode);
+            const nextTotalTeams = session.pendingCareerDynastyStart
+              ? session.config.totalTeams
+              : (presetTeamCount ?? session.config.totalTeams);
             const enrichedCfg: RoomConfig = {
               ...session.config,
+              mode: nextGameMode,
+              totalTeams: nextTotalTeams,
+              botAllowance: Math.max(0, nextTotalTeams - 1),
               hostFranchiseName: club.name,
-              selectedEras,
+              selectedEras: launchPayload?.era ?? selectedEras,
               seasonEraId,
               selectedYears,
               activeRules,
+              customRules: launchPayload?.isCustom
+                ? normalizeFreestyleRules(launchPayload.freestyleConfig ?? session.config.customRules)
+                : session.config.customRules,
               customFranchise: customFranchise ?? null,
             };
             if (session.pendingCareerDynastyStart) {

@@ -25,6 +25,22 @@ import {
   resolveCharacterProfile,
 } from './characterProfileEngine';
 import {
+  evaluateContextualAiBatterShot,
+  resolveBatBallContact,
+  resolveTurfSurfaceProfile,
+  simulateDeliveryFlight,
+  simulateOutfieldBounces,
+  solveKinematicInterception,
+} from './cricketPhysicsEngine';
+import {
+  CELEBRATION_DURATION_MS,
+  computeDeliveryTelemetry,
+  computeMatchChemistry,
+  createCelebrationFromMilestone,
+  evaluateCelebrationPoseBlend,
+  resolveArchetypeMatchup,
+} from './matchChemistryEngine';
+import {
   DEV_MODE_PASSCODE,
   DYNASTY_MAX_SEASONS,
   DYNASTY_MEGA_PURSE_CAP_CR,
@@ -6604,3 +6620,394 @@ test('v1.3.00+ Obsidian Venom flagship default kit: unlocked Black & Emerald Gre
   assert.equal(JERSEY_COLOR_PALETTES[0].id, 'obsidian_venom');
   assert.ok(JERSEY_COLOR_PALETTES[0].contrastRatio >= 4.5);
 });
+
+test('v1.3.00+ real cricket physics: turf surface profiles, Magnus swing, seam/spin bite, and multi-bounce outfield drag', () => {
+  const hardTurf = getPitchById('wankhede'); // pace & bounce
+  const drySpin = getPitchById('chepauk'); // dry spinning track
+  const dampSeam = getPitchById('lords'); // seam & swing track
+
+  const pHard = resolveTurfSurfaceProfile({
+    ...hardTurf,
+    paceBounce: 82,
+    spinTurn: 42,
+    battingFlatness: 84,
+    outfieldSpeed: 88,
+    pitchType: 'BATTING_PARADISE',
+    dewChasingBonus: false,
+  });
+  const pSpin = resolveTurfSurfaceProfile({
+    ...drySpin,
+    paceBounce: 48,
+    spinTurn: 84,
+    battingFlatness: 52,
+    outfieldSpeed: 68,
+    pitchType: 'BOWLER_FRIENDLY',
+    dewChasingBonus: false,
+  });
+  const pSeam = resolveTurfSurfaceProfile({
+    ...dampSeam,
+    paceBounce: 72,
+    spinTurn: 44,
+    battingFlatness: 48,
+    outfieldSpeed: 54,
+    pitchType: 'BOWLER_FRIENDLY',
+    dewChasingBonus: true,
+  });
+
+  assert.equal(pHard.id, 'HARD_TURF');
+  assert.equal(pSpin.id, 'DRY_SPIN');
+  assert.equal(pSeam.id, 'DAMP_SEAM');
+  assert.ok(pHard.restitution > pSpin.restitution, 'Hard turf bounces higher than dry spinning track');
+  assert.ok(pSpin.spinBiteMult > pHard.spinBiteMult, 'Dry spinning track grips spin sharply');
+  assert.ok(pSeam.seamDeviationMult > pHard.seamDeviationMult, 'Damp seam track amplifies seam deviation');
+  assert.ok(pSeam.outfieldDrag > pHard.outfieldDrag, 'Damp outfield slows ball more than fast hard turf');
+
+  const spinFlight = simulateDeliveryFlight({
+    pitch: { ...drySpin, paceBounce: 48, spinTurn: 84, pitchType: 'BOWLER_FRIENDLY' },
+    deliveryType: 'STOCK_SPIN',
+    swingDirDeg: 18,
+    targetX: 0.25,
+    targetY01: 0.42,
+    startX: 120,
+    startY: 80,
+    bounceX: 150,
+    bounceY: 200,
+    endX: 165,
+    endY: 290,
+  });
+  const hardSeamFlight = simulateDeliveryFlight({
+    pitch: { ...hardTurf, paceBounce: 84, spinTurn: 38, pitchType: 'BATTING_PARADISE', dewChasingBonus: false },
+    deliveryType: 'BOUNCER',
+    swingDirDeg: 18,
+    targetX: 0.1,
+    targetY01: 0.85,
+    startX: 120,
+    startY: 80,
+    bounceX: 140,
+    bounceY: 160,
+    endX: 150,
+    endY: 290,
+  });
+
+  assert.equal(spinFlight.points.length, 13);
+  assert.ok(Math.abs(spinFlight.lateralDeviationPx) > 10, 'Spinners deviate meaningfully post-bounce');
+  assert.ok(hardSeamFlight.bounceHeightPx > spinFlight.bounceHeightPx, 'Bouncer on hard turf climbs higher');
+
+  const hardBounces = simulateOutfieldBounces({
+    startX: 0,
+    startY: 0.24,
+    landingX: 0.72,
+    landingY: -0.58,
+    peakHeight: 28,
+    pitch: { ...hardTurf, outfieldSpeed: 90, paceBounce: 80, dewChasingBonus: false },
+  });
+  assert.ok(hardBounces.length >= 6);
+  assert.ok(hardBounces[1].heightZ > hardBounces[3].heightZ, 'Each subsequent bounce loses vertical energy');
+  assert.equal(hardBounces[hardBounces.length - 1].heightZ, 0);
+});
+
+test('v1.3.00+ bat-ball collision zones, contextual AI batter, relay throws, and body/face variety', () => {
+  const middle = resolveBatBallContact({
+    powerMode: 'LOFT',
+    timingQuality: 0.92,
+    timingDeltaMs: 0,
+    shotAngleDeg: 15,
+    deliverySpeedKmh: 140,
+    bounceHeightPx: 12,
+    batterPower: 86,
+  });
+  const outerEdge = resolveBatBallContact({
+    powerMode: 'STROKE',
+    timingQuality: 0.42,
+    timingDeltaMs: 36,
+    shotAngleDeg: 15,
+    deliverySpeedKmh: 140,
+    bounceHeightPx: 12,
+    batterPower: 86,
+  });
+  const toeShot = resolveBatBallContact({
+    powerMode: 'STROKE',
+    timingQuality: 0.5,
+    timingDeltaMs: 4,
+    shotAngleDeg: 0,
+    deliverySpeedKmh: 142,
+    bounceHeightPx: 6,
+    batterPower: 78,
+  });
+
+  assert.equal(middle.contactZone, 'MIDDLE');
+  assert.equal(outerEdge.contactZone, 'OUTER_EDGE');
+  assert.equal(toeShot.contactZone, 'TOE');
+  assert.ok(middle.exitVelocityKmh > outerEdge.exitVelocityKmh, 'Middle contact exits faster than outer edge');
+  assert.ok(middle.exitVelocityKmh > toeShot.exitVelocityKmh, 'Middle contact exits faster than toe mishit');
+  assert.ok(outerEdge.deflectionAngleDeg > 0, 'Late outer edge deflects off-side');
+
+  // Contextual AI batter reads rapid yorker vs wide gap
+  const balancedPlacements = getFieldPlacements('BALANCED', 'OVER');
+  const againstYorker = evaluateContextualAiBatterShot({
+    deliverySpeedKmh: 148,
+    deliveryType: 'YORKER',
+    targetX: 0.0,
+    targetY01: 0.08,
+    fieldPlacements: balancedPlacements,
+    ballsRemaining: 24,
+    requiredRunRate: 7.5,
+    batterPower: 76,
+    batterTechnique: 82,
+    rng: () => 0.5,
+  });
+  assert.equal(againstYorker.powerMode, 'DEFENSIVE');
+
+  const againstBouncer = evaluateContextualAiBatterShot({
+    deliverySpeedKmh: 136,
+    deliveryType: 'BOUNCER',
+    targetX: -0.35,
+    targetY01: 0.85,
+    fieldPlacements: balancedPlacements,
+    ballsRemaining: 12,
+    requiredRunRate: 11.2,
+    batterPower: 88,
+    batterTechnique: 76,
+    rng: () => 0.5,
+  });
+  assert.equal(againstBouncer.powerMode, 'LOFT');
+  assert.ok(Math.abs(againstBouncer.targetAngleDeg) >= 60, 'AI hooks/pulls short balls wide of straight field');
+
+  // Deep outfield hit generates multi-bounce waypoints + cutoff relay throw
+  let seed = 777;
+  const rng = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 0x100000000;
+  };
+  const deepPlan = simulateBallTrajectoryAndFielding({
+    outcome: '3',
+    shotAngleDeg: 36,
+    powerMode: 'STROKE',
+    timingQuality: 0.86,
+    presetId: 'BALANCED',
+    rng,
+  });
+  assert.ok(deepPlan.contact && deepPlan.bouncePoints && deepPlan.bouncePoints.length >= 6);
+  assert.ok((deepPlan.exitVelocityKmh ?? 0) > 80);
+  if (deepPlan.relayPoint) {
+    assert.equal(deepPlan.fielderAction, 'RELAY_THROW');
+    assert.ok(typeof deepPlan.relayFielderIdx === 'number' && deepPlan.relayFielderIdx >= 0);
+  }
+
+  // Distinct character builds & facial anatomy across roster archetypes
+  const slenderProfile = resolveCharacterProfile({ id: 'p_slender', name: 'Lean Sprinter', role: 'BOWL', ovr: 78, bodyBuild: 'lean' });
+  const broadProfile = resolveCharacterProfile({ id: 'p_broad', name: 'Power Finisher', role: 'BAT', ovr: 92, bodyBuild: 'muscular' });
+  assert.notEqual(slenderProfile.archetype, broadProfile.archetype);
+  assert.ok(broadProfile.metrics.shoulderHalf > slenderProfile.metrics.shoulderHalf, 'Muscular build has wider shoulders');
+  assert.ok(broadProfile.metrics.massIndex > slenderProfile.metrics.massIndex, 'Muscular build has higher mass index');
+  assert.notEqual(slenderProfile.face.jawWidthRatio, broadProfile.face.jawWidthRatio);
+});
+
+test('v1.3.00+ chemistry engine, phase archetype matchups, telemetry, dew interception, and milestone celebration kinematics', () => {
+  const dryVenue = { ...getPitchById('chepauk'), spinTurn: 80, paceBounce: 52, dewChasingBonus: false };
+  const dewVenue = { ...getPitchById('wankhede'), spinTurn: 48, paceBounce: 78, dewChasingBonus: true };
+
+  // 1. Chemistry wear increases from Inn 1 Ov 2 -> Inn 2 Ov 16; dew lowers ball friction
+  const earlyDry = computeMatchChemistry({ pitch: dryVenue, inningsNumber: 1, oversCompleted: 2, maxOvers: 20 });
+  const lateDry = computeMatchChemistry({ pitch: dryVenue, inningsNumber: 2, oversCompleted: 16, maxOvers: 20, bowlerOversBalls: 18 });
+  const lateDew = computeMatchChemistry({ pitch: dewVenue, inningsNumber: 2, oversCompleted: 16, maxOvers: 20, bowlerOversBalls: 18 });
+
+  assert.ok(lateDry.wear > earlyDry.wear, 'Pitch wear progresses across overs and innings');
+  assert.ok(lateDry.pitchCrackOpacity > earlyDry.pitchCrackOpacity, 'Hairline cracks emerge on worn dry strip');
+  assert.ok(lateDew.dewLevel > earlyDry.dewLevel, 'Evening chase dew builds up in innings 2');
+  assert.ok(lateDew.ballFrictionCoef < earlyDry.ballFrictionCoef, 'Dew reduces outfield ball friction');
+
+  // 2. Phase-aware archetype matchups
+  const spinner = { id: 'sp1', name: 'Ash Spinner', role: 'BOWL' as const, bowlingStyle: 'SPIN' as const, ovr: 86 };
+  const finisher = { id: 'fin1', name: 'Big Finisher', role: 'BAT' as const, ovr: 88, attributes: { consistency: 80, strikeTempo: 84, boundaryHit: 90 } };
+  const pacer = { id: 'pc1', name: 'Express Quick', role: 'BOWL' as const, bowlingStyle: 'PACE' as const, ovr: 87, attributes: { consistency: 78, strikeTempo: 40, boundaryHit: 30 } };
+
+  const midSpinMatchup = resolveArchetypeMatchup({ batter: finisher, bowler: spinner, overNumber: 10, maxOvers: 20, chemistry: { ...lateDry, dewLevel: 0.1 } });
+  const deathFinisherMatchup = resolveArchetypeMatchup({ batter: finisher, bowler: pacer, overNumber: 18, maxOvers: 20, chemistry: lateDew });
+  assert.equal(midSpinMatchup.phase, 'MID');
+  assert.equal(deathFinisherMatchup.phase, 'DEATH');
+  assert.ok(midSpinMatchup.wicketBiasMult > 1.0, 'Worn dry middle overs boost spin wicket threat');
+  assert.ok(deathFinisherMatchup.runBiasMult > 1.0, 'Finisher gains run bias in death overs');
+
+  // 3. Spin-Speed Telemetry strictly coupled to chemistry & fatigue
+  const spinTelemetry = computeDeliveryTelemetry({ bowler: spinner, deliveryType: 'STOCK_SPIN', chemistry: lateDry, matchupLabel: midSpinMatchup.matchupLabel });
+  const freshPaceTelemetry = computeDeliveryTelemetry({ bowler: pacer, deliveryType: 'OUTSWINGER', chemistry: earlyDry });
+  const tiredPaceTelemetry = computeDeliveryTelemetry({ bowler: pacer, deliveryType: 'OUTSWINGER', chemistry: { ...lateDew, bowlerFatigue: 0.72 } });
+  assert.ok(spinTelemetry.rpm >= 1600, 'Spin delivery generates authentic high RPM');
+  assert.ok(freshPaceTelemetry.speedKmh > tiredPaceTelemetry.speedKmh, 'Fatigued bowler loses velocity');
+  assert.equal(spinTelemetry.movementKind, 'Turn');
+  assert.equal(freshPaceTelemetry.movementKind, 'Swing');
+
+  // 4. Kinematics-based dew-aware interception solver
+  const dryIntercept = solveKinematicInterception({ fielderX: 0.25, fielderY: -0.3, targetX: 0.65, targetY: -0.5, exitVelocityKmh: 118, dewLevel: 0 });
+  const wetIntercept = solveKinematicInterception({ fielderX: 0.25, fielderY: -0.3, targetX: 0.65, targetY: -0.5, exitVelocityKmh: 118, dewLevel: 0.85 });
+  assert.ok(wetIntercept.pursuitDistance >= dryIntercept.pursuitDistance, 'Wet dew stretches ball skid and pursuit distance');
+  assert.ok(wetIntercept.dewFrictionFactor < dryIntercept.dewFrictionFactor);
+  assert.ok(dryIntercept.arcCurvature > 0, 'High-speed pursuit uses a curved interception arc');
+
+  // 5. Milestone Celebration Kinematics (2.6s ease in -> hold -> ease out)
+  const fiftyState = createCelebrationFromMilestone(
+    { dedupeKey: '50_1_p1', kind: 'FIFTY', playerId: 'p1', playerName: 'Test Batter', headline: '50!', subline: '', statLabel: '50*', isWicketMilestone: false },
+    1000,
+  );
+  const threeWState = createCelebrationFromMilestone(
+    { dedupeKey: '3w_1_b1', kind: 'THREE_WICKETS', playerId: 'b1', playerName: 'Test Bowler', headline: '3W!', subline: '', statLabel: '3/18', isWicketMilestone: true },
+    1000,
+  );
+  assert.equal(fiftyState?.kind, 'BAT_RAISE_50');
+  assert.equal(fiftyState?.role, 'STRIKER');
+  assert.equal(threeWState?.kind, 'BALL_RAISE_3W');
+  assert.equal(threeWState?.role, 'BOWLER');
+  assert.equal(fiftyState?.durationMs, CELEBRATION_DURATION_MS);
+
+  const rampIn = evaluateCelebrationPoseBlend(fiftyState, 1175);
+  const hold = evaluateCelebrationPoseBlend(fiftyState, 2200);
+  const rampOut = evaluateCelebrationPoseBlend(fiftyState, 3425);
+  const done = evaluateCelebrationPoseBlend(fiftyState, 3700);
+
+  assert.equal(rampIn.phase, 'RAMP_IN');
+  assert.ok(rampIn.blend > 0 && rampIn.blend < 1);
+  assert.equal(hold.phase, 'HOLD');
+  assert.equal(hold.blend, 1);
+  assert.ok(hold.clothEnergy > 0.85, 'Cloth ripples stay energized during celebration hold');
+  assert.ok(hold.shoulderTension > 0.65, 'Shoulder tension rises while raising bat');
+  assert.equal(rampOut.phase, 'RAMP_OUT');
+  assert.ok(rampOut.blend > 0 && rampOut.blend < 1);
+  assert.equal(done.phase, 'DONE');
+  assert.equal(done.active, false);
+});
+
+test('v1.3.00+ Auction Mode Selector: typed enum, rulebook binding, Freestyle clamping, and 6-slot persistence', async () => {
+  const {
+    AUCTION_MODES,
+    AUCTION_MODE_LABELS,
+    DEFAULT_FREESTYLE_RULES,
+    GAME_MODES,
+    auctionModeToGameModeId,
+    gameModeIdToAuctionMode,
+    normalizeFreestyleRules,
+    resolveModeSpec,
+  } = await import('./types');
+  const {
+    AUCTION_MODE_PREFS_KEY,
+    MAX_SAVE_SLOTS,
+    SAVE_SLOTS_STORAGE_KEY,
+    loadAuctionModePrefs,
+    saveAuctionModePrefs,
+  } = await import('../utils/saveSlots');
+
+  // 1. Enum values, labels, and bi-directional mapping
+  assert.deepEqual([...AUCTION_MODES], ['blitz', 'standard', 'super_realistic', 'freestyle']);
+  assert.equal(AUCTION_MODE_LABELS.blitz, 'Blitz');
+  assert.equal(AUCTION_MODE_LABELS.standard, 'Standard');
+  assert.equal(AUCTION_MODE_LABELS.super_realistic, 'Super Realistic');
+  assert.equal(AUCTION_MODE_LABELS.freestyle, 'Freestyle');
+
+  for (const mode of AUCTION_MODES) {
+    const gameId = auctionModeToGameModeId(mode);
+    assert.equal(gameModeIdToAuctionMode(gameId), mode);
+  }
+
+  // 2. Direct binding to existing rulebook constants (zero duplicated math)
+  const baseCfg = makeBlitzTestConfig();
+  assert.equal(resolveModeSpec({ ...baseCfg, mode: 'BLITZ' }), GAME_MODES.BLITZ);
+  assert.equal(resolveModeSpec({ ...baseCfg, mode: 'STANDARD' }), GAME_MODES.STANDARD);
+  assert.equal(resolveModeSpec({ ...baseCfg, mode: 'SUPER_REALISTIC' }), GAME_MODES.SUPER_REALISTIC);
+
+  // 3. Freestyle normalization clamping invariants & flow flags
+  const clamped = normalizeFreestyleRules({
+    purseCr: 500,
+    minSquadSize: 20,
+    maxSquadSize: 12,
+    playingCount: 25,
+    maxOverseasSquad: 30,
+    maxOverseasPlaying: 20,
+    oversPerInnings: 10,
+    maxOversPerBowler: 18,
+    bidTimerSeconds: 60,
+    unlimitedTimer: true,
+    retentionsEnabled: false,
+    rtmEnabled: true,
+    acceleratedBidding: false,
+    dynamicAiBidding: false,
+  });
+  assert.equal(clamped.purseCr, 250);
+  assert.equal(clamped.maxSquadSize, clamped.minSquadSize);
+  assert.ok(clamped.playingCount <= clamped.minSquadSize);
+  assert.ok(clamped.maxOverseasPlaying <= Math.min(clamped.playingCount, clamped.maxOverseasSquad));
+  assert.equal(clamped.maxOversPerBowler, 10);
+  assert.equal(clamped.bidTimerSeconds, 30);
+  assert.equal(clamped.unlimitedTimer, true);
+  assert.equal(clamped.retentionsEnabled, false);
+  assert.equal(clamped.rtmEnabled, true);
+  assert.equal(clamped.acceleratedBidding, false);
+  assert.equal(clamped.dynamicAiBidding, false);
+
+  const customSpec = resolveModeSpec({
+    ...baseCfg,
+    mode: 'FREESTYLE',
+    customRules: clamped,
+  });
+  assert.equal(customSpec.startingPurseCr, 250);
+  assert.equal(customSpec.unlimitedTimer, true);
+  assert.equal(customSpec.retentionsEnabled, false);
+  assert.equal(customSpec.rtmEnabled, true);
+  assert.equal(customSpec.acceleratedBidding, false);
+  assert.equal(customSpec.dynamicAiBidding, false);
+
+  // 4. All 6 save slots + local preference persistence
+  const store = new Map<string, string>();
+  const mockStorage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      store.set(k, v);
+    },
+  };
+  assert.equal(MAX_SAVE_SLOTS, 6);
+  const initialPrefs = loadAuctionModePrefs(1, mockStorage);
+  assert.equal(initialPrefs.selectedAuctionMode, 'blitz');
+  assert.equal(initialPrefs.freestyleConfig.purseCr, DEFAULT_FREESTYLE_RULES.purseCr);
+
+  const seededSlots = Array.from({ length: MAX_SAVE_SLOTS }, (_, idx) => ({
+    slotNumber: (idx + 1) as 1 | 2 | 3 | 4 | 5 | 6,
+    franchiseName: `Club ${idx + 1}`,
+    franchiseShortCode: `C${idx + 1}`,
+    franchiseAccentHex: '#F5B82E',
+    gameModeLabel: 'Blitz Mode',
+    currentYear: 1,
+    maxYears: 3,
+    phaseLabel: 'Auction',
+    savedAtIso: '2026-12-29T00:00:00.000Z',
+    session: {
+      route: 'HOME',
+      config: { ...baseCfg, mode: 'BLITZ' },
+    },
+  }));
+  store.set(SAVE_SLOTS_STORAGE_KEY, JSON.stringify(seededSlots));
+
+  const modeCycle = ['blitz', 'standard', 'super_realistic', 'freestyle', 'freestyle', 'blitz'] as const;
+  for (let s = 1; s <= MAX_SAVE_SLOTS; s++) {
+    const slot = s as 1 | 2 | 3 | 4 | 5 | 6;
+    const saved = saveAuctionModePrefs(
+      modeCycle[s - 1],
+      { ...DEFAULT_FREESTYLE_RULES, purseCr: 80 + s * 10, unlimitedTimer: s % 2 === 0, rtmEnabled: true },
+      slot,
+      mockStorage,
+    );
+    assert.equal(saved.slotNumber, slot);
+    assert.ok(store.get(AUCTION_MODE_PREFS_KEY));
+  }
+
+  // Confirm independent per-slot persistence across all 6 slots
+  for (let s = 1; s <= MAX_SAVE_SLOTS; s++) {
+    const slot = s as 1 | 2 | 3 | 4 | 5 | 6;
+    const loaded = loadAuctionModePrefs(slot, mockStorage);
+    assert.equal(loaded.selectedAuctionMode, modeCycle[s - 1]);
+    assert.equal(loaded.freestyleConfig.purseCr, 80 + s * 10);
+    assert.equal(loaded.freestyleConfig.unlimitedTimer, s % 2 === 0);
+    assert.equal(loaded.freestyleConfig.rtmEnabled, true);
+  }
+});
+
+
+

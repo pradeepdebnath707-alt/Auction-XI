@@ -9,6 +9,7 @@ import {
   MapPin,
   Plus,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   Wallet,
 } from 'lucide-react';
@@ -29,10 +30,15 @@ import {
 import { getPitchBadges, getPitchById } from '../engine/pitchDatabase';
 import { registerCustomFranchiseKit } from '../engine/athleteRig';
 import {
+  AUCTION_MODES,
+  AUCTION_MODE_LABELS,
   ActiveRulesConfig,
+  AuctionLaunchPayload,
+  AuctionMode,
   CustomFranchiseConfig,
   DEFAULT_ACTIVE_RULES,
   EraPool,
+  FreestyleRules,
   INDIAN_ARMY_NAVY_TRIBUTE_BADGE,
   OFFICIAL_IPL_FRANCHISES,
   OfficialFranchise,
@@ -40,13 +46,22 @@ import {
   RoomConfig,
   SELECTABLE_ERA_YEARS,
   SeasonEraPresetId,
+  auctionModeToGameModeId,
+  getPresetTeamCount,
   normalizeActiveRules,
+  normalizeFreestyleRules,
   resolveModeSpec,
   resolveSeasonEraPresetId,
   yearsToEraPools,
 } from '../engine/types';
+import {
+  getActiveSaveSlotNumber,
+  loadAuctionModePrefs,
+  saveAuctionModePrefs,
+} from '../utils/saveSlots';
 import { soundEngine } from '../utils/soundEngine';
 import { CustomTeamModal, TributeNotificationModal } from './CustomTeamModal';
+import { FreestyleCustomizerDrawer } from './FreestyleCustomizerDrawer';
 import { TopHudBar } from './GameHudChrome';
 import { RulebookModal } from './RulebookModal';
 
@@ -94,6 +109,7 @@ export interface FranchiseSelectScreenProps {
   pendingConfig: RoomConfig;
   isCareerDynasty?: boolean;
   initialSelectedFranchiseId?: string | null;
+  activeSaveSlot?: 1 | 2 | 3 | 4 | 5 | 6;
   onBack: () => void;
   onConfirmAndEnterAuction: (
     franchise: OfficialFranchise,
@@ -102,6 +118,7 @@ export interface FranchiseSelectScreenProps {
     selectedYears: number[],
     activeRules: ActiveRulesConfig,
     customFranchise?: CustomFranchiseConfig | null,
+    launchPayload?: AuctionLaunchPayload,
   ) => void;
 }
 
@@ -109,6 +126,7 @@ export const FranchiseSelectScreen: React.FC<FranchiseSelectScreenProps> = ({
   pendingConfig,
   isCareerDynasty = false,
   initialSelectedFranchiseId = null,
+  activeSaveSlot,
   onBack,
   onConfirmAndEnterAuction,
 }) => {
@@ -142,7 +160,58 @@ export const FranchiseSelectScreen: React.FC<FranchiseSelectScreenProps> = ({
     return base;
   }, [customFranchise]);
 
-  const modeSpec = useMemo(() => resolveModeSpec(pendingConfig), [pendingConfig]);
+  const resolvedSlotNumber = useMemo<1 | 2 | 3 | 4 | 5 | 6>(
+    () => activeSaveSlot ?? getActiveSaveSlotNumber(),
+    [activeSaveSlot],
+  );
+
+  // Default selection is strictly 'blitz' when opening Franchise Selection
+  const [selectedAuctionMode, setSelectedAuctionMode] = useState<AuctionMode>('blitz');
+  const [freestyleConfig, setFreestyleConfig] = useState<FreestyleRules>(() => {
+    const stored = loadAuctionModePrefs(resolvedSlotNumber);
+    return normalizeFreestyleRules(
+      pendingConfig.customRules ?? stored.freestyleConfig,
+    );
+  });
+  const [freestyleDrawerOpen, setFreestyleDrawerOpen] = useState<boolean>(false);
+
+  const effectiveGameModeId = useMemo(
+    () => auctionModeToGameModeId(selectedAuctionMode),
+    [selectedAuctionMode],
+  );
+
+  const activeAuctionRules = useMemo(() => {
+    const presetTeams = getPresetTeamCount(effectiveGameModeId);
+    const derivedConfig: RoomConfig = {
+      ...pendingConfig,
+      mode: effectiveGameModeId,
+      totalTeams: presetTeams ?? pendingConfig.totalTeams,
+      customRules:
+        selectedAuctionMode === 'freestyle'
+          ? normalizeFreestyleRules(freestyleConfig)
+          : pendingConfig.customRules,
+    };
+    return resolveModeSpec(derivedConfig);
+  }, [pendingConfig, effectiveGameModeId, selectedAuctionMode, freestyleConfig]);
+
+  const modeSpec = activeAuctionRules;
+
+  const handleSelectAuctionMode = (nextMode: AuctionMode) => {
+    soundEngine.playButtonTouch();
+    setSelectedAuctionMode(nextMode);
+    if (nextMode === 'freestyle') {
+      setFreestyleDrawerOpen(true);
+    } else {
+      setFreestyleDrawerOpen(false);
+    }
+  };
+
+  const handleSaveFreestyleConfig = (nextConfig: FreestyleRules) => {
+    const normalized = normalizeFreestyleRules(nextConfig);
+    setFreestyleConfig(normalized);
+    saveAuctionModePrefs('freestyle', normalized, resolvedSlotNumber);
+    setFreestyleDrawerOpen(false);
+  };
 
   const allCuratedPlayers = useMemo(() => loadCuratedPlayers(), []);
   const memeCount = useMemo(() => getMemePlayers().length, []);
@@ -151,7 +220,7 @@ export const FranchiseSelectScreen: React.FC<FranchiseSelectScreenProps> = ({
   const [activeRules, setActiveRules] = useState<ActiveRulesConfig>(() =>
     normalizeActiveRules(
       pendingConfig.activeRules ?? DEFAULT_ACTIVE_RULES,
-      pendingConfig.mode,
+      effectiveGameModeId,
     ),
   );
   const [rulebookOpen, setRulebookOpen] = useState<boolean>(false);
@@ -188,7 +257,7 @@ export const FranchiseSelectScreen: React.FC<FranchiseSelectScreenProps> = ({
     if (
       activeRules.memeLordsEnabled &&
       activeRules.memePoolType === 'ALL_MEME_BLITZ' &&
-      pendingConfig.mode === 'BLITZ'
+      effectiveGameModeId === 'BLITZ'
     ) {
       return memeCount + customPlayerCount;
     }
@@ -196,7 +265,7 @@ export const FranchiseSelectScreen: React.FC<FranchiseSelectScreenProps> = ({
       return realPoolCount + memeCount + customPlayerCount;
     }
     return realPoolCount + customPlayerCount;
-  }, [activeRules, pendingConfig.mode, memeCount, realPoolCount, customPlayerCount]);
+  }, [activeRules, effectiveGameModeId, memeCount, realPoolCount, customPlayerCount]);
   const activeRulesCount =
     (activeRules.impactPlayer ? 1 : 0) +
     (activeRules.bashBoost ? 1 : 0) +
@@ -292,13 +361,31 @@ export const FranchiseSelectScreen: React.FC<FranchiseSelectScreenProps> = ({
     if (activeCustom) {
       registerCustomFranchiseKit(activeCustom);
     }
+    const normalizedFreestyle = normalizeFreestyleRules(freestyleConfig);
+    saveAuctionModePrefs(
+      selectedAuctionMode,
+      normalizedFreestyle,
+      resolvedSlotNumber,
+    );
+    const launchPayload: AuctionLaunchPayload = {
+      franchiseId: confirmedClub.id,
+      era: activeEras,
+      peakOvr: { mode: ovrModeMeta.mode, label: ovrModeMeta.label },
+      auctionMode: selectedAuctionMode,
+      rules: activeAuctionRules,
+      isCustom: selectedAuctionMode === 'freestyle',
+      ...(selectedAuctionMode === 'freestyle'
+        ? { freestyleConfig: normalizedFreestyle }
+        : {}),
+    };
     onConfirmAndEnterAuction(
       confirmedClub,
       activeEras,
       selectedEraPresetId,
       selectedYears,
-      normalizeActiveRules(activeRules, pendingConfig.mode),
+      normalizeActiveRules(activeRules, effectiveGameModeId),
       activeCustom,
+      launchPayload,
     );
   };
 
@@ -530,7 +617,7 @@ export const FranchiseSelectScreen: React.FC<FranchiseSelectScreenProps> = ({
       </div>
 
       <TopHudBar
-        roomBadge={`SELECT CLUB · ${modeSpec.label.toUpperCase()} · ${pendingConfig.totalTeams} TEAMS`}
+        roomBadge={`SELECT CLUB · ${modeSpec.label.toUpperCase()} · ${getPresetTeamCount(effectiveGameModeId) ?? pendingConfig.totalTeams} TEAMS`}
         franchiseShortCode={confirmedClub?.shortCode ?? selectedClub?.shortCode ?? 'PICK'}
         franchiseAccentHex={confirmedClub?.primaryHex ?? selectedClub?.primaryHex ?? '#1D4ED8'}
         purseRemainingCr={modeSpec.startingPurseCr}
@@ -625,6 +712,74 @@ export const FranchiseSelectScreen: React.FC<FranchiseSelectScreenProps> = ({
         className="relative z-20 shrink-0 px-3 sm:px-6 pb-0.5 max-w-[1280px] w-full mx-auto"
       >
         <div className="flex flex-wrap items-center justify-between gap-1.5 sm:gap-2.5 rounded-xl border border-blue-400/25 bg-[#080F22]/88 px-2.5 sm:px-3 py-1.5 [@media(max-height:500px)]:py-1 backdrop-blur-sm">
+          {/* Compact 4-Option Auction Mode Selector (inline next to ERAS & PEAK OVR) */}
+          <div
+            data-testid="auction-mode-selector"
+            className="w-full lg:w-auto flex flex-col sm:flex-row sm:items-center gap-1.5 min-w-0"
+          >
+            <div className="flex items-center justify-between sm:justify-start gap-2 shrink-0">
+              <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#FDE047] whitespace-nowrap">
+                MODE
+              </span>
+              {selectedAuctionMode === 'freestyle' && (
+                <button
+                  type="button"
+                  data-testid="freestyle-edit-btn"
+                  onClick={() => {
+                    soundEngine.playButtonTouch();
+                    setFreestyleDrawerOpen(true);
+                  }}
+                  className="inline-flex sm:hidden min-h-[28px] items-center gap-1 rounded-full border border-[#F5B82E]/60 bg-[#F5B82E]/15 px-2.5 text-[10px] font-extrabold text-[#FDE047] whitespace-nowrap"
+                >
+                  <SlidersHorizontal className="h-3 w-3 shrink-0" />
+                  <span>Edit Rules</span>
+                </button>
+              )}
+            </div>
+            <div
+              role="radiogroup"
+              aria-label="Auction Mode"
+              className="grid grid-cols-2 sm:flex sm:flex-nowrap items-center gap-1.5 w-full sm:w-auto min-w-0"
+            >
+              {AUCTION_MODES.map((m) => {
+                const isActive = selectedAuctionMode === m;
+                return (
+                  <button
+                    key={m}
+                    type="button"
+                    role="radio"
+                    aria-checked={isActive}
+                    data-auction-mode-chip={m}
+                    data-testid={`auction-mode-${m}`}
+                    onClick={() => handleSelectAuctionMode(m)}
+                    className={`neu-press min-h-[44px] sm:min-h-[46px] inline-flex items-center justify-center rounded-xl border px-2.5 sm:px-3.5 text-[11px] sm:text-xs font-extrabold tracking-wide whitespace-nowrap transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FDE047] ${
+                      isActive
+                        ? 'border-[#FDE047] bg-gradient-to-b from-[#FDE047] to-[#F5B82E] text-[#070812] shadow-[0_0_14px_rgba(245,184,46,0.38)]'
+                        : 'border-white/15 bg-black/45 text-slate-200 hover:border-sky-300/60 hover:text-white'
+                    }`}
+                  >
+                    {AUCTION_MODE_LABELS[m]}
+                  </button>
+                );
+              })}
+              {selectedAuctionMode === 'freestyle' && (
+                <button
+                  type="button"
+                  data-testid="freestyle-edit-btn-desktop"
+                  aria-label="Edit Freestyle Rules"
+                  onClick={() => {
+                    soundEngine.playButtonTouch();
+                    setFreestyleDrawerOpen(true);
+                  }}
+                  className="hidden sm:inline-flex min-h-[46px] items-center gap-1.5 rounded-xl border border-[#F5B82E]/60 bg-[#F5B82E]/15 px-3 text-[11px] font-extrabold text-[#FDE047] hover:bg-[#F5B82E]/25 whitespace-nowrap shrink-0 transition"
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />
+                  <span>Edit</span>
+                </button>
+              )}
+            </div>
+          </div>
+
           <div className="flex flex-wrap items-center gap-1.5 min-w-0">
             <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#FDE047] whitespace-nowrap">
               ERAS
@@ -633,7 +788,7 @@ export const FranchiseSelectScreen: React.FC<FranchiseSelectScreenProps> = ({
               data-era-pool-count="true"
               className="rounded-full border border-sky-400/40 bg-sky-500/15 px-2 py-0.5 font-mono-num text-[9.5px] font-bold text-sky-200 whitespace-nowrap"
             >
-              {matchingPoolCount} {activeRules.memeLordsEnabled && activeRules.memePoolType === 'ALL_MEME_BLITZ' && pendingConfig.mode === 'BLITZ' ? 'Memes' : 'Stars'}
+              {matchingPoolCount} {activeRules.memeLordsEnabled && activeRules.memePoolType === 'ALL_MEME_BLITZ' && effectiveGameModeId === 'BLITZ' ? 'Memes' : 'Stars'}
             </span>
             <span
               data-era-ovr-mode="true"
@@ -652,7 +807,7 @@ export const FranchiseSelectScreen: React.FC<FranchiseSelectScreenProps> = ({
                 data-active-meme-pill="true"
                 className="rounded-full border border-purple-400/70 bg-purple-500/22 px-2 py-0.5 font-mono-num text-[9px] font-extrabold uppercase tracking-wider text-purple-100 whitespace-nowrap"
               >
-                {activeRules.memePoolType === 'ALL_MEME_BLITZ' && pendingConfig.mode === 'BLITZ'
+                {activeRules.memePoolType === 'ALL_MEME_BLITZ' && effectiveGameModeId === 'BLITZ'
                   ? 'ALL-MEME BLITZ'
                   : 'MIXED MEMES (+77)'}
               </span>
@@ -993,9 +1148,17 @@ export const FranchiseSelectScreen: React.FC<FranchiseSelectScreenProps> = ({
       <RulebookModal
         open={rulebookOpen}
         onClose={() => setRulebookOpen(false)}
-        mode={pendingConfig.mode}
+        mode={effectiveGameModeId}
         activeRules={activeRules}
         onChangeRules={setActiveRules}
+      />
+
+      <FreestyleCustomizerDrawer
+        open={selectedAuctionMode === 'freestyle' && freestyleDrawerOpen}
+        config={freestyleConfig}
+        activeSlotNumber={resolvedSlotNumber}
+        onClose={() => setFreestyleDrawerOpen(false)}
+        onSave={handleSaveFreestyleConfig}
       />
 
       <CustomTeamModal
