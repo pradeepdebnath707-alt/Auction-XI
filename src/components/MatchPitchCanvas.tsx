@@ -21,7 +21,15 @@ import {
   evaluateCelebrationPoseBlend,
   MatchChemistrySnapshot,
 } from '../engine/matchChemistryEngine';
-import { BallOutcomeEvent, DeliveryType, JerseyKitConfig, PitchProfile, ShotIntent } from '../engine/types';
+import { getSimulationModeProfile } from '../engine/simulationModeEngine';
+import {
+  BallOutcomeEvent,
+  DeliveryType,
+  JerseyKitConfig,
+  PitchProfile,
+  ShotIntent,
+  SimulationMode,
+} from '../engine/types';
 
 export type InteractiveCanvasPhase = 'AIMING' | 'DELIVERING' | 'BALL_IN_PLAY';
 
@@ -78,6 +86,8 @@ export interface MatchPitchCanvasProps {
   /** v1.3.00+ subtle chemistry wear/dew & milestone celebration pose drivers */
   chemistry?: MatchChemistrySnapshot | null;
   activeCelebration?: ActiveCelebrationState | null;
+  /** Global Real vs Unreal mode profile (default 'unreal' = crisp lighter shading) */
+  simulationMode?: SimulationMode;
 }
 
 interface DustParticle {
@@ -122,6 +132,7 @@ export const MatchPitchCanvas: React.FC<MatchPitchCanvasProps> = ({
   fieldingPlayers = [],
   chemistry = null,
   activeCelebration = null,
+  simulationMode = 'unreal',
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -172,6 +183,7 @@ export const MatchPitchCanvas: React.FC<MatchPitchCanvasProps> = ({
     fielderDirt: {} as Record<number, number>,
     chemistry,
     activeCelebration,
+    simulationMode,
   });
   const redrawRef = useRef<(() => void) | null>(null);
 
@@ -200,6 +212,7 @@ export const MatchPitchCanvas: React.FC<MatchPitchCanvasProps> = ({
   stateRef.current.botTargetPreview = botTargetPreview;
   stateRef.current.chemistry = chemistry;
   stateRef.current.activeCelebration = activeCelebration;
+  stateRef.current.simulationMode = simulationMode;
 
   // Fallback pulse when auto-sim 1x/5x steps without activeDelivery
   if (ballSequenceKey !== stateRef.current.lastKey) {
@@ -648,10 +661,12 @@ export const MatchPitchCanvas: React.FC<MatchPitchCanvasProps> = ({
       ctx.ellipse(cx + botHalfW * 0.28, botCreaseY - 14, botHalfW * (0.36 + (chem?.wear ?? 0) * 0.14), 7.5 + (chem?.wear ?? 0) * 2.5, 0.12, 0, Math.PI * 2);
       ctx.fill();
 
-      // Subtle hairline dry cracks appear gradually as pitch wears across overs
-      if (chem && chem.pitchCrackOpacity > 0.04) {
+      // Subtle hairline dry cracks appear gradually as pitch wears across overs (scaled by Real vs Unreal profile)
+      const activeSimProfile = getSimulationModeProfile(s.simulationMode);
+      const effectiveCrackOpacity = (chem?.pitchCrackOpacity ?? 0) * activeSimProfile.pitchWearOverlayMult;
+      if (chem && effectiveCrackOpacity > 0.03) {
         ctx.save();
-        ctx.strokeStyle = `rgba(74, 48, 24, ${chem.pitchCrackOpacity.toFixed(3)})`;
+        ctx.strokeStyle = `rgba(74, 48, 24, ${effectiveCrackOpacity.toFixed(3)})`;
         ctx.lineWidth = 0.85;
         ctx.beginPath();
         const midY1 = pitchTopY + (pitchBotY - pitchTopY) * 0.38;
@@ -667,12 +682,13 @@ export const MatchPitchCanvas: React.FC<MatchPitchCanvasProps> = ({
       }
 
       // Ultra-gentle dew sheen glaze on outfield/strip during dew-heavy chases (locked lights untouched)
-      if (chem && chem.dewLevel > 0.18) {
+      const effectiveDewLevel = (chem?.dewLevel ?? 0) * activeSimProfile.dewGlazeMult;
+      if (chem && effectiveDewLevel > 0.14) {
         ctx.save();
         ctx.beginPath();
         ctx.ellipse(cx, cy, rx * 0.96, ry * 0.96, 0, 0, Math.PI * 2);
         ctx.clip();
-        const dewAlpha = Math.min(0.085, (chem.dewLevel - 0.15) * 0.11);
+        const dewAlpha = Math.min(0.085, (effectiveDewLevel - 0.12) * 0.11);
         const dewGrad = ctx.createRadialGradient(cx, cy - ry * 0.1, 14, cx, cy, rx * 0.88);
         dewGrad.addColorStop(0, `rgba(226, 244, 255, ${dewAlpha.toFixed(3)})`);
         dewGrad.addColorStop(0.6, `rgba(186, 230, 253, ${(dewAlpha * 0.45).toFixed(3)})`);
@@ -890,6 +906,8 @@ export const MatchPitchCanvas: React.FC<MatchPitchCanvasProps> = ({
             celebrationPose: celebActiveRole === 'BOWLER' ? celebActiveKind : 'NONE',
             celebrationBlend: celebActiveRole === 'BOWLER' ? celebBlendState.blend : 0,
             shoulderTension: celebActiveRole === 'BOWLER' ? celebBlendState.shoulderTension : 0,
+            sssStrength: activeSimProfile.sssSkinStrength,
+            clothAmplitudeMult: activeSimProfile.clothRippleMult,
           }),
       });
 
@@ -998,6 +1016,8 @@ export const MatchPitchCanvas: React.FC<MatchPitchCanvasProps> = ({
             celebrationPose: celebActiveRole === 'STRIKER' ? celebActiveKind : 'NONE',
             celebrationBlend: celebActiveRole === 'STRIKER' ? celebBlendState.blend : 0,
             shoulderTension: celebActiveRole === 'STRIKER' ? celebBlendState.shoulderTension : 0,
+            sssStrength: activeSimProfile.sssSkinStrength,
+            clothAmplitudeMult: activeSimProfile.clothRippleMult,
           }),
       });
 

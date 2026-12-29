@@ -448,126 +448,222 @@ class ProceduralSoundEngine {
   private startAmbientBed() {
     if (typeof window === 'undefined' || this.musicTimer !== null) return;
 
+    // Original, copyright-safe heavy dhol-brass "Best vs. Best" T20 Chant Anthem (~132 BPM, A/B/C/D 4-bar cycle)
+    // Inspired by energetic stadium chant vibes without reproducing any copyrighted melody or lyrics.
+    let barIndex = 0;
+    let limiterNode: DynamicsCompressorNode | null = null;
+    const ensureLimiter = (ctx: AudioContext): AudioNode => {
+      if (limiterNode && limiterNode.context === ctx) return limiterNode;
+      try {
+        const comp = ctx.createDynamicsCompressor();
+        comp.threshold.setValueAtTime(-11, ctx.currentTime);
+        comp.knee.setValueAtTime(10, ctx.currentTime);
+        comp.ratio.setValueAtTime(8, ctx.currentTime);
+        comp.attack.setValueAtTime(0.003, ctx.currentTime);
+        comp.release.setValueAtTime(0.11, ctx.currentTime);
+        comp.connect(ctx.destination);
+        limiterNode = comp;
+        return comp;
+      } catch {
+        return ctx.destination;
+      }
+    };
+
     const scheduleBar = () => {
       const ctx = this.ensureContext(true);
       if (!ctx) return;
+      const out = ensureLimiter(ctx);
       const now = ctx.currentTime;
       const vol = this.settings.musicVolume;
-      const step = 0.28; // ~107 BPM upbeat T20 stadium pulse (8 eighth-steps = 2.24s)
+      const step = 0.227; // ~132 BPM driving heavy stadium chant (8 eighth-steps = 1.816s)
+      const phraseIdx = barIndex % 4; // 4-bar heavy chant cycle
+      barIndex += 1;
 
-      // Original D-Mixolydian stadium brass fanfare motif (copyright-safe original notes)
-      const brassPhrase: Array<{ offset: number; freq: number; dur: number }> = [
-        { offset: 0, freq: 293.66, dur: 0.24 }, // D4
-        { offset: 1, freq: 369.99, dur: 0.22 }, // F#4
-        { offset: 2, freq: 440.0, dur: 0.26 }, // A4
-        { offset: 3.5, freq: 523.25, dur: 0.22 }, // C5
-        { offset: 4.5, freq: 440.0, dur: 0.22 }, // A4
-        { offset: 5.5, freq: 587.33, dur: 0.42 }, // D5
-        { offset: 7, freq: 493.88, dur: 0.24 }, // B4
-      ];
+      // Original unison D-minor / power-fifth brass chant stabs
+      const brassPhrase: Array<{ offset: number; freq: number; dur: number; accent?: number }> =
+        phraseIdx === 0
+          ? [
+              // Call: punchy marching stadium horn
+              { offset: 0, freq: 293.66, dur: 0.16, accent: 1.3 },  // D4
+              { offset: 1, freq: 293.66, dur: 0.14, accent: 1.15 }, // D4
+              { offset: 2, freq: 440.0, dur: 0.22, accent: 1.35 },  // A4
+              { offset: 3.5, freq: 392.0, dur: 0.17, accent: 1.15 },// G4
+              { offset: 4.5, freq: 440.0, dur: 0.2, accent: 1.25 }, // A4
+              { offset: 6, freq: 523.25, dur: 0.3, accent: 1.35 },  // C5
+            ]
+          : phraseIdx === 1
+            ? [
+                // Heavy syncopated dhol-brass answer
+                { offset: 0, freq: 587.33, dur: 0.19, accent: 1.3 },  // D5
+                { offset: 1.5, freq: 523.25, dur: 0.16 },             // C5
+                { offset: 2.5, freq: 440.0, dur: 0.2, accent: 1.25 }, // A4
+                { offset: 4, freq: 392.0, dur: 0.18, accent: 1.2 },   // G4
+                { offset: 5, freq: 440.0, dur: 0.18, accent: 1.2 },   // A4
+                { offset: 6.5, freq: 349.23, dur: 0.28, accent: 1.25 },// F4
+              ]
+            : phraseIdx === 2
+              ? [
+                  // Chant build: doubled brass hits
+                  { offset: 0, freq: 440.0, dur: 0.15, accent: 1.3 },
+                  { offset: 0.5, freq: 440.0, dur: 0.12, accent: 1.1 },
+                  { offset: 1.5, freq: 523.25, dur: 0.19, accent: 1.3 },
+                  { offset: 3, freq: 587.33, dur: 0.24, accent: 1.35 },
+                  { offset: 4.5, freq: 659.25, dur: 0.2, accent: 1.3 },
+                  { offset: 6, freq: 587.33, dur: 0.28, accent: 1.35 },
+                ]
+              : [
+                  // Stadium roar drop back to D4 unison
+                  { offset: 0, freq: 587.33, dur: 0.22, accent: 1.4 },
+                  { offset: 1.5, freq: 523.25, dur: 0.18, accent: 1.2 },
+                  { offset: 3, freq: 440.0, dur: 0.22, accent: 1.3 },
+                  { offset: 4.5, freq: 392.0, dur: 0.18, accent: 1.2 },
+                  { offset: 6, freq: 293.66, dur: 0.36, accent: 1.4 },
+                ];
 
-      brassPhrase.forEach(({ offset, freq, dur }) => {
+      brassPhrase.forEach(({ offset, freq, dur, accent = 1 }) => {
         const t = now + offset * step;
         const osc1 = ctx.createOscillator();
         const osc2 = ctx.createOscillator();
+        const osc3 = ctx.createOscillator();
         const filter = ctx.createBiquadFilter();
         const gain = ctx.createGain();
 
         osc1.type = 'sawtooth';
-        osc2.type = 'triangle';
+        osc2.type = 'sawtooth';
+        osc3.type = 'triangle';
         osc1.frequency.setValueAtTime(freq, t);
-        osc2.frequency.setValueAtTime(freq * 1.003, t); // Slight chorus brass shimmer
+        osc2.frequency.setValueAtTime(freq * 1.006, t); // Wide brass chorus
+        osc3.frequency.setValueAtTime(freq * 0.5, t);   // Heavy low horn octave
 
         filter.type = 'lowpass';
-        filter.frequency.setValueAtTime(1150, t);
-        filter.frequency.exponentialRampToValueAtTime(2100, t + 0.06);
+        filter.Q.setValueAtTime(1.8, t);
+        filter.frequency.setValueAtTime(1250, t);
+        filter.frequency.exponentialRampToValueAtTime(3000, t + 0.04);
         filter.frequency.exponentialRampToValueAtTime(950, t + dur);
 
-        const level = Math.max(0.0001, 0.026 * vol);
+        const level = Math.max(0.0001, 0.023 * vol * accent);
         gain.gain.setValueAtTime(0.0001, t);
-        gain.gain.linearRampToValueAtTime(level, t + 0.025);
+        gain.gain.linearRampToValueAtTime(level, t + 0.012);
         gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
 
         osc1.connect(filter);
         osc2.connect(filter);
+        osc3.connect(filter);
         filter.connect(gain);
-        gain.connect(ctx.destination);
+        gain.connect(out);
 
         osc1.start(t);
         osc2.start(t);
+        osc3.start(t);
         osc1.stop(t + dur + 0.03);
         osc2.stop(t + dur + 0.03);
-        this.musicNodes.push(osc1, osc2, filter, gain);
+        osc3.stop(t + dur + 0.03);
+        this.musicNodes.push(osc1, osc2, osc3, filter, gain);
       });
 
-      // Synthesized Dhol bass thump (steps 0, 2, 3, 4, 6) & high chatni slap (steps 1, 5, 7)
-      const dholBassSteps = [0, 2, 3, 4, 6];
+      // Heavy layered Dhol-kick chant pulse
+      const dholBassSteps =
+        phraseIdx === 3
+          ? [0, 1, 2, 3, 4, 5, 6, 7]
+          : phraseIdx === 2
+            ? [0, 1, 2.5, 3.5, 4, 5.5, 6.5, 7]
+            : [0, 1.5, 2, 3.5, 4, 5.5, 6.5];
       dholBassSteps.forEach((s) => {
         const t = now + s * step;
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
         osc.type = 'sine';
-        osc.frequency.setValueAtTime(118, t);
-        osc.frequency.exponentialRampToValueAtTime(52, t + 0.14);
+        osc.frequency.setValueAtTime(phraseIdx === 3 ? 152 : 142, t);
+        osc.frequency.exponentialRampToValueAtTime(44, t + 0.14);
 
-        const level = Math.max(0.0001, 0.042 * vol);
+        const level = Math.max(0.0001, (s % 2 === 0 ? 0.058 : 0.046) * vol);
         gain.gain.setValueAtTime(0.0001, t);
-        gain.gain.linearRampToValueAtTime(level, t + 0.01);
-        gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.17);
+        gain.gain.linearRampToValueAtTime(level, t + 0.005);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
 
         osc.connect(gain);
-        gain.connect(ctx.destination);
+        gain.connect(out);
         osc.start(t);
-        osc.stop(t + 0.19);
+        osc.stop(t + 0.18);
         this.musicNodes.push(osc, gain);
       });
 
-      const dholSlapSteps = [1, 3.5, 5, 7];
-      dholSlapSteps.forEach((s) => {
+      // Rolling Tasha / Stadium Claps chant pattern
+      const tashaSteps =
+        phraseIdx === 3
+          ? [0.5, 1, 1.5, 2.5, 3, 3.5, 4.5, 5, 5.5, 6.5, 7, 7.5]
+          : phraseIdx === 2
+            ? [0.5, 1.5, 2, 3, 4.5, 5, 6, 7, 7.5]
+            : [0.5, 2, 3, 4.5, 6, 7];
+      tashaSteps.forEach((s) => {
         const t = now + s * step;
         const src = ctx.createBufferSource();
         src.buffer = this.getNoiseBuffer(ctx);
         const filter = ctx.createBiquadFilter();
         filter.type = 'bandpass';
-        filter.frequency.setValueAtTime(1450, t);
-        filter.Q.setValueAtTime(1.5, t);
+        filter.frequency.setValueAtTime(phraseIdx >= 2 ? 2350 : 1920, t);
+        filter.Q.setValueAtTime(2.2, t);
         const gain = ctx.createGain();
 
-        const level = Math.max(0.0001, 0.022 * vol);
+        const level = Math.max(0.0001, 0.029 * vol);
         gain.gain.setValueAtTime(0.0001, t);
-        gain.gain.linearRampToValueAtTime(level, t + 0.008);
-        gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.085);
+        gain.gain.linearRampToValueAtTime(level, t + 0.003);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.062);
 
         src.connect(filter);
         filter.connect(gain);
-        gain.connect(ctx.destination);
+        gain.connect(out);
         src.start(t);
-        src.stop(t + 0.1);
+        src.stop(t + 0.08);
         this.musicNodes.push(src, filter, gain);
       });
 
-      // Warm stadium bass sustain root (D2 / C2)
+      // Stadium chant crowd swell
+      const crowdSrc = ctx.createBufferSource();
+      crowdSrc.buffer = this.getNoiseBuffer(ctx);
+      const crowdFilter = ctx.createBiquadFilter();
+      crowdFilter.type = 'bandpass';
+      crowdFilter.frequency.setValueAtTime(phraseIdx >= 2 ? 720 : 580, now);
+      crowdFilter.Q.setValueAtTime(0.65, now);
+      const crowdGain = ctx.createGain();
+      crowdGain.gain.setValueAtTime(0.0001, now);
+      crowdGain.gain.linearRampToValueAtTime(Math.max(0.0001, (phraseIdx === 3 ? 0.017 : 0.011) * vol), now + 0.28);
+      crowdGain.gain.linearRampToValueAtTime(0.0001, now + 7.7 * step);
+      crowdSrc.connect(crowdFilter);
+      crowdFilter.connect(crowdGain);
+      crowdGain.connect(out);
+      crowdSrc.start(now);
+      crowdSrc.stop(now + 7.9 * step);
+      this.musicNodes.push(crowdSrc, crowdFilter, crowdGain);
+
+      // Driving sub-bass chant sustain (D2 / C2 / A#1 / A1)
       const bassOsc = ctx.createOscillator();
       const bassGain = ctx.createGain();
       bassOsc.type = 'triangle';
-      bassOsc.frequency.setValueAtTime(73.42, now); // D2
-      bassOsc.frequency.setValueAtTime(65.41, now + 4 * step); // C2
+      const bassFreqs = [
+        [73.42, 65.41], // D2 -> C2
+        [58.27, 65.41], // Bb1 -> C2
+        [73.42, 82.41], // D2 -> E2
+        [55.0, 73.42],  // A1 -> D2
+      ][phraseIdx];
+      bassOsc.frequency.setValueAtTime(bassFreqs[0], now);
+      bassOsc.frequency.setValueAtTime(bassFreqs[1], now + 4 * step);
       bassGain.gain.setValueAtTime(0.0001, now);
-      bassGain.gain.linearRampToValueAtTime(Math.max(0.0001, 0.022 * vol), now + 0.08);
+      bassGain.gain.linearRampToValueAtTime(Math.max(0.0001, 0.032 * vol), now + 0.04);
       bassGain.gain.linearRampToValueAtTime(0.0001, now + 7.8 * step);
       bassOsc.connect(bassGain);
-      bassGain.connect(ctx.destination);
+      bassGain.connect(out);
       bassOsc.start(now);
       bassOsc.stop(now + 8 * step);
       this.musicNodes.push(bassOsc, bassGain);
 
-      if (this.musicNodes.length > 64) {
-        this.musicNodes = this.musicNodes.slice(-40);
+      if (this.musicNodes.length > 96) {
+        this.musicNodes = this.musicNodes.slice(-54);
       }
     };
 
     scheduleBar();
-    this.musicTimer = window.setInterval(scheduleBar, 2240);
+    this.musicTimer = window.setInterval(scheduleBar, 1816);
   }
 
   private stopAmbientBed() {

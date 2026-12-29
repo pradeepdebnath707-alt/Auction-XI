@@ -5677,9 +5677,9 @@ test('v1.3.00+ Jersey Studio: 15 styles × 25 WCAG AA palettes (375 pairings), 7
   assert.equal(hofRes.ok, false, 'Hall of Fame retired jersey numbers must be locked');
 });
 
-test('v1.3.00 Career Dynasty Engine: treasury separation, upgrades, stadium/pitch preview, rookie school, salon, off-books swaps, mentorship, Board & HoF archival, and Dev Mode 0000 flag', () => {
+test('v1.3.00 Career Dynasty Engine: treasury separation, upgrades, stadium/pitch preview, rookie school, salon, off-books swaps, mentorship, Board & HoF archival, and Dev Mode 2006 flag', () => {
   assert.equal(DYNASTY_MAX_SEASONS, 16);
-  assert.equal(DEV_MODE_PASSCODE, '0000');
+  assert.equal(DEV_MODE_PASSCODE, '2006');
 
   const cfg = makeBlitzTestConfig();
   const franchises = createInitialFranchises(cfg);
@@ -7008,6 +7008,387 @@ test('v1.3.00+ Auction Mode Selector: typed enum, rulebook binding, Freestyle cl
     assert.equal(loaded.freestyleConfig.rtmEnabled, true);
   }
 });
+
+test('v1.3.00+ Real vs Unreal mode: Unreal default, POST_MATCH/IDLE lock, mid-ball queue, rollback, zero canonical writes, provenance, and devModified guardrail', async () => {
+  const {
+    DEFAULT_SIMULATION_MODE,
+    SimulationModeTransitionController,
+    canToggleSimulationMode,
+    getSimulationModeProfile,
+    stampBallLedgerProvenance,
+    stampMatchSummaryProvenance,
+  } = await import('./simulationModeEngine');
+  const {
+    SAVE_SLOTS_STORAGE_KEY,
+    SIMULATION_MODE_STORAGE_KEY,
+    SIMULATION_SLOT_MODES_KEY,
+    getSaveSlotSimulationMode,
+    loadGlobalSimulationMode,
+    updateSaveSlotSimulationMode,
+  } = await import('../utils/saveSlots');
+
+  // 1. Default mode is strictly 'unreal'
+  assert.equal(DEFAULT_SIMULATION_MODE, 'unreal');
+  const unrealProfile = getSimulationModeProfile('unreal');
+  const realProfile = getSimulationModeProfile('real');
+  assert.ok(unrealProfile.boundaryBoostMult > realProfile.boundaryBoostMult);
+  assert.ok(unrealProfile.sssSkinStrength < realProfile.sssSkinStrength);
+  assert.ok(unrealProfile.clothRippleMult < realProfile.clothRippleMult);
+
+  // 2. Strict phase gating
+  assert.equal(canToggleSimulationMode('IDLE'), true);
+  assert.equal(canToggleSimulationMode('POST_MATCH'), true);
+  assert.equal(canToggleSimulationMode('LINEUP'), false);
+  assert.equal(canToggleSimulationMode('TOSS'), false);
+  assert.equal(canToggleSimulationMode('LIVE_OVERS'), false);
+  assert.equal(canToggleSimulationMode('MID_BALL'), false);
+  assert.equal(canToggleSimulationMode('INNINGS_BREAK'), false);
+
+  // 3. Persistence isolation spy: ZERO writes to canonical keys
+  const store = new Map<string, string>();
+  const writtenKeys: string[] = [];
+  const spyStorage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      writtenKeys.push(k);
+      store.set(k, v);
+    },
+  };
+  store.set(SAVE_SLOTS_STORAGE_KEY, JSON.stringify([{ canonical: true, matchHistory: [{ runs: 164 }], oversLog: ['1','4','6'], seasonStats: { nrr: 0.85 }, legacyVault: { titles: 2 } }]));
+  store.set('matchHistory', 'LOCKED');
+  store.set('oversLog', 'LOCKED');
+  store.set('seasonStats', 'LOCKED');
+  store.set('legacyVault', 'LOCKED');
+
+  assert.equal(loadGlobalSimulationMode(spyStorage), 'unreal');
+  updateSaveSlotSimulationMode('real', 2, spyStorage);
+  assert.equal(getSaveSlotSimulationMode(2, spyStorage), 'real');
+  updateSaveSlotSimulationMode('unreal', 2, spyStorage);
+  assert.equal(getSaveSlotSimulationMode(2, spyStorage), 'unreal');
+
+  assert.equal(writtenKeys.includes(SAVE_SLOTS_STORAGE_KEY), false);
+  assert.equal(writtenKeys.includes('matchHistory'), false);
+  assert.equal(writtenKeys.includes('oversLog'), false);
+  assert.equal(writtenKeys.includes('seasonStats'), false);
+  assert.equal(writtenKeys.includes('legacyVault'), false);
+  assert.ok(writtenKeys.every((k) => k === SIMULATION_MODE_STORAGE_KEY || k === SIMULATION_SLOT_MODES_KEY));
+
+  // 4. Atomic checkpoint, mid-ball queue, rollback fail-safe, and devModified guardrail
+  const controller = new SimulationModeTransitionController();
+  const baseCheckpoint = {
+    activeMode: 'unreal' as const,
+    phase: 'MID_BALL' as const,
+    inningsNumber: 1,
+    battingOrderIds: ['p1', 'p2', 'p3'],
+    ballLedgerCount: 14,
+    runs: 29,
+    wickets: 1,
+    pitchWear: 0.24,
+    fatigue: 0.18,
+    regenOvrMap: { p1: 82 },
+    devModeUsed: true,
+    devModified: true,
+  };
+
+  const queued = controller.requestTransition({
+    nextMode: 'real',
+    phase: 'MID_BALL',
+    checkpoint: baseCheckpoint,
+    persistMode: (m) => updateSaveSlotSimulationMode(m, 1, spyStorage),
+  });
+  assert.equal(queued.status, 'QUEUED_FOR_BALL_COMPLETE');
+  assert.equal(controller.getQueuedMode(), 'real');
+  const flushed = controller.onBallComplete();
+  assert.equal(flushed.hadQueuedRequest, true);
+  assert.equal(flushed.queuedMode, 'real');
+  assert.equal(flushed.deferredUntilPostMatch, true);
+  assert.equal(controller.getQueuedMode(), null);
+
+  const locked = controller.requestTransition({
+    nextMode: 'real',
+    phase: 'INNINGS_BREAK',
+    checkpoint: { ...baseCheckpoint, phase: 'INNINGS_BREAK' },
+    persistMode: (m) => updateSaveSlotSimulationMode(m, 1, spyStorage),
+  });
+  assert.equal(locked.status, 'LOCKED_PHASE');
+
+  // Simulated shader/pipeline failure triggers atomic rollback preserving devModified
+  let rolledBackTo: string | null = null;
+  const failed = controller.requestTransition({
+    nextMode: 'real',
+    phase: 'POST_MATCH',
+    checkpoint: { ...baseCheckpoint, phase: 'POST_MATCH' },
+    persistMode: (m) => updateSaveSlotSimulationMode(m, 1, spyStorage),
+    applyPipelineProfile: () => {
+      throw new Error('Shader memory limit exceeded');
+    },
+    onRollback: (cp) => {
+      rolledBackTo = cp.activeMode;
+      assert.equal(cp.devModeUsed, true);
+      assert.equal(cp.devModified, true);
+    },
+  });
+  assert.equal(failed.status, 'ROLLED_BACK');
+  assert.equal(failed.activeMode, 'unreal');
+  assert.equal(rolledBackTo, 'unreal');
+  assert.ok(controller.getRollbackLogs().length >= 1);
+
+  // Successful Real -> Unreal -> Real cycle preserves dev flags & exact provenance
+  const committed = controller.requestTransition({
+    nextMode: 'real',
+    phase: 'POST_MATCH',
+    checkpoint: { ...baseCheckpoint, phase: 'POST_MATCH' },
+    persistMode: (m) => updateSaveSlotSimulationMode(m, 1, spyStorage),
+  });
+  assert.equal(committed.status, 'COMMITTED');
+  assert.equal(committed.activeMode, 'real');
+  assert.equal(committed.checkpoint.devModeUsed, true);
+  assert.equal(committed.checkpoint.devModified, true);
+
+  // 5. Immutable simulationModeAtEvent provenance on balls & match summary
+  const balls = stampBallLedgerProvenance(
+    [
+      {
+        innings: 1,
+        overNumber: 1,
+        ballInOver: 1,
+        runs: 4,
+        isWicket: false,
+        isBoundaryFour: true,
+        isBoundarySix: false,
+        isExtra: false,
+        commentary: 'Crisp cover drive',
+        batterName: 'Batter A',
+        bowlerName: 'Bowler B',
+      },
+    ],
+    'real',
+  );
+  assert.equal(balls[0].simulationModeAtEvent, 'real');
+  // Re-stamping after switching mode MUST NOT overwrite immutable provenance
+  const restamped = stampBallLedgerProvenance(balls, 'unreal');
+  assert.equal(restamped[0].simulationModeAtEvent, 'real');
+
+  const summary = stampMatchSummaryProvenance(
+    {
+      id: 'fx_prov',
+      stage: 'LEAGUE',
+      label: 'M1',
+      homeFranchiseId: 'a',
+      awayFranchiseId: 'b',
+      completed: true,
+      winnerId: 'a',
+      resultSummary: 'A won',
+      innings1: null,
+      innings2: null,
+    },
+    'unreal',
+  );
+  assert.equal(summary.simulationModeAtEvent, 'unreal');
+  assert.equal(stampMatchSummaryProvenance(summary, 'real').simulationModeAtEvent, 'unreal');
+});
+
+test('v1.3.00+ PVP 2–4P Mode: isolated storage, 4-corner auction, high WK ratio, text sim, trades, Year 3 Mega Auction, 6-year cycle & dev code 2006', async () => {
+  const {
+    PVP_STORAGE_KEY,
+    PVP_MAX_YEARS,
+    advanceFromPvpSeasonSummary,
+    buildPvpBalancedDeck,
+    canTeamBidOnActiveLot,
+    computePvpAwards,
+    confirmMegaRetentions,
+    createDefaultTeamDrafts,
+    createInitialPvpState,
+    executePvpTrade,
+    getCornersForPlayerCount,
+    getLockedPvpPurseCr,
+    getRecallBasePriceCr,
+    loadPvpState,
+    lockTeamLineup,
+    autoFillTeamLineup,
+    placePvpBid,
+    resolvePvpToss,
+    savePvpState,
+    settlePvpLot,
+    simulateFullPvpFixture,
+    startPvpAuctionFromLobby,
+    startPvpFixture,
+  } = await import('./pvpEngine');
+  const { SAVE_SLOTS_STORAGE_KEY } = await import('../utils/saveSlots');
+
+  assert.equal(DEV_MODE_PASSCODE, '2006');
+  assert.equal(PVP_MAX_YEARS, 6);
+
+  // Dynamic locked starting purse scaling (2P: 25, 3P: 50, 4P: 70)
+  assert.equal(getLockedPvpPurseCr(2), 25);
+  assert.equal(getLockedPvpPurseCr(3), 50);
+  assert.equal(getLockedPvpPurseCr(4), 70);
+  assert.equal(createInitialPvpState({ playerCount: 2, purseCapCr: 99 }).hostConfig.purseCapCr, 25);
+  assert.equal(createInitialPvpState({ playerCount: 3, purseCapCr: 99 }).hostConfig.purseCapCr, 50);
+  assert.equal(createInitialPvpState({ playerCount: 4, purseCapCr: 99 }).hostConfig.purseCapCr, 70);
+
+  // Confirm no "Spin Trap" default tagline remains
+  const defaultDrafts = createDefaultTeamDrafts(4);
+  assert.equal(defaultDrafts.some((d) => /spin trap/i.test(d.tagline)), false);
+
+  // Corner geometry for 2P / 3P / 4P
+  assert.deepEqual(getCornersForPlayerCount(2), ['BL', 'TR']);
+  assert.deepEqual(getCornersForPlayerCount(3), ['BL', 'TR', 'TL']);
+  assert.deepEqual(getCornersForPlayerCount(4), ['TL', 'TR', 'BL', 'BR']);
+
+  // Scaled Pool Size (N * squadSize + 6) + 75% Indian Balanced Shuffle Deck
+  const deck2p = buildPvpBalancedDeck(2, 12);
+  assert.equal(deck2p.deck.length, 30);
+  assert.ok(deck2p.indianRatio >= 0.72 && deck2p.indianRatio <= 0.78, `Expected ~75% IND for 2P, got ${deck2p.indianRatio}`);
+  assert.ok(deck2p.wkCount >= 4, `Expected >=4 WKs for 2P deck, got ${deck2p.wkCount}`);
+
+  const { deck, wkCount, wkRatio, indianRatio } = buildPvpBalancedDeck(4, 12);
+  assert.equal(deck.length, 54);
+  assert.ok(indianRatio >= 0.72 && indianRatio <= 0.78, `Expected ~75% IND for 4P, got ${indianRatio}`);
+  assert.ok(wkCount >= 8, `Expected >=8 WKs for 4 teams, got ${wkCount}`);
+  assert.ok(wkRatio >= 0.14);
+
+  // Storage isolation check
+  const store = new Map<string, string>();
+  const writtenKeys: string[] = [];
+  const spyStorage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      writtenKeys.push(k);
+      store.set(k, v);
+    },
+  };
+  store.set(SAVE_SLOTS_STORAGE_KEY, 'CANONICAL_LOCKED');
+
+  let state = createInitialPvpState({ playerCount: 4, groupMatchesPerTeam: 1, purseCapCr: 80, squadSize: 11, oversPerInnings: 5 });
+  assert.equal(state.hostConfig.purseCapCr, 70);
+  savePvpState(state, spyStorage);
+  assert.equal(writtenKeys.includes(SAVE_SLOTS_STORAGE_KEY), false);
+  assert.ok(writtenKeys.every((k) => k === PVP_STORAGE_KEY));
+  assert.equal(loadPvpState(spyStorage)?.hostConfig.playerCount, 4);
+
+  // Verify Unsold List logging & mandatory 50%-discounted Unsold Recall loop (never exits early!)
+  let recallState = startPvpAuctionFromLobby(state, defaultDrafts);
+  const firstLot = recallState.auction.activePlayer!;
+  const expectedRecallPrice = getRecallBasePriceCr(firstLot);
+  const deckLen = recallState.auction.deck.length;
+  for (let i = 0; i < deckLen - 1; i++) {
+    recallState = settlePvpLot(recallState);
+  }
+  assert.equal(recallState.phase, 'AUCTION');
+  assert.equal(recallState.auction.unsoldPool.length, deckLen - 1);
+  // Settle last player unsold -> must enter Recall Round at 50% base price instead of completing early!
+  recallState = settlePvpLot(recallState);
+  assert.equal(recallState.phase, 'AUCTION');
+  assert.equal(recallState.auction.isRecallRound, true);
+  assert.equal(recallState.auction.currentBidCr, expectedRecallPrice);
+
+  // Start 4-corner auction & verify bidding, SQUAD FULL lock, and mandatory completion
+  state = startPvpAuctionFromLobby(state, defaultDrafts);
+  assert.equal(state.phase, 'AUCTION');
+  assert.equal(canTeamBidOnActiveLot(state, state.teams[0].id).allowed, true);
+  state = placePvpBid(state, state.teams[0].id);
+  assert.equal(state.auction.highestBidderTeamId, state.teams[0].id);
+  assert.equal(canTeamBidOnActiveLot(state, state.teams[0].id).allowed, false);
+  state = settlePvpLot(state);
+  assert.equal(state.teams[0].squad.length, 1);
+
+  // Bid teams cleanly until ALL teams reach squadSize (11/11) and verify SQUAD FULL lock
+  let safety = 0;
+  let sawSquadFullLock = false;
+  while (state.phase === 'AUCTION' && safety < 250) {
+    const bidder = state.teams.find((t) => canTeamBidOnActiveLot(state, t.id).allowed);
+    if (bidder) {
+      state = placePvpBid(state, bidder.id);
+    }
+    state = settlePvpLot(state);
+    if (state.phase === 'AUCTION') {
+      const fullTeam = state.teams.find((t) => t.squad.length >= state.hostConfig.squadSize);
+      if (fullTeam) {
+        const lockCheck = canTeamBidOnActiveLot(state, fullTeam.id);
+        assert.equal(lockCheck.allowed, false);
+        assert.equal(lockCheck.reason, 'SQUAD FULL');
+        sawSquadFullLock = true;
+      }
+    }
+    safety++;
+  }
+  assert.equal(sawSquadFullLock, true, 'Expected at least one team to hit SQUAD FULL lock before auction ended');
+  assert.equal(state.phase, 'LINEUP_SETUP');
+  assert.ok(state.teams.every((t) => t.squad.length === state.hostConfig.squadSize));
+
+  // Sequential lock Team 1 -> Team 4 routes to HUB (never auto-launching match)
+  for (const t of state.teams) {
+    const auto = autoFillTeamLineup(t, 5);
+    state = lockTeamLineup(state, t.id, auto.playingXIIds, auto.bowlingOrderIds);
+  }
+  assert.equal(state.phase, 'HUB');
+
+  // Play fixtures manually from HUB -> TOSS -> MATCHES -> returns to HUB -> Trade Window -> Playoffs -> Year 3 Mega Auction -> Year 6
+  let yearGuard = 0;
+  let sawPostMatchHub = false;
+  let rngTick = 0;
+  const detRng = () => {
+    const seq = [0.02, 0.11, 0.24, 0.42, 0.65, 0.89, 0.15, 0.72, 0.94, 0.31];
+    return seq[rngTick++ % seq.length];
+  };
+  while (state.phase !== 'COMPLETE' && yearGuard < 180) {
+    if (state.phase === 'LINEUP_SETUP') {
+      const team = state.teams[state.setupTeamIndex];
+      const auto = autoFillTeamLineup(team, 5);
+      state = lockTeamLineup(state, team.id, auto.playingXIIds, auto.bowlingOrderIds);
+    } else if (state.phase === 'HUB') {
+      const fixId = state.activeFixtureId ?? state.fixtures.find((f) => f.year === state.year && f.status !== 'COMPLETED')?.id;
+      if (!fixId) break;
+      state = startPvpFixture(state, fixId);
+      assert.equal(state.phase, 'TOSS');
+    } else if (state.phase === 'TOSS') {
+      state = resolvePvpToss(state, state.teams[0].id, 'BAT');
+    } else if (state.phase === 'TRADE_WINDOW') {
+      const pA = state.teams[0].squad[0];
+      const pB = state.teams[1].squad[0];
+      if (pA && pB) {
+        const beforeTrades = state.trades.length;
+        state = executePvpTrade(state, state.teams[0].id, state.teams[1].id, pA.id, pB.id, 0);
+        assert.equal(state.trades.length, beforeTrades + 1);
+      }
+      state = { ...state, phase: 'HUB' };
+    } else if (state.phase === 'MATCHES') {
+      const fixId = state.activeFixtureId ?? state.fixtures.find((f) => f.year === state.year && f.status !== 'COMPLETED')?.id;
+      if (!fixId) break;
+      state = simulateFullPvpFixture(state, fixId, detRng);
+      if (state.phase === 'HUB') sawPostMatchHub = true;
+    } else if (state.phase === 'SEASON_SUMMARY') {
+      state = advanceFromPvpSeasonSummary(state);
+    } else if (state.phase === 'MEGA_RETENTION') {
+      const ret: Record<string, string[]> = {};
+      for (const t of state.teams) ret[t.id] = t.squad.slice(0, 2).map((p) => p.id);
+      state = confirmMegaRetentions(state, ret);
+      assert.equal(state.year3MegaCompleted, true);
+      assert.equal(state.auction.isMegaAuction, true);
+      // Bid Year 4 Mega Auction to mandatory full-squad completion
+      let ms = 0;
+      while (state.phase === 'AUCTION' && ms < 250) {
+        const bidder = state.teams.find((t) => canTeamBidOnActiveLot(state, t.id).allowed);
+        if (bidder) state = placePvpBid(state, bidder.id);
+        state = settlePvpLot(state);
+        ms++;
+      }
+    }
+    yearGuard++;
+  }
+  assert.equal(sawPostMatchHub, true);
+  assert.equal(state.year3MegaCompleted, true);
+  assert.equal(state.phase, 'COMPLETE');
+  assert.equal(state.championHistory.length, 6);
+
+  const awards = computePvpAwards(state);
+  assert.ok(awards.orangeCap.length > 0 && awards.orangeCap[0].runs > 0);
+  assert.ok(awards.purpleCap.length > 0);
+  assert.ok(awards.mvp.length > 0 && awards.mvp[0].mvpPoints > 0);
+  assert.equal(awards.squadLeaders.length, 4);
+});
+
 
 
 

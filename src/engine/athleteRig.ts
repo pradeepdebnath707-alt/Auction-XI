@@ -607,6 +607,9 @@ export interface CanvasAthleteRenderOpts {
   clothEnergy?: number; // 0.35..1.35 fabric ripple stiffness-damped energy
   shoulderTension?: number; // 0..1 subtle trapezius lift during raised arms
   windKmh?: number; // coupled crosswind velocity for directional cloth sway
+  /** Optional Real vs Unreal shading multipliers (default 1.0) */
+  sssStrength?: number;
+  clothAmplitudeMult?: number;
 }
 
 function drawCanvasJerseyPatternAndFinish(
@@ -1066,13 +1069,15 @@ export function drawCricketAthleteOnCanvas(
   const tensionLift = shoulderTension * 4.5;
   const shoulderWBreath = shoulderW * (1 + breathCycle * 0.022 + shoulderTension * 0.032);
   // Multi-node jersey cloth displacement (damped spring ripple + wind force)
+  const clothAmp = Math.max(0, Math.min(1.5, opts.clothAmplitudeMult ?? 1));
   const clothPhase = (opts.windPhase ?? 0) * 1.45 + profile.hash * 0.01;
   const clothHemSway =
-    (isSprint ? -strideSin * 5.2 : windSway * 2.8) +
-    windForce * 5.5 * clothEnergy +
-    (isSliding ? -diveDir * 6.5 : 0);
-  const clothRippleMid = Math.sin(clothPhase * 2.1) * 2.8 * clothEnergy;
-  const clothRippleHem = Math.sin(clothPhase * 2.8 - 1.1) * 4.2 * clothEnergy;
+    ((isSprint ? -strideSin * 5.2 : windSway * 2.8) +
+      windForce * 5.5 * clothEnergy +
+      (isSliding ? -diveDir * 6.5 : 0)) *
+    clothAmp;
+  const clothRippleMid = Math.sin(clothPhase * 2.1) * 2.8 * clothEnergy * clothAmp;
+  const clothRippleHem = Math.sin(clothPhase * 2.8 - 1.1) * 4.2 * clothEnergy * clothAmp;
   const shoulderY = -222 + bodyDrop * 0.9 - breathLift - tensionLift;
   const headY = -268 + bodyDrop * 0.85 - breathLift * 0.8 - tensionLift * 0.45;
   const kneeY = -64 + bodyDrop * 0.45;
@@ -1777,7 +1782,8 @@ export function drawCricketAthleteOnCanvas(
         headY + 4,
         build.headHalfW * 0.9,
       );
-      sssGrad.addColorStop(0, 'rgba(220, 108, 92, 0.19)');
+      const sssAlpha = 0.19 * Math.max(0, Math.min(1.2, opts.sssStrength ?? 1));
+      sssGrad.addColorStop(0, `rgba(220, 108, 92, ${sssAlpha.toFixed(3)})`);
       sssGrad.addColorStop(1, 'rgba(220, 108, 92, 0)');
       ctx.fillStyle = sssGrad;
       ctx.fill();

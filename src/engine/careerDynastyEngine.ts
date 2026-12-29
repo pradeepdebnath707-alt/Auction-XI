@@ -43,7 +43,7 @@ export const DYNASTY_MAX_RETENTIONS = 6;
 export const DYNASTY_TARGET_SQUAD_MIN = 16;
 export const DYNASTY_TARGET_SQUAD_MAX = 17;
 export const STYLING_SALON_COST_CR = 1.25;
-export const DEV_MODE_PASSCODE = '0000';
+export const DEV_MODE_PASSCODE = '2006';
 export const DEV_UNLIMITED_TREASURY_CR = 9999;
 export const DEV_UNLIMITED_PURSE_CR = 999;
 

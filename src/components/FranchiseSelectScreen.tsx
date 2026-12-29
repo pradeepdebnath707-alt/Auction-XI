@@ -438,16 +438,19 @@ export const FranchiseSelectScreen: React.FC<FranchiseSelectScreenProps> = ({
       <main
         aria-label="Career Dynasty Fictional Franchise Builder"
         data-career-franchise-picker="true"
-        className="relative flex min-h-[100dvh] w-full flex-col overflow-y-auto bg-[#0B0B0D] text-[#F8F6F0]"
+        className="relative flex h-[100dvh] w-full flex-col overflow-hidden bg-[#0B0B0D] text-[#F8F6F0] safe-area-pt"
       >
-        <TopHudBar
-          roomBadge="CAREER DYNASTY · FICTIONAL FRANCHISE"
-          franchiseShortCode={previewClub.shortCode}
-          franchiseAccentHex={previewClub.primaryHex}
-          purseRemainingCr={modeSpec.startingPurseCr}
-        />
+        <div className="shrink-0">
+          <TopHudBar
+            roomBadge="CAREER DYNASTY · FICTIONAL FRANCHISE"
+            franchiseShortCode={previewClub.shortCode}
+            franchiseAccentHex={previewClub.primaryHex}
+            purseRemainingCr={modeSpec.startingPurseCr}
+          />
+        </div>
 
-        <div className="mx-auto flex w-full max-w-lg flex-1 flex-col justify-center gap-4 px-4 py-5">
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain [-webkit-overflow-scrolling:touch] neu-scroll px-4 py-4">
+          <div className="mx-auto flex w-full max-w-lg flex-col gap-4 pb-6">
           <div className="flex items-center gap-2.5">
             <button
               type="button"
@@ -552,44 +555,75 @@ export const FranchiseSelectScreen: React.FC<FranchiseSelectScreenProps> = ({
               </select>
             </div>
 
-            {/* Action Buttons */}
-            <div className="grid grid-cols-2 gap-2.5 pt-1">
-              <button
-                type="button"
-                data-randomize-fictional-club="true"
-                onClick={() => {
-                  soundEngine.playCardSlide();
-                  const rnd = generateRandomFictionalFranchise();
-                  const [city, ...rest] = rnd.name.split(' ');
-                  setFictionalCity(city);
-                  setFictionalSuffix(rest.join(' ') || FICTIONAL_TEAM_SUFFIXES[0]);
-                  setFictionalColorIdx(Math.floor(Math.random() * FICTIONAL_COLORS.length));
-                }}
-                className="min-h-[48px] rounded-xl border border-[#2B2B33] bg-[#1E1E24] px-3 text-xs font-extrabold text-[#F8F6F0] hover:border-[#F5B041]/60"
-              >
-                Randomize Club
-              </button>
-              <button
-                type="button"
-                data-launch-career-dynasty="true"
-                onClick={() => {
-                  soundEngine.playScreenSlide();
-                  onConfirmAndEnterAuction(
-                    previewClub,
-                    activeEras,
-                    selectedEraPresetId,
-                    selectedYears,
-                    normalizeActiveRules(activeRules, pendingConfig.mode),
-                    null,
-                  );
-                }}
-                className="min-h-[48px] gold-metallic-btn neu-press rounded-xl px-4 text-xs sm:text-sm font-extrabold text-[#0B0B0D]"
-              >
-                Launch Dynasty
-              </button>
+            {/* Quick Color Swatch Picker */}
+            <div className="space-y-1.5">
+              <label className="text-[11px] font-bold uppercase tracking-wider text-[#F5B041]">
+                Club Colors
+              </label>
+              <div className="flex flex-wrap gap-2">
+                {FICTIONAL_COLORS.map((pal, idx) => (
+                  <button
+                    key={`${pal.primary}_${pal.secondary}`}
+                    type="button"
+                    aria-label={`Color palette ${idx + 1}`}
+                    onClick={() => {
+                      soundEngine.playButtonTouch();
+                      setFictionalColorIdx(idx);
+                    }}
+                    className={`h-10 w-10 rounded-xl border-2 transition ${
+                      fictionalColorIdx % FICTIONAL_COLORS.length === idx
+                        ? 'border-[#F5B041] scale-105'
+                        : 'border-white/15 opacity-80 hover:opacity-100'
+                    }`}
+                    style={{
+                      background: `linear-gradient(135deg, ${pal.primary} 55%, ${pal.secondary} 100%)`,
+                    }}
+                  />
+                ))}
+              </div>
             </div>
           </section>
+          </div>
         </div>
+
+        {/* Sticky Bottom Action Bar — always reachable on 360px+ mobile */}
+        <footer className="sticky bottom-0 z-20 shrink-0 border-t border-[#2B2B33] bg-[#0B0B0D]/95 backdrop-blur-md px-3 py-2.5 safe-area-pb">
+          <div className="mx-auto flex w-full max-w-lg items-center gap-2">
+            <button
+              type="button"
+              data-randomize-fictional-club="true"
+              onClick={() => {
+                soundEngine.playCardSlide();
+                const rnd = generateRandomFictionalFranchise();
+                const [city, ...rest] = rnd.name.split(' ');
+                setFictionalCity(city);
+                setFictionalSuffix(rest.join(' ') || FICTIONAL_TEAM_SUFFIXES[0]);
+                setFictionalColorIdx(Math.floor(Math.random() * FICTIONAL_COLORS.length));
+              }}
+              className="min-h-[46px] flex-1 rounded-xl border border-[#2B2B33] bg-[#1E1E24] px-3 text-xs font-extrabold text-[#F8F6F0] hover:border-[#F5B041]/60 whitespace-nowrap"
+            >
+              Change / Replace
+            </button>
+            <button
+              type="button"
+              data-launch-career-dynasty="true"
+              onClick={() => {
+                soundEngine.playScreenSlide();
+                onConfirmAndEnterAuction(
+                  previewClub,
+                  activeEras,
+                  selectedEraPresetId,
+                  selectedYears,
+                  normalizeActiveRules(activeRules, pendingConfig.mode),
+                  null,
+                );
+              }}
+              className="min-h-[46px] flex-[1.35] gold-metallic-btn neu-press rounded-xl px-4 text-xs sm:text-sm font-extrabold text-[#0B0B0D] whitespace-nowrap"
+            >
+              Confirm &amp; Launch
+            </button>
+          </div>
+        </footer>
       </main>
     );
   }
@@ -1060,11 +1094,11 @@ export const FranchiseSelectScreen: React.FC<FranchiseSelectScreenProps> = ({
         </button>
       </section>
 
-      {/* Bottom Rail: Quick 15-Club Strip + Confirm + Enter Auction CTAs */}
-      <footer className="relative z-20 shrink-0 px-3 sm:px-6 pb-2 [@media(max-height:500px)]:pb-1.5 pt-1.5 border-t border-blue-400/15 bg-[#070B18]/90">
-        <div className="mx-auto max-w-[1280px] flex flex-nowrap items-center justify-between gap-2">
+      {/* Sticky Bottom Rail: Quick 15-Club Strip + Confirm/Change + Enter Auction CTAs */}
+      <footer className="sticky bottom-0 z-20 shrink-0 px-3 sm:px-6 pb-2.5 safe-area-pb [@media(max-height:500px)]:pb-1.5 pt-2 border-t border-blue-400/15 bg-[#070B18]/95 backdrop-blur-md">
+        <div className="mx-auto max-w-[1280px] flex flex-wrap sm:flex-nowrap items-center justify-between gap-2">
           {/* Quick 15-Franchise Selector Dots */}
-          <div className="flex items-center gap-1 overflow-x-auto neu-scroll flex-nowrap min-w-0 flex-1 py-0.5">
+          <div className="flex items-center gap-1 overflow-x-auto neu-scroll flex-nowrap min-w-0 w-full sm:w-auto sm:flex-1 py-0.5 [-webkit-overflow-scrolling:touch]">
             {activeClubs.map((club, idx) => {
               const isSelected = selectedFranchiseId === club.id;
               const isConfirmed = confirmedFranchiseId === club.id;
@@ -1073,7 +1107,7 @@ export const FranchiseSelectScreen: React.FC<FranchiseSelectScreenProps> = ({
                   key={club.id}
                   type="button"
                   onClick={() => handleCardClick(club, idx)}
-                  className={`rounded-lg border px-1.5 sm:px-2 py-1 text-[9.5px] sm:text-[10px] font-extrabold uppercase whitespace-nowrap shrink-0 transition ${
+                  className={`rounded-lg border px-2 py-1.5 min-h-[34px] text-[10px] font-extrabold uppercase whitespace-nowrap shrink-0 transition ${
                     isConfirmed
                       ? 'border-emerald-400 bg-emerald-500/25 text-emerald-100'
                       : isSelected
@@ -1091,20 +1125,32 @@ export const FranchiseSelectScreen: React.FC<FranchiseSelectScreenProps> = ({
               type="button"
               data-create-team-chip="true"
               onClick={handleOpenCreateTeam}
-              className="rounded-lg border border-dashed border-[#D4AF37]/75 bg-[#0B1F3A]/75 px-2 py-1 text-[9.5px] sm:text-[10px] font-extrabold uppercase text-[#FBE497] hover:border-[#F5D26A] hover:bg-[#2F5D3A]/60 whitespace-nowrap shrink-0 transition"
+              className="rounded-lg border border-dashed border-[#D4AF37]/75 bg-[#0B1F3A]/75 px-2 py-1.5 min-h-[34px] text-[10px] font-extrabold uppercase text-[#FBE497] hover:border-[#F5D26A] hover:bg-[#2F5D3A]/60 whitespace-nowrap shrink-0 transition"
             >
               + CREATE YOUR TEAM
             </button>
           </div>
 
-          {/* 2-Step Confirmation Action Bar */}
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {/* 2-Step Confirmation Action Bar — always full-width reachable on 360px mobile */}
+          <div className="flex items-center gap-1.5 sm:gap-2 w-full sm:w-auto shrink-0">
+            {confirmedClub && (
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playButtonTouch();
+                  setConfirmedFranchiseId(null);
+                }}
+                className="neu-press inline-flex min-h-[44px] sm:min-h-[40px] items-center justify-center rounded-xl border border-white/20 bg-white/5 px-3 text-[11px] font-bold uppercase text-slate-200 hover:border-white/40 whitespace-nowrap"
+              >
+                Change
+              </button>
+            )}
             <button
               type="button"
               disabled={!selectedClub || Boolean(confirmedClub)}
               onClick={handleConfirmFranchise}
               data-confirm-franchise="true"
-              className={`neu-press inline-flex min-h-[34px] sm:min-h-[38px] items-center gap-1.5 rounded-xl border px-3 sm:px-4 py-1 text-[10.5px] sm:text-xs font-extrabold uppercase tracking-wider whitespace-nowrap transition ${
+              className={`neu-press flex-1 sm:flex-none inline-flex min-h-[44px] sm:min-h-[40px] items-center justify-center gap-1.5 rounded-xl border px-3 sm:px-4 py-1 text-[11px] sm:text-xs font-extrabold uppercase tracking-wider whitespace-nowrap transition ${
                 confirmedClub
                   ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200 cursor-default'
                   : selectedClub
@@ -1118,7 +1164,7 @@ export const FranchiseSelectScreen: React.FC<FranchiseSelectScreenProps> = ({
                   ? `CONFIRMED ${DISPLAY_BADGE_CODE[confirmedClub.shortCode] ?? confirmedClub.shortCode}`
                   : selectedClub
                     ? `CONFIRM ${DISPLAY_BADGE_CODE[selectedClub.shortCode] ?? selectedClub.shortCode}`
-                    : 'CONFIRM FRANCHISE'}
+                    : 'CONFIRM CLUB'}
               </span>
             </button>
 
@@ -1127,7 +1173,7 @@ export const FranchiseSelectScreen: React.FC<FranchiseSelectScreenProps> = ({
               disabled={!confirmedClub}
               onClick={handleEnterAuction}
               data-enter-auction="true"
-              className={`neu-press inline-flex min-h-[34px] sm:min-h-[38px] items-center gap-1.5 rounded-xl px-3.5 sm:px-5 py-1 font-display text-xs sm:text-base font-extrabold uppercase tracking-wider whitespace-nowrap transition ${
+              className={`neu-press flex-1 sm:flex-none inline-flex min-h-[44px] sm:min-h-[40px] items-center justify-center gap-1.5 rounded-xl px-3.5 sm:px-5 py-1 font-display text-xs sm:text-base font-extrabold uppercase tracking-wider whitespace-nowrap transition ${
                 confirmedClub
                   ? 'gold-metallic-btn shadow-[0_0_24px_rgba(245,184,46,0.45)] cursor-pointer'
                   : 'border border-white/15 bg-slate-800/70 text-slate-500 cursor-not-allowed opacity-50'

@@ -38,6 +38,7 @@ import { CricketAthleteRig } from './CricketAthleteRig';
 import { DynastyTradeWindowPanel } from './DynastyTradeWindowPanel';
 import { BottomNavDock, DockTabId, TopHudBar } from './GameHudChrome';
 import { CapBadgeSvg, getDisplayRoleTag } from './StadiumIcons';
+import { SimulationMatchPhase, SimulationMode } from '../engine/types';
 
 interface TournamentHubScreenProps {
   config: RoomConfig;
@@ -58,6 +59,8 @@ interface TournamentHubScreenProps {
   onUpdateDynasty?: (nextDynasty: CareerDynastyState, nextFranchises?: Franchise[]) => void;
   onOpenJerseyStudio?: () => void;
   onUpdateCaptaincy?: (captainId: string, viceCaptainId: string | null) => void;
+  simulationMode?: SimulationMode;
+  onToggleSimulationMode?: (nextMode: SimulationMode, phase: SimulationMatchPhase) => void;
 }
 
 type AwardsSubTab = 'ORANGE_CAP' | 'PURPLE_CAP' | 'SQUAD_MVP';
@@ -81,11 +84,15 @@ export const TournamentHubScreen: React.FC<TournamentHubScreenProps> = ({
   onUpdateDynasty,
   onOpenJerseyStudio,
   onUpdateCaptaincy,
+  simulationMode = 'unreal',
+  onToggleSimulationMode,
 }) => {
   const mode = resolveModeSpec(config);
   const [dockTab, setDockTab] = useState<DockTabId>('STANDINGS');
   const [awardsTab, setAwardsTab] = useState<AwardsSubTab>('ORANGE_CAP');
-  const [selectedSquadTeamId, setSelectedSquadTeamId] = useState<string>('ALL');
+  const [selectedSquadTeamId, setSelectedSquadTeamId] = useState<string>(() =>
+    onOpenDynastyHub ? userFranchiseId : 'ALL',
+  );
   const [expandedFranchiseId, setExpandedFranchiseId] = useState<string | null>(
     null,
   );
@@ -130,6 +137,19 @@ export const TournamentHubScreen: React.FC<TournamentHubScreenProps> = ({
     const rest = fixtures.filter((f) => f.id !== nextActiveFixtureId);
     return active ? [active, ...rest] : rest;
   }, [fixtures, nextActiveFixtureId]);
+
+  const playerMetaById = useMemo(() => {
+    const map = new Map<string, { ovr: number; specialAttr: string }>();
+    for (const f of franchises) {
+      for (const s of f.squad) {
+        map.set(s.player.id, {
+          ovr: s.player.ovr ?? 70,
+          specialAttr: s.player.abilities?.[0] ?? '',
+        });
+      }
+    }
+    return map;
+  }, [franchises]);
 
   const teamPlayers =
     selectedSquadTeamId === 'ALL'
@@ -1426,6 +1446,7 @@ export const TournamentHubScreen: React.FC<TournamentHubScreenProps> = ({
                     <th className="py-2 pr-3">Player</th>
                     <th className="py-2 pr-3">Team</th>
                     <th className="py-2 pr-3">Role</th>
+                    <th className="py-2 px-2 text-right">OVR</th>
                     <th className="py-2 px-2 text-right">M</th>
                     <th className="py-2 px-2 text-right">Runs</th>
                     <th className="py-2 px-2 text-right">Wkts</th>
@@ -1439,6 +1460,7 @@ export const TournamentHubScreen: React.FC<TournamentHubScreenProps> = ({
                     .slice(0, selectedSquadTeamId === 'ALL' ? 25 : 40)
                     .map((p, idx) => {
                       const tag = getDisplayRoleTag(p.role);
+                      const meta = playerMetaById.get(p.playerId);
                       return (
                         <tr
                           key={p.playerId}
@@ -1448,8 +1470,15 @@ export const TournamentHubScreen: React.FC<TournamentHubScreenProps> = ({
                             {idx + 1}
                           </td>
                           <td className="py-2.5 pr-3 font-bold text-white">
-                            {p.playerName}
-                            {p.isOverseas ? ' (OVS)' : ''}
+                            <div>
+                              {p.playerName}
+                              {p.isOverseas ? ' (OVS)' : ''}
+                            </div>
+                            {meta?.specialAttr && (
+                              <div className="text-[10px] font-semibold text-[#F5B041]">
+                                ★ {meta.specialAttr}
+                              </div>
+                            )}
                           </td>
                           <td className="py-2.5 pr-3 text-xs font-semibold text-slate-300">
                             {p.franchiseShortCode}
@@ -1460,6 +1489,9 @@ export const TournamentHubScreen: React.FC<TournamentHubScreenProps> = ({
                             >
                               {tag.label}
                             </span>
+                          </td>
+                          <td className="py-2.5 px-2 text-right font-mono-num font-extrabold text-[#F5B041]">
+                            {meta?.ovr ?? '—'}
                           </td>
                           <td className="py-2.5 px-2 text-right font-mono-num">
                             {p.matches}

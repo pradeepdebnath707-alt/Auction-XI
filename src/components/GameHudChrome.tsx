@@ -408,6 +408,8 @@ export const ArcadeSettingsModal: React.FC<ArcadeSettingsModalProps> = ({
   const [confirmWipe, setConfirmWipe] = useState(false);
   const [devCodeInput, setDevCodeInput] = useState('');
   const [devCodeMsg, setDevCodeMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [pendingSimMode, setPendingSimMode] = useState<'real' | 'unreal' | null>(null);
+  const [simToast, setSimToast] = useState<string | null>(null);
   const [audioSettings, setAudioSettings] = useState<AudioSettings>(() =>
     soundEngine.getSettings(),
   );
@@ -418,7 +420,13 @@ export const ArcadeSettingsModal: React.FC<ArcadeSettingsModalProps> = ({
     devModeEnabled,
     unlockDevMode,
     toggleDevMode,
+    simulationMode = 'unreal',
+    simulationPhase = 'IDLE',
+    onToggleSimulationMode,
   } = useSaveSystem();
+
+  const simToggleUnlocked =
+    simulationPhase === 'IDLE' || simulationPhase === 'POST_MATCH';
 
   useEffect(() => {
     return soundEngine.subscribe((next) => {
@@ -691,7 +699,7 @@ export const ArcadeSettingsModal: React.FC<ArcadeSettingsModalProps> = ({
                   <div className="flex items-center gap-2 min-w-0">
                     <KeyRound className="h-4 w-4 text-[#F5B041] shrink-0" />
                     <span className="text-xs font-bold text-[#F8F6F0] truncate">
-                      Developer Tools (Code: 0000)
+                      Developer Tools (Code: 2006)
                     </span>
                   </div>
                   {devModeUnlocked && (
@@ -785,24 +793,153 @@ export const ArcadeSettingsModal: React.FC<ArcadeSettingsModalProps> = ({
                   </p>
                 )}
               </div>
+              {/* Real vs. Unreal Global Simulation Mode Toggle (strictly below Developer Tools) */}
+              <div
+                data-settings-sim-mode="true"
+                className="neu-inset border-[#38BDF8]/30 p-3.5 space-y-2.5"
+              >
+                <div className="flex items-center justify-between gap-2 min-w-0">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-xs font-bold text-[#F8F6F0]">
+                        Real vs. Unreal Mode
+                      </span>
+                      {!simToggleUnlocked && (
+                        <span className="text-[10px] font-bold uppercase text-[#F5B041]">
+                          Locked
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-0.5 text-[10.5px] leading-snug text-[#A3A097]">
+                      {simulationMode === 'real'
+                        ? 'ON (Real): Full animated playable match view & celebrations.'
+                        : 'OFF (Unreal · Default): Classic pitch markers & text-only sim.'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={simulationMode === 'real'}
+                    aria-label="Toggle Real vs. Unreal Mode"
+                    data-settings-sim-toggle="true"
+                    disabled={!simToggleUnlocked}
+                    onClick={() => {
+                      if (!simToggleUnlocked) return;
+                      soundEngine.playButtonTouch();
+                      const nextMode = simulationMode === 'real' ? 'unreal' : 'real';
+                      setPendingSimMode(nextMode);
+                    }}
+                    className={`neu-press min-h-[44px] min-w-[78px] shrink-0 rounded-full px-3 py-1.5 text-[11px] font-extrabold border whitespace-nowrap transition ${
+                      !simToggleUnlocked
+                        ? 'border-white/10 bg-[#141418] text-slate-500 cursor-not-allowed opacity-60'
+                        : simulationMode === 'real'
+                          ? 'border-[#10B981]/70 bg-[#10B981]/20 text-[#6EE7B7]'
+                          : 'border-[#F5B041]/60 bg-[#F5B041]/15 text-[#F5B041]'
+                    }`}
+                  >
+                    {!simToggleUnlocked
+                      ? 'LOCKED'
+                      : simulationMode === 'real'
+                        ? 'REAL: ON'
+                        : 'UNREAL'}
+                  </button>
+                </div>
+
+                {!simToggleUnlocked && (
+                  <p className="text-[10.5px] text-[#F5B041]/90">
+                    Post-match only: finish the active match before switching modes.
+                  </p>
+                )}
+
+                {pendingSimMode && (
+                  <div
+                    role="alertdialog"
+                    aria-label="Save Data Warning Before Switching Mode"
+                    data-sim-mode-warning="true"
+                    className="rounded-xl border border-[#F5B041]/55 bg-[#0B0B0D] p-3 space-y-2.5"
+                  >
+                    <p className="text-[11px] font-bold text-[#F5B041]">
+                      Save your data first before switching to{' '}
+                      {pendingSimMode === 'real' ? 'Real Mode (ON)' : 'Unreal Mode (OFF)'}
+                    </p>
+                    <p className="text-[10.5px] leading-relaxed text-[#A3A097]">
+                      Switching protects past stats, overs, NRR, purses, and Legacy Vault records. Save first to guard against crashes or lost progress; changes apply only to future matches.
+                    </p>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {canSaveCurrentGame && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            soundEngine.playButtonTouch();
+                            const target = pendingSimMode;
+                            setPendingSimMode(null);
+                            openSaveLoadModal('SAVE');
+                            onToggleSimulationMode?.(target);
+                            setSimToast(
+                              target === 'real'
+                                ? 'DEV NOTICE: Real Mode enabled — animated match controls active for future fixtures.'
+                                : 'Unreal Mode enabled — classic marker text simulation active for future fixtures.',
+                            );
+                          }}
+                          className="neu-press min-h-[40px] flex-1 rounded-lg bg-[#F5B041] px-2.5 text-[10.5px] font-extrabold text-[#0B0B0D] whitespace-nowrap"
+                        >
+                          Save &amp; Switch
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        data-confirm-sim-switch="true"
+                        onClick={() => {
+                          soundEngine.playSoldHammer();
+                          const target = pendingSimMode;
+                          setPendingSimMode(null);
+                          onToggleSimulationMode?.(target);
+                          setSimToast(
+                            target === 'real'
+                              ? 'DEV NOTICE: Real Mode ON — animated rigs & batting/bowling HUD active for future matches.'
+                              : 'Unreal Mode OFF (Default) — classic pitch markers & text-only sim active for future matches.',
+                          );
+                        }}
+                        className="neu-press min-h-[40px] flex-1 rounded-lg border border-[#38BDF8]/55 bg-[#38BDF8]/15 px-2.5 text-[10.5px] font-extrabold text-[#BAE6FD] whitespace-nowrap"
+                      >
+                        Switch Now
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          soundEngine.playButtonTouch();
+                          setPendingSimMode(null);
+                        }}
+                        className="min-h-[40px] rounded-lg border border-white/15 px-3 text-[10.5px] font-semibold text-slate-300 hover:text-white whitespace-nowrap"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {simToast && (
+                  <div
+                    role="status"
+                    data-sim-mode-toast="true"
+                    className="rounded-lg border border-[#10B981]/45 bg-[#10B981]/10 px-2.5 py-1.5 font-mono-num text-[10.5px] font-semibold text-[#6EE7B7]"
+                  >
+                    {simToast}
+                  </div>
+                )}
+              </div>
             </div>
 
-            <div className="flex items-center justify-between pt-1">
-              <button
-                type="button"
-                onClick={() => soundEngine.playSoldHammer()}
-                className="neu-inset neu-press px-4 py-2 text-xs font-semibold text-[#F5B82E] hover:border-[#F5B82E]/50"
-              >
-                Test SFX
-              </button>
+            <div className="flex items-center justify-end pt-1">
               <button
                 type="button"
                 onClick={() => {
                   soundEngine.playButtonTouch();
                   setConfirmWipe(false);
+                  setPendingSimMode(null);
                   onClose();
                 }}
-                className="gold-metallic-btn neu-press rounded-xl px-6 py-2 text-xs font-bold"
+                className="gold-metallic-btn neu-press min-h-[44px] rounded-xl px-6 py-2 text-xs font-bold"
               >
                 Done
               </button>

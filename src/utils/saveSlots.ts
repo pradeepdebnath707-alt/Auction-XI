@@ -8,15 +8,22 @@ import {
   OFFICIAL_IPL_FRANCHISES,
   SaveSlotRecord,
   SessionState,
+  SimulationMode,
   gameModeIdToAuctionMode,
   normalizeFreestyleRules,
   resolveModeSpec,
 } from '../engine/types';
+import {
+  DEFAULT_SIMULATION_MODE,
+  normalizeSimulationMode,
+} from '../engine/simulationModeEngine';
 
 export const MAX_SAVE_SLOTS = 6;
 export const SAVE_SLOTS_STORAGE_KEY = 'auction_xi_save_slots_v1';
 export const AUCTION_MODE_PREFS_KEY = 'auction_xi_mode_prefs_v1';
 export const ACTIVE_SAVE_SLOT_KEY = 'auction_xi_active_save_slot_v1';
+export const SIMULATION_MODE_STORAGE_KEY = 'auction_xi_simulation_mode_v1';
+export const SIMULATION_SLOT_MODES_KEY = 'auction_xi_slot_sim_modes_v1';
 
 export type SaveSlotsArray = Array<SaveSlotRecord | null>;
 
@@ -186,6 +193,10 @@ export function saveSessionToSlot(
     isCareerDynasty: Boolean(session.isCareerDynasty),
     clubTreasuryCr: session.careerDynasty?.clubTreasuryCr,
     devModeUsed: Boolean(session.devModeUsed),
+    devModified: Boolean(session.devModified || session.devModeUsed),
+    simulationMode: normalizeSimulationMode(
+      session.simulationMode ?? DEFAULT_SIMULATION_MODE,
+    ),
     session: clonedSession,
   };
 
@@ -443,6 +454,89 @@ export function loadAuctionModePrefs(
   } catch {
     return fallback;
   }
+}
+
+/**
+ * Loads the isolated global simulation mode preference.
+ * Strictly defaults to 'unreal' for new and existing saves.
+ */
+export function loadGlobalSimulationMode(
+  storage: StorageReader | null = typeof window !== 'undefined'
+    ? window.localStorage
+    : null,
+): SimulationMode {
+  if (!storage) return DEFAULT_SIMULATION_MODE;
+  try {
+    const raw = storage.getItem(SIMULATION_MODE_STORAGE_KEY);
+    if (!raw) return DEFAULT_SIMULATION_MODE;
+    return normalizeSimulationMode(raw);
+  } catch {
+    return DEFAULT_SIMULATION_MODE;
+  }
+}
+
+/**
+ * Loads simulation mode for a specific save slot (1..6) from the isolated mode index,
+ * falling back to global preference and finally 'unreal'.
+ */
+export function getSaveSlotSimulationMode(
+  slotNumber: 1 | 2 | 3 | 4 | 5 | 6,
+  storage: StorageReader | null = typeof window !== 'undefined'
+    ? window.localStorage
+    : null,
+): SimulationMode {
+  if (!storage) return DEFAULT_SIMULATION_MODE;
+  try {
+    const rawMap = storage.getItem(SIMULATION_SLOT_MODES_KEY);
+    if (rawMap) {
+      const parsed = JSON.parse(rawMap) as Record<string, string>;
+      const entry = parsed?.[String(slotNumber)];
+      if (entry === 'real' || entry === 'unreal') {
+        return entry;
+      }
+    }
+  } catch {
+    // fallback below
+  }
+  return loadGlobalSimulationMode(storage);
+}
+
+/**
+ * STRICT ISOLATION WRITER:
+ * Updates ONLY the simulationMode keys (SIMULATION_MODE_STORAGE_KEY and SIMULATION_SLOT_MODES_KEY).
+ * Performs ZERO writes to SAVE_SLOTS_STORAGE_KEY, matchHistory, oversLog, seasonStats,
+ * legacyVault, clubTreasuryCr, purseRemainingCr, rosters, or devModeUsed/devModified flags.
+ */
+export function updateSaveSlotSimulationMode(
+  nextMode: SimulationMode,
+  slotNumber?: 1 | 2 | 3 | 4 | 5 | 6,
+  storage: StorageWriter | null = typeof window !== 'undefined'
+    ? window.localStorage
+    : null,
+): SimulationMode {
+  const normalized = normalizeSimulationMode(nextMode);
+  if (!storage) return normalized;
+  const targetSlot = slotNumber ?? getActiveSaveSlotNumber(storage);
+  try {
+    storage.setItem(SIMULATION_MODE_STORAGE_KEY, normalized);
+  } catch {
+    // ignore storage errors
+  }
+  try {
+    const rawMap = storage.getItem(SIMULATION_SLOT_MODES_KEY);
+    const parsed =
+      rawMap && typeof rawMap === 'string'
+        ? (JSON.parse(rawMap) as Record<string, SimulationMode>)
+        : {};
+    const nextMap: Record<string, SimulationMode> = {
+      ...(parsed && typeof parsed === 'object' ? parsed : {}),
+      [String(targetSlot)]: normalized,
+    };
+    storage.setItem(SIMULATION_SLOT_MODES_KEY, JSON.stringify(nextMap));
+  } catch {
+    // ignore storage errors
+  }
+  return normalized;
 }
 
 const slotListeners = new Set<(slots: SaveSlotsArray) => void>();

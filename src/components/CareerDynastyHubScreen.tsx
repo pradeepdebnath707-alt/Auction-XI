@@ -71,6 +71,7 @@ import { DynastyTradeWindowPanel } from './DynastyTradeWindowPanel';
 import { TopHudBar } from './GameHudChrome';
 import { JerseyStudioModal } from './JerseyStudioModal';
 import { PaymentConfirmModal } from './PaymentConfirmModal';
+import { SimulationMatchPhase, SimulationMode } from '../engine/types';
 
 export type DynastyTab =
   | 'OVERVIEW'
@@ -95,6 +96,8 @@ interface CareerDynastyHubScreenProps {
   onRunBoardEvaluation: () => void;
   onAdvanceNextSeason: () => void;
   onOpenLegacyVault: () => void;
+  simulationMode?: SimulationMode;
+  onToggleSimulationMode?: (nextMode: SimulationMode, phase: SimulationMatchPhase) => void;
 }
 
 interface PendingPaymentRequest {
@@ -119,6 +122,8 @@ export const CareerDynastyHubScreen: React.FC<CareerDynastyHubScreenProps> = ({
   onRunBoardEvaluation,
   onAdvanceNextSeason,
   onOpenLegacyVault,
+  simulationMode = 'unreal',
+  onToggleSimulationMode,
 }) => {
   const [tab, setTab] = useState<DynastyTab>(initialTab);
   const [jerseyModalOpen, setJerseyModalOpen] = useState(false);
@@ -282,7 +287,7 @@ export const CareerDynastyHubScreen: React.FC<CareerDynastyHubScreenProps> = ({
   return (
     <main
       data-career-dynasty-hub="true"
-      className="relative flex h-[100dvh] w-full flex-col overflow-hidden bg-[#0B0B0D] text-[#F8F6F0] safe-area-pt"
+      className="fixed inset-0 flex h-[100dvh] w-full flex-col overflow-x-hidden overflow-y-auto overscroll-y-contain [-webkit-overflow-scrolling:touch] bg-[#0B0B0D] text-[#F8F6F0] safe-area-pt"
     >
       <TopHudBar
         roomBadge={`CAREER DYNASTY · S${dynasty.seasonNumber}/${DYNASTY_MAX_SEASONS} · CHAIRPERSON`}
@@ -291,17 +296,19 @@ export const CareerDynastyHubScreen: React.FC<CareerDynastyHubScreenProps> = ({
         purseRemainingCr={devMode ? 999 : userFranchise?.purseRemainingCr}
         squadCount={userFranchise?.squad.length ?? 0}
         rightActions={
-          <button
-            type="button"
-            onClick={() => {
-              soundEngine.playButtonTouch();
-              setJerseyModalOpen(true);
-            }}
-            className="neu-press inline-flex items-center gap-1 rounded-lg border border-[#F5B041]/55 bg-[#F5B041]/15 px-2.5 py-1 text-[10px] font-extrabold text-[#F5B041] hover:bg-[#F5B041] hover:text-[#0B0B0D] whitespace-nowrap"
-          >
-            <Shirt className="h-3.5 w-3.5" />
-            <span>Jersey Studio</span>
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playButtonTouch();
+                setJerseyModalOpen(true);
+              }}
+              className="neu-press inline-flex items-center gap-1 rounded-lg border border-[#F5B041]/55 bg-[#F5B041]/15 px-2.5 py-1 text-[10px] font-extrabold text-[#F5B041] hover:bg-[#F5B041] hover:text-[#0B0B0D] whitespace-nowrap"
+            >
+              <Shirt className="h-3.5 w-3.5" />
+              <span>Jersey Studio</span>
+            </button>
+          </div>
         }
       />
 
@@ -377,7 +384,7 @@ export const CareerDynastyHubScreen: React.FC<CareerDynastyHubScreenProps> = ({
       </section>
 
       {/* Elemental Tabs */}
-      <nav className="shrink-0 flex items-center gap-1.5 border-b border-[#2B2B33] bg-[#0B0B0D] px-3 py-1.5 overflow-x-auto neu-scroll">
+      <nav className="shrink-0 flex items-center gap-1.5 border-b border-[#2B2B33] bg-[#0B0B0D] px-3 py-1.5 overflow-x-auto overflow-y-hidden whitespace-nowrap neu-scroll">
         {([
           { id: 'OVERVIEW', label: 'Chairperson Hub', Icon: Crown, color: 'text-[#F5B041]' },
           { id: 'TRADES', label: 'Trades', Icon: ArrowLeftRight, color: 'text-[#F5B041]' },
@@ -420,8 +427,8 @@ export const CareerDynastyHubScreen: React.FC<CareerDynastyHubScreenProps> = ({
         </div>
       )}
 
-      {/* Main Scrollable Content */}
-      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain neu-scroll p-3 sm:p-4 safe-area-pb">
+      {/* Main Unified Page Content */}
+      <div className="w-full p-3 pb-24 sm:p-4 sm:pb-24 safe-area-pb">
         <div className="mx-auto max-w-[1280px] space-y-3">
           {/* OVERVIEW */}
           {tab === 'OVERVIEW' && (
@@ -797,7 +804,7 @@ export const CareerDynastyHubScreen: React.FC<CareerDynastyHubScreenProps> = ({
               {/* Cash Ledger */}
               <div className="rounded-2xl border border-[#2B2B33] bg-[#141418] p-4 space-y-2">
                 <h2 className="text-sm font-extrabold text-[#F8F6F0]">Club Treasury Ledger (INR ₹)</h2>
-                <div className="max-h-[300px] overflow-y-auto neu-scroll space-y-1.5">
+                <div className="space-y-1.5">
                   {dynasty.ledger.map((e) => (
                     <div
                       key={e.id}
@@ -1374,7 +1381,7 @@ export const CareerDynastyHubScreen: React.FC<CareerDynastyHubScreenProps> = ({
                   <p className="text-[11px] text-[#A3A097]">
                     Cycle {cycleRetention.cycleNumber} · Year {cycleRetention.seasonInCycle}/3 · Max {cycleRetention.maxRetentionsPerCycle} retentions before mandatory release clause triggers.
                   </p>
-                  <div className="space-y-1.5 max-h-40 overflow-y-auto overscroll-contain neu-scroll pr-1">
+                  <div className="space-y-1.5 pr-1">
                     {cycleRetention.entries.slice(0, 6).map((entry) => (
                       <div key={entry.playerId} className="rounded-lg border border-[#2B2B33] bg-[#0B0B0D] px-2.5 py-1.5 text-[11px] flex items-center justify-between gap-2">
                         <div className="min-w-0">
@@ -1398,7 +1405,7 @@ export const CareerDynastyHubScreen: React.FC<CareerDynastyHubScreenProps> = ({
                   {retirementForecasts.length === 0 ? (
                     <p className="text-xs text-[#A3A097]">No players projected to decline or retire in the next 1–2 seasons.</p>
                   ) : (
-                    <div className="space-y-1.5 max-h-56 overflow-y-auto overscroll-contain neu-scroll pr-1">
+                    <div className="space-y-1.5 pr-1">
                       {retirementForecasts.map((rf) => (
                         <div key={rf.playerId} className="rounded-lg border border-[#2B2B33] bg-[#0B0B0D] px-3 py-2 text-xs flex items-center justify-between gap-2">
                           <div className="min-w-0">

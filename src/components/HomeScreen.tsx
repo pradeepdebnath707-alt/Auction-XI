@@ -58,6 +58,7 @@ interface HomeScreenProps {
   onStartOfflineAuction: (config: RoomConfig, deckMode: AuctionDeckMode) => void;
   onStartCareerDynasty?: () => void;
   onStartQuickMode?: () => void;
+  onStartPvp?: () => void;
   onResumeCareer?: (snapshot: CareerSnapshot) => void;
   onOpenLegacyVault?: () => void;
 }
@@ -82,6 +83,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   onStartOfflineAuction,
   onStartCareerDynasty,
   onStartQuickMode,
+  onStartPvp,
   onResumeCareer,
   onOpenLegacyVault,
 }) => {
@@ -403,7 +405,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               <article
                 aria-label="Premium League Auction Hero Card"
                 data-premium-auction-card="true"
-                className="relative flex-1 min-h-0 max-h-[56%] landscape:max-h-none overflow-hidden rounded-2xl border-2 border-[#F5B041]/75 bg-[#141418]/95 p-3.5 sm:p-5 lg:p-6 landscape:p-3 flex flex-col justify-between gap-2 sm:gap-3 landscape:gap-2 shadow-[0_20px_44px_rgba(0,0,0,0.85)]"
+                className="relative flex-1 min-h-0 max-h-[46%] sm:max-h-[52%] landscape:max-h-none overflow-hidden rounded-2xl border-2 border-[#F5B041]/75 bg-[#141418]/95 p-3 sm:p-5 lg:p-6 landscape:p-3 flex flex-col justify-between gap-2 sm:gap-3 landscape:gap-2 shadow-[0_20px_44px_rgba(0,0,0,0.85)]"
               >
                 <img
                   src={trophyCrestArt}
@@ -511,11 +513,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 </div>
               </article>
 
-              {/* TWO-CARD MODE ROW (Career Dynasty Mode & Direct-Launch Quick Mode) */}
+              {/* THREE-CARD SECONDARY MODE ROW (Career Dynasty, Quick Mode, & PVP 2–4P) */}
               <div
                 aria-label="Primary Game Modes"
-                data-two-way-mode-stack="true"
-                className="shrink-0 grid grid-cols-1 sm:grid-cols-2 landscape:grid-cols-2 gap-2.5 sm:gap-3 landscape:gap-2"
+                data-four-mode-grid="true"
+                className="shrink-0 grid grid-cols-2 sm:grid-cols-3 landscape:grid-cols-3 gap-2 sm:gap-3 landscape:gap-2"
               >
                 {/* 1. Career Dynasty Mode */}
                 <button
@@ -525,17 +527,17 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                     soundEngine.playScreenSlide();
                     onStartCareerDynasty?.();
                   }}
-                  className="neu-press min-h-[68px] sm:min-h-[96px] lg:min-h-[124px] landscape:min-h-[60px] w-full rounded-2xl border border-[#F5B041]/55 bg-[#141418]/95 px-4 py-3 landscape:py-2 text-left flex items-center sm:flex-col sm:items-start sm:justify-between landscape:flex-row landscape:items-center justify-between gap-2.5 hover:border-[#F5B041]"
+                  className="neu-press min-h-[60px] sm:min-h-[92px] lg:min-h-[116px] landscape:min-h-[56px] w-full rounded-2xl border border-[#F5B041]/55 bg-[#141418]/95 px-3 py-2.5 sm:px-4 sm:py-3 landscape:py-2 text-left flex items-center sm:flex-col sm:items-start sm:justify-between landscape:flex-row landscape:items-center justify-between gap-2 hover:border-[#F5B041]"
                 >
                   <div className="min-w-0">
-                    <div className="font-display text-base sm:text-lg landscape:text-sm font-extrabold uppercase tracking-wide text-[#F8F6F0] leading-tight truncate">
-                      Career Dynasty Mode
+                    <div className="font-display text-sm sm:text-base lg:text-lg landscape:text-sm font-extrabold uppercase tracking-wide text-[#F8F6F0] leading-tight truncate">
+                      Career Dynasty
                     </div>
-                    <div className="mt-0.5 text-[11px] sm:text-xs landscape:text-[10.5px] text-[#A3A097] truncate sm:whitespace-normal sm:line-clamp-2 landscape:truncate">
-                      16-season procedural Chairman career · Zero real rosters
+                    <div className="mt-0.5 text-[10px] sm:text-xs landscape:text-[10px] text-[#A3A097] truncate sm:whitespace-normal sm:line-clamp-2 landscape:truncate">
+                      16-season procedural career
                     </div>
                   </div>
-                  <Crown className="h-5 w-5 shrink-0 text-[#F5B041]" />
+                  <Crown className="h-4 w-4 sm:h-5 sm:w-5 shrink-0 text-[#F5B041]" />
                 </button>
 
                 {/* 2. Quick Mode (Zero-Setup Instant Launch) */}
@@ -546,17 +548,38 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                     soundEngine.playScreenSlide();
                     onStartQuickMode?.();
                   }}
-                  className="neu-press min-h-[68px] sm:min-h-[96px] lg:min-h-[124px] landscape:min-h-[60px] w-full rounded-2xl border border-[#10B981]/60 bg-[#141418]/95 px-4 py-3 landscape:py-2 text-left flex items-center sm:flex-col sm:items-start sm:justify-between landscape:flex-row landscape:items-center justify-between gap-2.5 hover:border-[#10B981]"
+                  className="neu-press min-h-[60px] sm:min-h-[92px] lg:min-h-[116px] landscape:min-h-[56px] w-full rounded-2xl border border-[#10B981]/60 bg-[#141418]/95 px-3 py-2.5 sm:px-4 sm:py-3 landscape:py-2 text-left flex items-center sm:flex-col sm:items-start sm:justify-between landscape:flex-row landscape:items-center justify-between gap-2 hover:border-[#10B981]"
                 >
                   <div className="min-w-0">
-                    <div className="font-display text-base sm:text-lg landscape:text-sm font-extrabold uppercase tracking-wide text-[#F8F6F0] leading-tight truncate">
+                    <div className="font-display text-sm sm:text-base lg:text-lg landscape:text-sm font-extrabold uppercase tracking-wide text-[#F8F6F0] leading-tight truncate">
                       Quick Mode
                     </div>
-                    <div className="mt-0.5 text-[11px] sm:text-xs landscape:text-[10.5px] text-[#A3A097] truncate sm:whitespace-normal sm:line-clamp-2 landscape:truncate">
-                      Instant random squad &amp; league · Straight to fixtures
+                    <div className="mt-0.5 text-[10px] sm:text-xs landscape:text-[10px] text-[#A3A097] truncate sm:whitespace-normal sm:line-clamp-2 landscape:truncate">
+                      Instant squad &amp; fixtures
                     </div>
                   </div>
-                  <Zap className="h-5 w-5 shrink-0 text-[#10B981]" />
+                  <Zap className="h-4 w-4 sm:h-5 sm:w-5 shrink-0 text-[#10B981]" />
+                </button>
+
+                {/* 3. PVP Mode (2–4 Player Local Pass-and-Play) */}
+                <button
+                  type="button"
+                  data-start-pvp-mode="true"
+                  onClick={() => {
+                    soundEngine.playScreenSlide();
+                    onStartPvp?.();
+                  }}
+                  className="col-span-2 sm:col-span-1 landscape:col-span-1 neu-press min-h-[56px] sm:min-h-[92px] lg:min-h-[116px] landscape:min-h-[56px] w-full rounded-2xl border border-[#38BDF8]/65 bg-[#141418]/95 px-3.5 py-2 sm:px-4 sm:py-3 landscape:py-2 text-left flex items-center sm:flex-col sm:items-start sm:justify-between landscape:flex-row landscape:items-center justify-between gap-2 hover:border-[#38BDF8]"
+                >
+                  <div className="min-w-0">
+                    <div className="font-display text-sm sm:text-base lg:text-lg landscape:text-sm font-extrabold uppercase tracking-wide text-[#F8F6F0] leading-tight truncate">
+                      PVP (2–4 Players)
+                    </div>
+                    <div className="mt-0.5 text-[10px] sm:text-xs landscape:text-[10px] text-[#A3A097] truncate sm:whitespace-normal sm:line-clamp-2 landscape:truncate">
+                      4-corner pass-and-play · 6-yr cycle
+                    </div>
+                  </div>
+                  <Users className="h-4 w-4 sm:h-5 sm:w-5 shrink-0 text-[#38BDF8]" />
                 </button>
               </div>
 

@@ -1,5 +1,5 @@
 import React, { createContext, useContext } from 'react';
-import { LiveMatchSnapshot } from '../engine/types';
+import { LiveMatchSnapshot, SimulationMatchPhase, SimulationMode } from '../engine/types';
 import { SaveSlotsArray } from './saveSlots';
 
 export interface SaveSystemContextValue {
@@ -20,6 +20,9 @@ export interface SaveSystemContextValue {
   devModeEnabled?: boolean;
   unlockDevMode?: (code: string) => boolean;
   toggleDevMode?: () => void;
+  simulationMode?: SimulationMode;
+  simulationPhase?: SimulationMatchPhase;
+  onToggleSimulationMode?: (nextMode: SimulationMode) => boolean;
 }
 
 const noop = () => {};
@@ -40,6 +43,9 @@ const DEFAULT_CONTEXT: SaveSystemContextValue = {
   devModeEnabled: false,
   unlockDevMode: () => false,
   toggleDevMode: noop,
+  simulationMode: 'unreal',
+  simulationPhase: 'IDLE',
+  onToggleSimulationMode: () => false,
 };
 
 export const SaveSystemContext =

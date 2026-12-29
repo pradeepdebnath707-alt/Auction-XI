@@ -17,6 +17,7 @@ import { LegacyVaultModal } from './components/LegacyVaultModal';
 import { LineupScreen } from './components/LineupScreen';
 import { MatchSimScreen } from './components/MatchSimScreen';
 import { OffseasonCareerScreen } from './components/OffseasonCareerScreen';
+import { PvpModeScreen } from './components/PvpModeScreen';
 import { SaveSlotsModal } from './components/SaveSlotsModal';
 import { Season16ClosingCeremonyScreen } from './components/Season16ClosingCeremonyScreen';
 import { SquadAuditCard } from './components/SquadAuditCard';
@@ -104,22 +105,30 @@ import {
   RoomConfig,
   ScreenRoute,
   SessionState,
+  SimulationMatchPhase,
+  SimulationMode,
   TradeOfferType,
   auctionModeToGameModeId,
   getPresetTeamCount,
   normalizeFreestyleRules,
   resolveModeSpec,
 } from './engine/types';
+import {
+  SimulationModeTransitionController,
+  stampMatchSummaryProvenance,
+} from './engine/simulationModeEngine';
 import { subscribeWipeAllData } from './utils/leagueHistory';
 import {
   SaveSlotsArray,
   autoSaveToSlot1,
   deleteSaveSlotByNumber,
   getActiveSaveSlotNumber,
+  loadGlobalSimulationMode,
   loadSaveSlots,
   loadSavedSlot1ActiveRules,
   saveSessionToSlot,
   subscribeSaveSlots,
+  updateSaveSlotSimulationMode,
 } from './utils/saveSlots';
 import { SaveSystemContext } from './utils/SaveSlotsContext';
 import { soundEngine } from './utils/soundEngine';
@@ -257,8 +266,55 @@ export default function App() {
   const [showClosingCeremony, setShowClosingCeremony] = useState(false);
   const [awardsJerseyModalOpen, setAwardsJerseyModalOpen] = useState<boolean>(false);
   const [autoSaveToastVisible, setAutoSaveToastVisible] = useState<boolean>(false);
+  const [pvpActive, setPvpActive] = useState<boolean>(false);
+  const [simulationMode, setSimulationMode] = useState<SimulationMode>(() =>
+    loadGlobalSimulationMode(),
+  );
+  const simModeControllerRef = useRef<SimulationModeTransitionController | null>(null);
+  if (!simModeControllerRef.current) {
+    simModeControllerRef.current = new SimulationModeTransitionController();
+  }
   const autoSaveTimerRef = useRef<number | null>(null);
   const liveMatchProviderRef = useRef<(() => LiveMatchSnapshot) | null>(null);
+
+  const handleToggleSimulationMode = useCallback(
+    (nextMode: SimulationMode, phase: SimulationMatchPhase) => {
+      const controller = simModeControllerRef.current;
+      if (!controller) return;
+      const result = controller.requestTransition({
+        nextMode,
+        phase,
+        checkpoint: {
+          activeMode: simulationMode,
+          phase,
+          inningsNumber: 1,
+          battingOrderIds: [],
+          ballLedgerCount: 0,
+          runs: 0,
+          wickets: 0,
+          pitchWear: 0,
+          fatigue: 0,
+          regenOvrMap: session.playerRatings ?? {},
+          devModeUsed: Boolean(session.devModeUsed),
+          devModified: Boolean(session.devModified || session.devModeUsed),
+        },
+        // Strictly isolated write — ZERO writes to matchHistory, oversLog, seasonStats, or legacyVault
+        persistMode: (modeToPersist) => {
+          updateSaveSlotSimulationMode(modeToPersist, getActiveSaveSlotNumber());
+        },
+        applyPipelineProfile: (modeToApply) => {
+          setSimulationMode(modeToApply);
+        },
+        onRollback: (cp) => {
+          setSimulationMode(cp.activeMode);
+        },
+      });
+      if (result.status === 'COMMITTED') {
+        setSimulationMode(result.activeMode);
+      }
+    },
+    [simulationMode, session.playerRatings, session.devModeUsed, session.devModified],
+  );
 
   useEffect(() => {
     // Allow full-screen portrait mobile-first play without forcing landscape lock.
@@ -531,6 +587,24 @@ export default function App() {
     });
   }, []);
 
+  const currentSimulationPhase = useMemo<SimulationMatchPhase>(() => {
+    if (session.route === 'LINEUP') return 'LINEUP';
+    if (session.route === 'TOSS') return 'TOSS';
+    if (session.route === 'MATCH_SIM') return 'LIVE_OVERS';
+    return 'IDLE';
+  }, [session.route]);
+
+  const handleSettingsToggleSimulationMode = useCallback(
+    (nextMode: SimulationMode): boolean => {
+      if (currentSimulationPhase !== 'IDLE' && currentSimulationPhase !== 'POST_MATCH') {
+        return false;
+      }
+      handleToggleSimulationMode(nextMode, currentSimulationPhase);
+      return true;
+    },
+    [currentSimulationPhase, handleToggleSimulationMode],
+  );
+
   const saveSystemValue = useMemo(
     () => ({
       slots,
@@ -548,6 +622,9 @@ export default function App() {
       devModeEnabled,
       unlockDevMode,
       toggleDevMode,
+      simulationMode,
+      simulationPhase: currentSimulationPhase,
+      onToggleSimulationMode: handleSettingsToggleSimulationMode,
     }),
     [
       slots,
@@ -565,6 +642,9 @@ export default function App() {
       devModeEnabled,
       unlockDevMode,
       toggleDevMode,
+      simulationMode,
+      currentSimulationPhase,
+      handleSettingsToggleSimulationMode,
     ],
   );
 
@@ -1001,13 +1081,16 @@ export default function App() {
       }
       const updated = prev.fixtures.map((fx) =>
         fx.id === fixtureId && !fx.completed
-          ? simulateFixtureInstant(
-              fx,
-              prev.franchises,
-              mode,
-              Math.random,
-              difficulty,
-              prev.userFranchiseId,
+          ? stampMatchSummaryProvenance(
+              simulateFixtureInstant(
+                fx,
+                prev.franchises,
+                mode,
+                Math.random,
+                difficulty,
+                prev.userFranchiseId,
+              ),
+              simulationMode,
             )
           : fx,
       );
@@ -1035,13 +1118,16 @@ export default function App() {
         current = current.map((fx) =>
           fx.completed
             ? fx
-            : simulateFixtureInstant(
-                fx,
-                prev.franchises,
-                mode,
-                Math.random,
-                difficulty,
-                prev.userFranchiseId,
+            : stampMatchSummaryProvenance(
+                simulateFixtureInstant(
+                  fx,
+                  prev.franchises,
+                  mode,
+                  Math.random,
+                  difficulty,
+                  prev.userFranchiseId,
+                ),
+                simulationMode,
               ),
         );
         const table = calculatePointsTable(prev.franchises, current);
@@ -1244,15 +1330,20 @@ export default function App() {
 
   return (
     <SaveSystemContext.Provider value={saveSystemValue}>
-      {session.route === 'HOME' && (
-        <HomeScreen
-          onStartOfflineAuction={handleStartOfflineAuction}
-          onStartCareerDynasty={handleStartCareerDynasty}
-          onStartQuickMode={handleStartQuickMode}
-          onResumeCareer={handleResumeCareer}
-          onOpenLegacyVault={() => setLegacyVaultOpen(true)}
-        />
-      )}
+      {pvpActive ? (
+        <PvpModeScreen onBackToHome={() => setPvpActive(false)} />
+      ) : (
+        <>
+          {session.route === 'HOME' && (
+            <HomeScreen
+              onStartOfflineAuction={handleStartOfflineAuction}
+              onStartCareerDynasty={handleStartCareerDynasty}
+              onStartQuickMode={handleStartQuickMode}
+              onStartPvp={() => setPvpActive(true)}
+              onResumeCareer={handleResumeCareer}
+              onOpenLegacyVault={() => setLegacyVaultOpen(true)}
+            />
+          )}
 
       {session.route === 'FRANCHISE_SELECT' && session.config && (
         <FranchiseSelectScreen
@@ -1417,6 +1508,8 @@ export default function App() {
           fixtures={session.fixtures}
           devMode={devModeEnabled}
           initialTab={dynastyInitialTab}
+          simulationMode={simulationMode}
+          onToggleSimulationMode={handleToggleSimulationMode}
           onUpdateDynasty={(nextDynasty, nextFranchises) => {
             setSession((prev) => {
               const baseFranchises = nextFranchises ?? prev.franchises;
@@ -1688,6 +1781,8 @@ export default function App() {
           dynasty={session.isCareerDynasty ? (session.careerDynasty ?? null) : null}
           devMode={devModeEnabled}
           auctionSoldLog={session.auction?.soldLog ?? []}
+          simulationMode={simulationMode}
+          onToggleSimulationMode={handleToggleSimulationMode}
           onPlayMatch={handlePlayMatch}
           onSimSingleFixture={handleSimSingleFixture}
           onSimAllRemaining={handleSimAllRemaining}
@@ -1834,6 +1929,8 @@ export default function App() {
               onToggleMute={toggleMute}
               initialMatchSnapshot={session.restoredMatchSnapshot ?? null}
               seasonFixtures={session.fixtures}
+              simulationMode={simulationMode}
+              onToggleSimulationMode={handleToggleSimulationMode}
               onOpenDynastyHub={
                 session.isCareerDynasty && session.careerDynasty
                   ? () => {
@@ -2397,6 +2494,8 @@ export default function App() {
       )}
 
       <EngineDisclaimerModal />
+        </>
+      )}
     </SaveSystemContext.Provider>
   );
 }

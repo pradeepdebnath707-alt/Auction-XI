@@ -1063,6 +1063,8 @@ export interface BallOutcomeEvent {
   batterName: string;
   bowlerName: string;
   impactTriggeredText?: string;
+  /** Immutable audit provenance recorded when this delivery committed */
+  simulationModeAtEvent?: SimulationMode;
 }
 
 export interface OverSummary {
@@ -1184,6 +1186,8 @@ export interface MatchFixture {
   innings3?: InningsState | null;
   innings4?: InningsState | null;
   superOver?: SuperOverState | null;
+  /** Immutable audit provenance recorded when this fixture completed */
+  simulationModeAtEvent?: SimulationMode;
 }
 
 export interface PointsRow {
@@ -1403,6 +1407,8 @@ export interface SessionState {
   pendingCareerDynastyStart?: boolean;
   devModeEnabled?: boolean;
   devModeUsed?: boolean;
+  devModified?: boolean;
+  simulationMode?: SimulationMode;
   devModeSnapshot?: {
     clubTreasuryCr?: number;
     purseRemainingCr?: number;
@@ -1473,6 +1479,16 @@ export interface SeasonSquadAudit {
   allChanges: SeasonOvrChange[];
 }
 
+export type SimulationMode = 'real' | 'unreal';
+export type SimulationMatchPhase =
+  | 'IDLE'
+  | 'LINEUP'
+  | 'TOSS'
+  | 'LIVE_OVERS'
+  | 'MID_BALL'
+  | 'INNINGS_BREAK'
+  | 'POST_MATCH';
+
 export interface SaveSlotRecord {
   slotNumber: 1 | 2 | 3 | 4 | 5 | 6;
   franchiseName: string;
@@ -1486,6 +1502,7 @@ export interface SaveSlotRecord {
   activeRules?: ActiveRulesConfig;
   selectedAuctionMode?: AuctionMode;
   freestyleConfig?: FreestyleRules;
+  simulationMode?: SimulationMode;
   playerRatings?: Record<string, number>;
   customGround?: CustomGroundProfile | null;
   customFranchise?: CustomFranchiseConfig | null;
@@ -1493,6 +1510,7 @@ export interface SaveSlotRecord {
   isCareerDynasty?: boolean;
   clubTreasuryCr?: number;
   devModeUsed?: boolean;
+  devModified?: boolean;
   session: SessionState;
 }
 
