@@ -25,7 +25,6 @@ import {
   PVP_MEGA_MAX_RETENTIONS,
   PVP_RETENTION_SLABS_CR,
   PvpBallLog,
-  PvpCornerId,
   PvpSeasonState,
   PvpSimSpeed,
   PvpTeamDraft,
@@ -65,13 +64,6 @@ interface PvpModeScreenProps {
 }
 
 type PvpHubTab = 'FIXTURES' | 'STANDINGS' | 'AWARDS' | 'SQUADS';
-
-const CORNER_POS_CLASSES: Record<PvpCornerId, string> = {
-  TL: 'col-start-1 row-start-1',
-  TR: 'col-start-2 row-start-1',
-  BL: 'col-start-1 row-start-3',
-  BR: 'col-start-2 row-start-3',
-};
 
 function getReadableTeamColor(primaryHex: string, secondaryHex?: string): string {
   const pickReadable = (hex?: string): string | null => {
@@ -414,38 +406,11 @@ export const PvpModeScreen: React.FC<PvpModeScreenProps> = ({ onBackToHome }) =>
     <main
       aria-label="PVP 2–4 Player Local Mode"
       data-pvp-screen="true"
-      className="flex h-[100dvh] w-full flex-col overflow-hidden bg-[#0B0B0D] text-[#F8F6F0] safe-area-pt"
+      className="relative flex h-[100dvh] w-full flex-col overflow-hidden bg-[#0B0B0D] text-[#F8F6F0] safe-area-pt"
     >
-      {/* Clean Compact Header with Three-Dot Menu (⋮) */}
-      <header className="relative z-30 shrink-0 flex items-center justify-between gap-2 border-b border-[#2B2B33] bg-[#141418] px-3 py-2">
-        <div className="flex items-center gap-2 min-w-0">
-          {pvpState.phase !== 'AUCTION' && (
-            <button
-              type="button"
-              onClick={() => {
-                soundEngine.playButtonTouch();
-                onBackToHome();
-              }}
-              aria-label="Back to Home"
-              className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#2B2B33] bg-[#0B0B0D] text-white"
-            >
-              <ArrowLeft className="h-4 w-4" />
-            </button>
-          )}
-          <div className="min-w-0">
-            <h1 className="font-display text-base sm:text-lg font-extrabold uppercase tracking-wide text-white truncate">
-              {pvpState.phase === 'AUCTION'
-                ? `PVP Auction · Y${pvpState.year}`
-                : `PVP Local · Year ${pvpState.year}/${PVP_MAX_YEARS}`}
-            </h1>
-            <p className="font-mono-num text-[10px] text-[#38BDF8] truncate tabular-nums">
-              {pvpState.hostConfig.playerCount} Players · Offline Pass-and-Play
-            </p>
-          </div>
-        </div>
-
-        {/* Clean Three-Dot Menu Icon */}
-        <div className="relative shrink-0">
+      {/* Floating Three-Dot Menu Button ONLY during AUCTION phase (reclaims full vertical height) */}
+      {pvpState.phase === 'AUCTION' ? (
+        <div className="fixed top-2 right-2 z-40">
           <button
             type="button"
             data-pvp-menu-btn="true"
@@ -454,9 +419,9 @@ export const PvpModeScreen: React.FC<PvpModeScreenProps> = ({ onBackToHome }) =>
               soundEngine.playButtonTouch();
               setMenuOpen((o) => !o);
             }}
-            className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-[#2B2B33] bg-[#0B0B0D] text-slate-200 hover:text-white"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-white/20 bg-[#141418]/92 text-slate-200 backdrop-blur-sm shadow-lg hover:text-white"
           >
-            <MoreVertical className="h-5 w-5" />
+            <MoreVertical className="h-4 w-4" />
           </button>
 
           {menuOpen && (
@@ -469,12 +434,12 @@ export const PvpModeScreen: React.FC<PvpModeScreenProps> = ({ onBackToHome }) =>
               />
               <div
                 data-pvp-menu-popover="true"
-                className="absolute right-0 top-12 z-50 w-52 rounded-xl border border-[#2B2B33] bg-[#141418] p-1.5 shadow-2xl space-y-1"
+                className="absolute right-0 top-9 z-50 w-52 rounded-xl border border-[#2B2B33] bg-[#141418] p-1.5 shadow-2xl space-y-1"
               >
                 <button
                   type="button"
                   onClick={handleSaveNow}
-                  className="flex w-full min-h-[42px] items-center gap-2.5 rounded-lg px-3 text-left text-xs font-bold text-slate-100 hover:bg-white/10"
+                  className="flex w-full min-h-[40px] items-center gap-2.5 rounded-lg px-3 text-left text-xs font-bold text-slate-100 hover:bg-white/10"
                 >
                   <Save className="h-4 w-4 text-[#10B981]" />
                   <span>Save Game</span>
@@ -486,7 +451,7 @@ export const PvpModeScreen: React.FC<PvpModeScreenProps> = ({ onBackToHome }) =>
                     setMenuOpen(false);
                     onBackToHome();
                   }}
-                  className="flex w-full min-h-[42px] items-center gap-2.5 rounded-lg px-3 text-left text-xs font-bold text-slate-100 hover:bg-white/10"
+                  className="flex w-full min-h-[40px] items-center gap-2.5 rounded-lg px-3 text-left text-xs font-bold text-slate-100 hover:bg-white/10"
                 >
                   <Home className="h-4 w-4 text-[#F5B041]" />
                   <span>Return to Main Menu</span>
@@ -495,7 +460,7 @@ export const PvpModeScreen: React.FC<PvpModeScreenProps> = ({ onBackToHome }) =>
                 <button
                   type="button"
                   onClick={handleResetPvp}
-                  className="flex w-full min-h-[42px] items-center gap-2.5 rounded-lg px-3 text-left text-xs font-bold text-rose-300 hover:bg-rose-500/15"
+                  className="flex w-full min-h-[40px] items-center gap-2.5 rounded-lg px-3 text-left text-xs font-bold text-rose-300 hover:bg-rose-500/15"
                 >
                   <RefreshCw className="h-4 w-4" />
                   <span>Reset Local Session</span>
@@ -504,10 +469,102 @@ export const PvpModeScreen: React.FC<PvpModeScreenProps> = ({ onBackToHome }) =>
             </>
           )}
         </div>
-      </header>
+      ) : (
+        /* Clean Compact Header with Three-Dot Menu (⋮) for non-Auction phases */
+        <header className="relative z-30 shrink-0 flex items-center justify-between gap-2 border-b border-[#2B2B33] bg-[#141418] px-3 py-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playButtonTouch();
+                onBackToHome();
+              }}
+              aria-label="Back to Home"
+              className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#2B2B33] bg-[#0B0B0D] text-white"
+            >
+              <ArrowLeft className="h-4 w-4" />
+            </button>
+            <div className="min-w-0">
+              <h1 className="font-display text-base sm:text-lg font-extrabold uppercase tracking-wide text-white truncate">
+                {`PVP Local · Year ${pvpState.year}/${PVP_MAX_YEARS}`}
+              </h1>
+              <p className="font-mono-num text-[10px] text-[#38BDF8] truncate tabular-nums">
+                {pvpState.hostConfig.playerCount} Players · Offline Pass-and-Play
+              </p>
+            </div>
+          </div>
+
+          {/* Clean Three-Dot Menu Icon */}
+          <div className="relative shrink-0">
+            <button
+              type="button"
+              data-pvp-menu-btn="true"
+              aria-label="PVP Menu"
+              onClick={() => {
+                soundEngine.playButtonTouch();
+                setMenuOpen((o) => !o);
+              }}
+              className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-[#2B2B33] bg-[#0B0B0D] text-slate-200 hover:text-white"
+            >
+              <MoreVertical className="h-5 w-5" />
+            </button>
+
+            {menuOpen && (
+              <>
+                <button
+                  type="button"
+                  aria-label="Close menu"
+                  onClick={() => setMenuOpen(false)}
+                  className="fixed inset-0 z-40 cursor-default bg-transparent"
+                />
+                <div
+                  data-pvp-menu-popover="true"
+                  className="absolute right-0 top-12 z-50 w-52 rounded-xl border border-[#2B2B33] bg-[#141418] p-1.5 shadow-2xl space-y-1"
+                >
+                  <button
+                    type="button"
+                    onClick={handleSaveNow}
+                    className="flex w-full min-h-[42px] items-center gap-2.5 rounded-lg px-3 text-left text-xs font-bold text-slate-100 hover:bg-white/10"
+                  >
+                    <Save className="h-4 w-4 text-[#10B981]" />
+                    <span>Save Game</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.playButtonTouch();
+                      setMenuOpen(false);
+                      onBackToHome();
+                    }}
+                    className="flex w-full min-h-[42px] items-center gap-2.5 rounded-lg px-3 text-left text-xs font-bold text-slate-100 hover:bg-white/10"
+                  >
+                    <Home className="h-4 w-4 text-[#F5B041]" />
+                    <span>Return to Main Menu</span>
+                  </button>
+                  <div className="my-1 border-t border-white/10" />
+                  <button
+                    type="button"
+                    onClick={handleResetPvp}
+                    className="flex w-full min-h-[42px] items-center gap-2.5 rounded-lg px-3 text-left text-xs font-bold text-rose-300 hover:bg-rose-500/15"
+                  >
+                    <RefreshCw className="h-4 w-4" />
+                    <span>Reset Local Session</span>
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </header>
+      )}
 
       {saveToast && (
-        <div className="shrink-0 bg-[#10B981]/15 border-b border-[#10B981]/40 px-3 py-1.5 text-center text-xs font-bold text-[#6EE7B7]">
+        <div
+          className={
+            pvpState.phase === 'AUCTION'
+              ? 'pointer-events-none fixed left-2 top-2 z-50 rounded-lg border border-[#10B981]/50 bg-[#0d1f19]/95 px-2.5 py-1 text-[11px] font-bold text-[#6EE7B7] shadow-lg'
+              : 'shrink-0 bg-[#10B981]/15 border-b border-[#10B981]/40 px-3 py-1.5 text-center text-xs font-bold text-[#6EE7B7]'
+          }
+        >
           {saveToast}
         </div>
       )}
@@ -736,15 +793,18 @@ export const PvpModeScreen: React.FC<PvpModeScreenProps> = ({ onBackToHome }) =>
         </>
       )}
 
-      {/* PHASE 2: LIVE AUCTION ROOM (2P Slim Top/Bottom Bars | 3–4P 4-Corner Grid) */}
+      {/* PHASE 2: LIVE AUCTION ROOM (Strict 3-Zone 100dvh Layout — Zero Overflow in Portrait & Landscape) */}
       {pvpState.phase === 'AUCTION' && (() => {
         const unsoldPool = pvpState.auction.unsoldPool ?? [];
         const isTwoPlayer = pvpState.teams.length === 2;
+        const isThreePlayer = pvpState.teams.length === 3;
         const p1Team = pvpState.teams[0];
         const p2Team = pvpState.teams[1];
+        const p3Team = pvpState.teams[2];
+        const p4Team = pvpState.teams[3];
         const activePlayer = pvpState.auction.activePlayer;
 
-        const renderTeamBidCard = (team: typeof pvpState.teams[number], slimRow: boolean) => {
+        const renderTeamBidCard = (team: typeof pvpState.teams[number], slimRow: boolean, extraClass = '') => {
           const check = canTeamBidOnActiveLot(pvpState, team.id);
           const isLeader = pvpState.auction.highestBidderTeamId === team.id;
           const passed = pvpState.auction.passedTeamIds.includes(team.id);
@@ -756,7 +816,7 @@ export const PvpModeScreen: React.FC<PvpModeScreenProps> = ({ onBackToHome }) =>
               <div
                 key={team.id}
                 data-pvp-team-bar={team.id}
-                className={`shrink-0 flex items-center justify-between gap-2 rounded-xl border px-2.5 py-1.5 min-h-[64px] max-h-[76px] ${
+                className={`shrink-0 flex items-center justify-between gap-2 rounded-xl border px-2.5 py-1.5 min-h-[58px] max-h-[72px] [@media(max-height:500px)]:min-h-[50px] [@media(max-height:500px)]:py-1 ${extraClass} ${
                   isSquadFull
                     ? 'border-white/10 bg-[#121216] opacity-70'
                     : isLeader
@@ -774,7 +834,7 @@ export const PvpModeScreen: React.FC<PvpModeScreenProps> = ({ onBackToHome }) =>
                     </span>
                   </div>
                   <div className="flex items-center gap-2 font-mono-num text-[10.5px] tabular-nums leading-tight">
-                    <span className="font-bold text-[#F5B041]">₹{team.purseRemainingCr.toFixed(2)} Cr</span>
+                    <span className="font-bold text-[#F5B041]">₹{team.purseRemainingCr.toFixed(1)} Cr</span>
                     <span className="text-slate-400">·</span>
                     <span className={`font-bold ${isSquadFull ? 'text-emerald-400' : 'text-slate-200'}`}>
                       {team.squad.length}/{pvpState.hostConfig.squadSize}
@@ -792,7 +852,7 @@ export const PvpModeScreen: React.FC<PvpModeScreenProps> = ({ onBackToHome }) =>
                       soundEngine.playBidRaise(pvpState.auction.deckIndex);
                       setPvpState((s) => placePvpBid(s, team.id));
                     }}
-                    className={`h-9 min-w-[96px] rounded-full px-3 text-[11px] font-extrabold whitespace-nowrap transition-colors ${
+                    className={`h-8 [@media(max-height:500px)]:h-7 min-w-[90px] rounded-full px-3 text-xs font-bold whitespace-nowrap transition-colors ${
                       isSquadFull
                         ? 'border border-emerald-500/35 bg-emerald-950/40 text-emerald-300/80 cursor-not-allowed'
                         : check.allowed
@@ -819,7 +879,7 @@ export const PvpModeScreen: React.FC<PvpModeScreenProps> = ({ onBackToHome }) =>
                       soundEngine.playButtonTouch();
                       setPvpState((s) => passPvpLot(s, team.id));
                     }}
-                    className="h-9 rounded-full border border-white/20 bg-[#0B0B0D] px-2.5 text-[10.5px] font-bold text-slate-200 disabled:opacity-40 whitespace-nowrap"
+                    className="h-8 [@media(max-height:500px)]:h-7 rounded-full border border-white/20 bg-[#0B0B0D] px-2.5 text-xs font-bold text-slate-200 disabled:opacity-40 whitespace-nowrap"
                   >
                     Pass
                   </button>
@@ -832,7 +892,7 @@ export const PvpModeScreen: React.FC<PvpModeScreenProps> = ({ onBackToHome }) =>
             <div
               key={team.id}
               data-pvp-corner={team.corner}
-              className={`${CORNER_POS_CLASSES[team.corner]} rounded-xl border px-2 py-1.5 sm:p-2.5 flex flex-col justify-between gap-1.5 min-w-0 ${
+              className={`rounded-xl border px-2.5 py-1.5 [@media(max-height:500px)]:px-2 [@media(max-height:500px)]:py-1 flex flex-col justify-between gap-1 min-w-0 ${extraClass} ${
                 isSquadFull
                   ? 'border-white/10 bg-[#121216] opacity-70'
                   : isLeader
@@ -840,26 +900,24 @@ export const PvpModeScreen: React.FC<PvpModeScreenProps> = ({ onBackToHome }) =>
                     : 'border-white/15 bg-[#16171d]'
               }`}
             >
-              <div className="min-w-0 space-y-0.5">
-                <div className="flex items-center justify-between gap-1">
-                  <span
-                    className="font-display text-[11px] sm:text-xs font-extrabold truncate leading-tight"
-                    style={{ color: readableColor }}
-                  >
-                    {team.shortCode} · {team.customName}
-                  </span>
-                  <span className={`font-mono-num text-[10px] font-bold tabular-nums shrink-0 ${isSquadFull ? 'text-emerald-400' : 'text-slate-200'}`}>
+              {/* Single Slim Horizontal Header Line: Team Name · Purse · Squad Count */}
+              <div className="flex items-center justify-between gap-1.5 min-w-0 text-xs leading-tight">
+                <span
+                  className="font-display text-xs font-extrabold truncate min-w-0"
+                  style={{ color: readableColor }}
+                >
+                  {team.shortCode} · {team.customName}
+                </span>
+                <div className="flex items-center gap-1.5 font-mono-num text-[11px] tabular-nums shrink-0 whitespace-nowrap">
+                  <span className="font-bold text-[#F5B041]">₹{team.purseRemainingCr.toFixed(1)} Cr</span>
+                  <span className="text-slate-500">·</span>
+                  <span className={`font-bold ${isSquadFull ? 'text-emerald-400' : 'text-slate-200'}`}>
                     {team.squad.length}/{pvpState.hostConfig.squadSize}
                   </span>
                 </div>
-                <div className="flex items-center justify-between gap-1 text-[10px] text-slate-300 font-mono-num tabular-nums leading-tight">
-                  <span className="font-bold text-[#F5B041] shrink-0">₹{team.purseRemainingCr.toFixed(1)} Cr</span>
-                  {team.tagline && team.tagline !== 'Ready to Bid' && (
-                    <span className="truncate text-slate-300/90 font-sans text-[9.5px]">{team.tagline}</span>
-                  )}
-                </div>
               </div>
-              <div className="flex items-center gap-1">
+
+              <div className="flex items-center gap-1.5">
                 <button
                   type="button"
                   data-pvp-bid-btn={team.id}
@@ -868,7 +926,7 @@ export const PvpModeScreen: React.FC<PvpModeScreenProps> = ({ onBackToHome }) =>
                     soundEngine.playBidRaise(pvpState.auction.deckIndex);
                     setPvpState((s) => placePvpBid(s, team.id));
                   }}
-                  className={`flex-1 h-9 min-h-[36px] max-h-[40px] rounded-full text-[10.5px] font-extrabold whitespace-nowrap px-2 transition-colors ${
+                  className={`flex-1 h-8 [@media(max-height:500px)]:h-7 rounded-full text-xs font-bold whitespace-nowrap px-2.5 transition-colors ${
                     isSquadFull
                       ? 'border border-emerald-500/35 bg-emerald-950/40 text-emerald-300/80 cursor-not-allowed'
                       : check.allowed
@@ -895,7 +953,7 @@ export const PvpModeScreen: React.FC<PvpModeScreenProps> = ({ onBackToHome }) =>
                     soundEngine.playButtonTouch();
                     setPvpState((s) => passPvpLot(s, team.id));
                   }}
-                  className="h-9 min-h-[36px] max-h-[40px] shrink-0 rounded-full border border-white/20 bg-[#0B0B0D] px-2.5 text-[10.5px] font-bold text-slate-200 disabled:opacity-40"
+                  className="h-8 [@media(max-height:500px)]:h-7 shrink-0 rounded-full border border-white/20 bg-[#0B0B0D] px-2.5 text-xs font-bold text-slate-200 disabled:opacity-40 whitespace-nowrap"
                 >
                   Pass
                 </button>
@@ -904,13 +962,9 @@ export const PvpModeScreen: React.FC<PvpModeScreenProps> = ({ onBackToHome }) =>
           );
         };
 
-        const renderCenterLotCard = (compact: boolean) => (
-          <div
-            className={`${
-              compact ? 'flex-1 min-h-0' : 'col-span-2 row-start-2 flex-1 min-h-[200px]'
-            } flex flex-col items-center justify-center rounded-2xl border border-[#F5B041]/55 bg-[radial-gradient(circle_at_50%_30%,#1a1d2a_0%,#0f1118_72%)] px-3 py-2.5 text-center gap-1.5 overflow-hidden shadow-[inset_0_0_50px_rgba(245,176,65,0.1)]`}
-          >
-            <div className="flex w-full flex-wrap items-center justify-center gap-2 font-mono-num text-[10px] font-bold uppercase tracking-wider text-[#38BDF8] tabular-nums">
+        const renderCenterLotCard = () => (
+          <div className="flex-1 min-h-0 w-full flex flex-col items-center justify-center rounded-2xl border border-[#F5B041]/55 bg-[radial-gradient(circle_at_50%_30%,#1a1d2a_0%,#0f1118_72%)] px-3 py-1.5 [@media(max-height:500px)]:py-1 text-center gap-1 [@media(max-height:500px)]:gap-0.5 overflow-hidden shadow-[inset_0_0_50px_rgba(245,176,65,0.1)]">
+            <div className="flex w-full flex-wrap items-center justify-center gap-x-2 gap-y-0.5 font-mono-num text-[10px] [@media(max-height:500px)]:text-[9.5px] font-bold uppercase tracking-wider text-[#38BDF8] tabular-nums leading-tight">
               <span>
                 {pvpState.auction.isRecallRound
                   ? 'RECALL (50% OFF) · '
@@ -919,7 +973,7 @@ export const PvpModeScreen: React.FC<PvpModeScreenProps> = ({ onBackToHome }) =>
                     : ''}
                 Lot {pvpState.auction.deckIndex + 1}/{pvpState.auction.deck.length} · {timerSec}s
               </span>
-              <span className="text-slate-400">·</span>
+              <span className="text-slate-500">·</span>
               <span className="text-emerald-300">75% IND</span>
               <button
                 type="button"
@@ -928,7 +982,7 @@ export const PvpModeScreen: React.FC<PvpModeScreenProps> = ({ onBackToHome }) =>
                   soundEngine.playButtonTouch();
                   setUnsoldListOpen(true);
                 }}
-                className="rounded-full border border-rose-400/45 bg-rose-950/50 px-2 py-0.5 text-[9.5px] font-extrabold text-rose-200 hover:bg-rose-900/60 whitespace-nowrap"
+                className="rounded-full border border-rose-400/45 bg-rose-950/50 px-2 py-0.5 text-[9.5px] font-extrabold text-rose-200 hover:bg-rose-900/60 whitespace-nowrap leading-none"
               >
                 Unsold ({unsoldPool.length})
               </button>
@@ -938,13 +992,11 @@ export const PvpModeScreen: React.FC<PvpModeScreenProps> = ({ onBackToHome }) =>
               <>
                 <div
                   data-pvp-lot-name="true"
-                  className={`font-display ${
-                    compact ? 'text-2xl sm:text-4xl' : 'text-2xl sm:text-4xl'
-                  } font-extrabold tracking-tight text-white leading-[1.08] max-w-full break-words px-1`}
+                  className="font-display text-xl sm:text-3xl [@media(max-height:500px)]:text-lg font-extrabold tracking-tight text-white leading-tight max-w-full truncate px-1"
                 >
                   {activePlayer.name}
                 </div>
-                <div className="flex flex-wrap items-center justify-center gap-1.5 text-[11px] font-bold tabular-nums">
+                <div className="flex flex-wrap items-center justify-center gap-x-1.5 text-[11px] [@media(max-height:500px)]:text-[10px] font-bold tabular-nums leading-tight">
                   <span className="text-[#BAE6FD]">{activePlayer.role}</span>
                   <span className="text-slate-500">·</span>
                   <span className="text-[#F5B041]">OVR {activePlayer.ovr}</span>
@@ -957,10 +1009,10 @@ export const PvpModeScreen: React.FC<PvpModeScreenProps> = ({ onBackToHome }) =>
                     {isIndianPlayer(activePlayer) ? 'IND' : 'OVERSEAS'}
                   </span>
                 </div>
-                <div className="font-mono-num text-2xl sm:text-3xl font-extrabold text-[#F5B041] tabular-nums leading-none pt-0.5">
+                <div className="font-mono-num text-xl sm:text-2xl [@media(max-height:500px)]:text-lg font-extrabold text-[#F5B041] tabular-nums leading-none">
                   ₹{pvpState.auction.currentBidCr.toFixed(2)} Cr
                 </div>
-                <div className="text-[10.5px] text-slate-300 truncate max-w-full px-2">
+                <div className="[@media(max-height:500px)]:hidden text-[10.5px] text-slate-300 truncate max-w-full px-2">
                   {pvpState.auction.lastEvent}
                 </div>
                 <button
@@ -970,7 +1022,7 @@ export const PvpModeScreen: React.FC<PvpModeScreenProps> = ({ onBackToHome }) =>
                     soundEngine.playSoldHammer();
                     setPvpState((s) => settlePvpLot(s));
                   }}
-                  className="mt-0.5 h-9 min-h-[36px] shrink-0 rounded-full border border-[#F5B041]/70 bg-[#F5B041]/18 px-5 text-[11px] font-extrabold uppercase tracking-wider text-[#F5B041] hover:bg-[#F5B041] hover:text-[#0B0B0D] whitespace-nowrap"
+                  className="mt-0.5 h-7 [@media(max-height:500px)]:h-7 shrink-0 rounded-full border border-[#F5B041]/70 bg-[#F5B041]/18 px-3 text-[11px] font-extrabold uppercase tracking-wider text-[#F5B041] hover:bg-[#F5B041] hover:text-[#0B0B0D] whitespace-nowrap"
                 >
                   {pvpState.auction.highestBidderTeamId ? 'Hammer: SOLD' : 'Skip Lot (Unsold)'}
                 </button>
@@ -982,22 +1034,36 @@ export const PvpModeScreen: React.FC<PvpModeScreenProps> = ({ onBackToHome }) =>
         return (
           <div
             data-pvp-auction-room="true"
-            className={
-              isTwoPlayer
-                ? 'min-h-0 flex-1 w-full overflow-hidden flex flex-col justify-between gap-2 p-2'
-                : 'min-h-0 flex-1 w-full grid grid-cols-2 grid-rows-[auto_minmax(200px,1fr)_auto] gap-1.5 p-2 sm:gap-2.5 sm:p-3 overflow-hidden'
-            }
+            className="h-[100dvh] w-full overflow-hidden flex flex-col justify-between p-2 gap-1.5"
           >
             {isTwoPlayer ? (
               <>
-                {p2Team && renderTeamBidCard(p2Team, true)}
-                {renderCenterLotCard(true)}
+                {p2Team && renderTeamBidCard(p2Team, true, 'mr-9')}
+                {renderCenterLotCard()}
                 {p1Team && renderTeamBidCard(p1Team, true)}
               </>
             ) : (
               <>
-                {pvpState.teams.map((team) => renderTeamBidCard(team, false))}
-                {renderCenterLotCard(false)}
+                {/* Top Zone: Team 1 & Team 2 side-by-side (pr-9 clears floating top-right ⋮ icon) */}
+                <div className="grid grid-cols-2 gap-1.5 shrink-0 pr-9">
+                  {p1Team && renderTeamBidCard(p1Team, false)}
+                  {p2Team && renderTeamBidCard(p2Team, false)}
+                </div>
+
+                {/* Middle Zone: Compact Center Player Stage */}
+                {renderCenterLotCard()}
+
+                {/* Bottom Zone: Team 3 (& Team 4 if 4 players) */}
+                <div className="grid grid-cols-2 gap-1.5 shrink-0">
+                  {isThreePlayer && p3Team ? (
+                    renderTeamBidCard(p3Team, false, 'col-span-2 mx-auto w-full max-w-[68%] sm:max-w-[52%]')
+                  ) : (
+                    <>
+                      {p3Team && renderTeamBidCard(p3Team, false)}
+                      {p4Team && renderTeamBidCard(p4Team, false)}
+                    </>
+                  )}
+                </div>
               </>
             )}
 
